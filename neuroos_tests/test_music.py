@@ -129,6 +129,48 @@ class MusicTests(unittest.TestCase):
             self.assertEqual(ctrl.state()["mission_result"]["summary"],"Now playing: Blinding Lights — The Weeknd")
         self.model.request.assert_not_called()
 
+    def test_intezaar_permission_recovery_from_panel(self):
+        front={"name":"Music","bundle":"com.apple.Music","pid":10}
+        self.executor.tools.open_app=Mock(return_value=front)
+        ax=FakeAX()
+        ax.trusted=False
+        ax.kAXTrustedCheckOptionPrompt="prompt"
+        ax.AXIsProcessTrustedWithOptions=Mock(return_value=False)
+        ctrl=AutomaticController(":memory:", self.backend, executor=self.executor, native_agent=True)
+        self.addCleanup(ctrl.close)
+        with (patch.dict("os.environ", {"NEUROOS_LAUNCHER":"menubar"}),
+              patch.dict("sys.modules", {"ApplicationServices":ax}),
+              patch("neuroos.native_agent._access_prompted",False),
+              patch("neuroos.music.subprocess.run",side_effect=[result("missing"),state("stopped","","")]*2)):
+            for _ in range(2):
+                ctrl.command("/api/start",{"goal":"Play Intezaar on Apple Music"})
+                ctrl.worker.join(3)
+                self.assertEqual(ctrl.state()["status"],"failed")
+                summary=ctrl.state()["mission_result"]["summary"]
+                self.assertIn("Accessibility Settings",summary)
+                self.assertNotIn("VS Code",summary)
+            ax.AXIsProcessTrustedWithOptions.assert_called_once_with({"prompt":True})
+            self.assertFalse(ax.calls)
+            ax.trusted=True
+            MacAX(self.backend,front,lambda:False,api=ax)
+
+    def test_catalog_exact_title_with_artist_without_planner(self):
+        self.executor.music_catalog_enabled=True
+        self.executor.planner=None
+        self.executor.tools.open_app=Mock(return_value={"name":"Music","bundle":"com.apple.Music","pid":10})
+        track=route("Play Intezaar on Apple Music")
+        button=Mock(pressable=True,enabled=True,label="Play Intezaar by Artist")
+        with (patch("neuroos.native_agent.MacAX") as driver,
+              patch("neuroos.music._seed_catalog_search",return_value=True),
+              patch("neuroos.music.time.sleep"),
+              patch("neuroos.music.subprocess.run",side_effect=[result("missing"),state("stopped","",""),state(title="Intezaar",artist="Artist")])):
+            driver.return_value.snapshot.return_value=[button]
+            outcome=execute_music(self.executor,track,lambda:False,self.progress)
+            self.assertIn("Intezaar",outcome["summary"])
+            driver.return_value.perform.assert_called_once()
+            driver.return_value.snapshot.return_value=[button,button]
+            self.assertIsNone(_exact_play_button(driver.return_value,track))
+
     def test_search_only_targeted_field_and_explicit_play(self):
         front={"name":"Music","bundle":"com.apple.Music","pid":10}
         self.backend.active=front

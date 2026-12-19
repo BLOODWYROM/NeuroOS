@@ -2,6 +2,8 @@
 from __future__ import annotations
 from dataclasses import dataclass
 import json
+import os
+import threading
 import re
 import time
 
@@ -88,6 +90,31 @@ class Node:
         return (self.role,self.label,self.value,self.editable,self.pressable,self.enabled,self.context,self.selectable,self.selected,self.navigation,self.owned)
 
 
+_access_prompted = False
+_access_lock = threading.Lock()
+
+
+def _require_accessibility(api):
+    """Ask from the process that will use AX, once per runtime on first use."""
+    global _access_prompted
+    if api.AXIsProcessTrusted():
+        return
+    with _access_lock:
+        if not _access_prompted:
+            _access_prompted = True
+            try:
+                api.AXIsProcessTrustedWithOptions({api.kAXTrustedCheckOptionPrompt: True})
+            except (AttributeError, OSError, TypeError):
+                pass  # macOS settings remain available without a prompt.
+    if os.environ.get("NEUROOS_LAUNCHER") == "menubar":
+        tip = ("Right-click the waveform → Accessibility Settings. Enable the NeuroOS launcher "
+               "shown by macOS, then quit and reopen NeuroOS Menu Bar.")
+    else:
+        tip = ("In System Settings → Privacy & Security → Accessibility, enable the app "
+               "that started NeuroOS (such as Terminal or VS Code), then relaunch it.")
+    raise PermissionError("Accessibility access is off. " + tip)
+
+
 class MacAX:
     """Read the focused window of one process; act only on a fresh AX reference."""
     def __init__(self,backend,front,cancelled,api=None):
@@ -101,8 +128,8 @@ class MacAX:
             except ImportError as exc:
                 raise RuntimeError("Install pyobjc-framework-ApplicationServices for macOS Accessibility control") from exc
         self.ax=api
-        if not api.AXIsProcessTrusted():
-            raise PermissionError("Grant Accessibility to your Terminal or VS Code and relaunch it")
+        _check(cancelled)
+        _require_accessibility(api)
         self.app=api.AXUIElementCreateApplication(front["pid"])
         api.AXUIElementSetMessagingTimeout(self.app,1.0)
         self.window=None

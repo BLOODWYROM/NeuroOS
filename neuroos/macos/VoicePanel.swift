@@ -282,6 +282,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate {
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         }
         for (title, selector) in [("Talk to NeuroOS", #selector(showVoice)),
+                                  ("Accessibility Settings…", #selector(showAccess)),
                                   ("Open web dashboard", #selector(showWeb)),
                                   ("Quit NeuroOS Menu Bar", #selector(quit))] {
             let item = NSMenuItem(title: title, action: selector, keyEquivalent: "")
@@ -427,6 +428,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate {
         var env = ProcessInfo.processInfo.environment
         env["PATH"] = (env["PATH"] ?? "/usr/bin:/bin") + ":/opt/homebrew/bin:/usr/local/bin"
         env["PYTHONUNBUFFERED"] = "1"
+        env["NEUROOS_LAUNCHER"] = "menubar"
         process.environment = env
         process.executableURL = URL(fileURLWithPath: installation.python)
         process.arguments = ["-m", "neuroos", "menubar", "--serve", "--port", String(installation.port)]
@@ -693,6 +695,13 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate {
         synthesizer.stopSpeaking(at: .immediate)
         if working && !sent { requestID = UUID(); working = false; updateButtons() }
     }
+    @objc func showAccess() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"),
+           NSWorkspace.shared.open(url) { return }
+        status.stringValue = "Open System Settings → Privacy & Security → Accessibility."
+        panel.makeKeyAndOrderFront(nil)
+    }
+
     @objc func quit() { NSApp.terminate(nil) }
     func applicationWillTerminate(_ notification: Notification) {
         voice.cancel()

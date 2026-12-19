@@ -290,8 +290,14 @@ def _exact_play_button(driver,mission):
     title=_normalize(mission.content)
     artist=_normalize(mission.label)
     labels={f"play {title} by {artist}",f"play {title} · {artist}"} if artist else {f"play {title}"}
+    def is_target(label):
+        value = _normalize(label)
+        if value in labels:
+            return True
+        # Music may include an artist even for a title-only request.
+        return not artist and any(value.startswith(f"play {title}{sep}") for sep in (" by ", " · "))
     matches=[node for node in driver.snapshot() if node.pressable and node.enabled and
-             _normalize(node.label) in labels]
+             is_target(node.label)]
     return matches[0] if len(matches)==1 else None
 
 
@@ -299,7 +305,7 @@ def _catalog_fallback(executor,mission,cancelled,progress):
     # A cloud song may already be playing even when not in the local library.
     if _matches(state:=_status(cancelled),mission):
         return _result(state,mission)
-    if executor.planner is None or not getattr(executor,"music_catalog_enabled",False):
+    if not getattr(executor,"music_catalog_enabled",False):
         raise ValueError("The requested music is not in your Music library. Add it to your library, or enable native app control and sign in to Apple Music to attempt catalog playback.")
     from .native_agent import MacAX,run_agent
     goal = ("Search the Apple Music catalog in this Music app (not the iTunes Store). "
@@ -311,7 +317,11 @@ def _catalog_fallback(executor,mission,cancelled,progress):
     problem=""
     try:
         front=executor.tools.open_app("music",cancelled)
-        driver=MacAX(executor.tools.backend,front,cancelled)
+        try:
+            driver=MacAX(executor.tools.backend,front,cancelled)
+        except PermissionError as exc:
+            # No catalog input has been sent. Report the actual prerequisite immediately.
+            raise PermissionError(f"{exc} Retry the catalog search, or add the song to your Music library.") from exc
         if mission.source=="track":
             query=mission.content+(f" {mission.label}" if mission.label else "")
             if _seed_catalog_search(driver,query,cancelled,progress):
@@ -323,8 +333,10 @@ def _catalog_fallback(executor,mission,cancelled,progress):
                 if result:
                     return result
                 raise RuntimeError("The target Play button was pressed but playback was not verified.")
+        if executor.planner is None:
+            raise RuntimeError("No unique Play control was found. Add the song to your library or enable the local model.")
         run_agent(driver,executor.planner,goal,cancelled,progress,max_steps=12)
-    except Cancelled:
+    except (Cancelled, PermissionError):
         raise
     except Exception as exc:
         # An AX error can occur after dispatch. Verify actual state without retrying.

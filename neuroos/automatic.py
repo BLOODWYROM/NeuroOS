@@ -241,7 +241,7 @@ class AutomaticController:
         except Exception as exc:
             message = f"{type(exc).__name__}: {str(exc)[:240]}"
             with self.lock:
-                summary = str(exc)[:240] if mission.kind == "web_media" else "Could not complete the request"
+                summary = str(exc)[:240] if mission.kind in {"web_media", "music_control"} else "Could not complete the request"
                 self.result = {"summary":summary,"intent":self.intent,
                                "detail":str(exc)[:500],"status":"failed","app":None}
         finally:
