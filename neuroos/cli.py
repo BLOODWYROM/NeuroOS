@@ -87,11 +87,13 @@ def main(argv=None) -> int:
     sub.add_parser("setup",help="Configure this device and request optional permissions")
     launch=sub.add_parser("launch",help="Launch using per-device settings; first run opens onboarding")
     launch.add_argument("--port",type=int,default=8767)
+    launch.add_argument("--no-browser",action="store_true",help="Start the runtime without opening a browser")
     menubar=sub.add_parser("menubar",help="Install and open the macOS menu bar companion")
     menubar.add_argument("--port",type=int,default=8767)
     menubar_mode=menubar.add_mutually_exclusive_group()
     menubar_mode.add_argument("--run",action="store_true",help=argparse.SUPPRESS)
     menubar_mode.add_argument("--open-dashboard",action="store_true",help=argparse.SUPPRESS)
+    menubar_mode.add_argument("--serve",action="store_true",help=argparse.SUPPRESS)
     menubar.add_argument("--launcher",help=argparse.SUPPRESS)
     sub.add_parser("whatsapp-login",help="Link your own WhatsApp account in a dedicated Chrome profile")
     for name in ("link-chat","unlink-chat"):
@@ -124,12 +126,14 @@ def main(argv=None) -> int:
                 menubar.run_menu(args.port,Path(args.launcher))
             elif args.open_dashboard:
                 menubar.open_dashboard(args.port)
+            elif args.serve:
+                menubar.serve_background(args.port)
             else:
                 menubar.install(args.port)
             return 0
         if args.command == "launch":
             from .onboarding import launch
-            launch(args.port)
+            launch(args.port,open_browser=not args.no_browser)
             return 0
         if args.command in ("link-action","unlink-action"):
             from .app_actions import AppActions

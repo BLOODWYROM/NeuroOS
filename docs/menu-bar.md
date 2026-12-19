@@ -1,46 +1,31 @@
-# NeuroOS menu bar companion (macOS)
+# Speak to NeuroOS from the macOS menu bar
 
-Add a native status-bar icon to your existing NeuroOS installation. It does not listen for microphone input, run a mission, access your screen, or start the model just because you log in.
+Click the waveform once. A floating panel appears below the menu bar and listens for one command. Pause for about three seconds or click **Finish**. A finalized transcript starts a task automatically. The panel shows progress, answers and any plan that requires approval. You can turn off **Speak replies** to keep results quiet.
 
-## Install once
+## Upgrade from the 2.8 launcher
 
-Stop a previously running NeuroOS dashboard with Control-C in its original Terminal window. From the **same project directory and virtual environment** used for setup:
-
-```bash
-cd ~/NeuroOS
-git switch neuroos-v1-1-desktop
-git pull --ff-only origin neuroos-v1-1-desktop
-source venv/bin/activate
-python -m pip install 'pyobjc-framework-Cocoa>=10'
-python -m neuroos menubar
-```
-
-If your project is elsewhere, use its actual path. If your virtual environment is named `.venv`, activate that one instead. Do not create a new environment or run setup again just to install the menu bar.
-
-The installer creates and opens `~/Applications/NeuroOS Menu Bar.app`, pointing at your current directory and Python interpreter. For the separate installation created by `install-mac.command`, instead run from its data directory:
+1. Right-click the old waveform and choose **Quit Menu Bar Icon**. Stop any old NeuroOS dashboard with Control-C in the Terminal that launched it. If you ran the old icon directly in a second Terminal, stop that process too.
+2. Use the project and Python environment you used for setup. For the default checkout, run
 
 ```bash
-cd "$HOME/Library/Application Support/NeuroOS"
-source venv/bin/activate
-# Update the installed package from your newer source checkout first.
-python -m neuroos menubar
+cd ~/NeuroOS &&
+git switch neuroos-v1-1-desktop &&
+git pull --ff-only origin neuroos-v1-1-desktop &&
+./venv/bin/python -m neuroos menubar
 ```
 
-## Use the button
+The installer builds the Swift panel locally with Apple's command line tools. If they are missing, run `xcode-select --install`, finish installation, then rerun the last command. The bundle uses a local ad hoc signature. It has no Developer ID signature or notarization. A failed build leaves the old launcher in place.
 
-- **Click the waveform icon** at the right of your Mac menu bar. If your updated dashboard is already running in this same installation, it opens in the default browser. Otherwise a Terminal window starts the existing `neuroos launch` flow, including Ollama and first-run setup if necessary.
-- **Right-click** the icon for Open NeuroOS or Quit Menu Bar Icon. Quitting only removes the menu bar companion. To stop the active dashboard and its missions, use Stop in the dashboard, then Control-C in its Terminal window.
-- Hold Command and drag the icon toward Bluetooth if you want to rearrange it. macOS determines which slots are available.
-- Use the existing dashboard microphone or mission box as before. The menu bar icon itself does not capture audio or automatically execute tasks.
+The installer replaces a matching copy at `~/Applications/NeuroOS Menu Bar.app`. Your project, settings, linked accounts and model remain in their existing locations. If you used the standalone installer, update that installed package from the new source, then run `./venv/bin/python -m neuroos menubar` from `~/Library/Application Support/NeuroOS`. If the existing app belongs to another installation, the installer stops. Check the paths before moving the old app.
 
-If the icon is hidden, close crowded foreground app menus or check the menu bar's visibility settings. If it is missing after reopening the app, inspect `~/Library/Logs/NeuroOS-menu-bar.log`. The companion requires Cocoa (PyObjC) and a working Mac graphical session. If the launch port is occupied by an older or unrelated service it reports the conflict rather than opening or terminating that process.
+3. Click the icon and allow **Microphone** and **Speech Recognition** when macOS prompts. Wait for **Listening** and say “Open Notes”. Only Notes and the small panel should appear. Next try “Calculate twelve times eight” or “What is a neural network?” For a task requiring Accessibility or Automation, macOS may request permission again for the new app or Python process. Check **System Settings → Privacy & Security** if needed.
 
-## Start at login (optional)
+## Using the panel
 
-Open System Settings → General → Login Items & Extensions. Under Open at Login, click + and choose `~/Applications/NeuroOS Menu Bar.app` (use Command-Shift-G in the file picker to navigate to that path). Only the icon starts at login, not the AI or the dashboard.
-
-You can also reopen it manually from Finder → Go → Go to Folder → `~/Applications`, or once from Terminal: `open "$HOME/Applications/NeuroOS Menu Bar.app"`.
-
-If you move the checkout or recreate its venv at another path, quit the menu bar icon, move only the old menu bar app to Trash, and reinstall from the new location. To uninstall, remove it from Login Items, quit the icon, and move the app to Trash. Your project, config, linked accounts and model remain untouched.
-
-The companion is a local, unsigned source launcher, not a notarized distribution package; the actual status item and Mac permission behavior need testing on target hardware. If macOS asks for permissions, grant them only for intended functionality. Do not disable system security protections.
+- **Listen** starts another command. **Stop** cancels listening or asks the active mission to stop. It cannot undo actions already completed. Closing the panel ends listening and speech. A submitted mission can continue after the panel closes.
+- After a speech error or denied microphone permission, type or edit the command and click **Run**. A failed or partial transcript never automatically runs. Speech recognition can mishear a finalized command. Exact sends to linked chats can run directly. Use typed input for messages that need precise wording.
+- **Status** reads the current session. If a result is uncertain, check it before repeating a command, especially a send. Review generated plans and messages directly in the panel.
+- A normal click never opens the dashboard. Right-click the icon and choose **Open web dashboard** to open it explicitly. Websites and browser-based tasks still open their destination when requested.
+- Apple speech recognition favors on-device support among Indian English, your current locale and US English. Where unavailable, Apple may process speech online. NeuroOS does not save raw audio. Each listening session ends after a final result, cancellation, or a 55-second recording limit. A long pause can finish the command early.
+- The runtime starts on demand at 127.0.0.1 and uses the existing NeuroOS settings. The panel can also reuse an updated runtime launched with `python -m neuroos launch --no-browser`. Quitting the panel interrupts only the runtime it started. Look in `~/Library/Logs/NeuroOS-runtime.log` for startup errors. If an old server occupies the port, stop it before trying again.
+- To keep the icon after login, check **System Settings → General → Login Items & Extensions** for the app. Add it if missing. Login alone does not activate the microphone. Hold Command while dragging the icon to reposition it. To uninstall, quit the companion, remove its login item, and move the menu bar app to Trash.

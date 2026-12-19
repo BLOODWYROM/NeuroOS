@@ -1,5 +1,8 @@
 """Local fixture tests for the native companion's bundle and startup routing."""
 import os
+import json
+import sys
+import http.client
 from pathlib import Path
 import plistlib
 import subprocess
@@ -24,18 +27,37 @@ class MenuBarTests(unittest.TestCase):
             python = workspace / "venv/bin/python"
             python.parent.mkdir(parents=True)
             python.symlink_to("/bin/bash")
-            app = menubar.create_app(home, workspace, python, 9876)
+            # Recreate the previous 2.8 shell bundle, including an apostrophe in its path.
+            old = home / "Applications" / menubar.APP_NAME / "Contents"
+            (old / "MacOS").mkdir(parents=True)
+            (old / "Resources").mkdir()
+            (old / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier":menubar.BUNDLE_ID}))
+            old_app, old_launcher = menubar.scripts(workspace, python, 9876)
+            exe = old / "MacOS/NeuroOSMenuBar"
+            exe.write_text(old_app)
+            (old / "Resources/launch.command").write_text(old_launcher)
+            def broken(bundle):
+                raise RuntimeError("compilation failed")
+            with self.assertRaisesRegex(RuntimeError, "compilation failed"):
+                menubar.create_app(home, workspace, python, 9876, compiler=broken)
+            self.assertEqual(exe.read_text(), old_app)
+            def fixture(bundle):
+                path = bundle / "Contents/MacOS/NeuroOSMenuBar"
+                path.write_bytes(b"native fixture")
+                path.chmod(0o700)
+            app = menubar.create_app(home, workspace, python, 9876, compiler=fixture)
             self.assertEqual(app, home / "Applications" / menubar.APP_NAME)
             info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
             self.assertTrue(info["LSUIElement"])
+            self.assertTrue(info["NSMicrophoneUsageDescription"])
+            self.assertTrue(info["NSSpeechRecognitionUsageDescription"])
             self.assertEqual(info["CFBundleIdentifier"], menubar.BUNDLE_ID)
-            for relative in ("Contents/MacOS/NeuroOSMenuBar", "Contents/Resources/launch.command"):
-                script = app / relative
-                self.assertTrue(os.access(script, os.X_OK))
-                self.assertIn(str(workspace).replace("'", "'\"'\"'"), script.read_text())
-                self.assertIn("venv/bin/python", script.read_text())
-                self.assertIn("--port 9876", script.read_text())
-                subprocess.run(["bash", "-n", str(script)], check=True)
+            self.assertEqual(exe.read_bytes(), b"native fixture")
+            binding = json.loads((old / "Resources/installation.json").read_text())
+            self.assertEqual(binding["workspace"], str(workspace.resolve()))
+            self.assertEqual(binding["python"], str(python))
+            self.assertEqual(binding["port"], 9876)
+            subprocess.run(["bash", "-n", str(old / "Resources/launch.command")], check=True)
             self.assertEqual(config.read_text(), '{"existing": true}')
             self.assertEqual(menubar.create_app(home, workspace, python, 9876), app)
             # Never overwrite an existing companion for another install or port.
@@ -85,6 +107,68 @@ class MenuBarTests(unittest.TestCase):
                     self.assertTrue(Path("memory/.menubar.lock").is_file())
             finally:
                 os.chdir(cwd)
+
+    def test_background_requires_setup_and_does_not_open_web(self):
+        from neuroos import onboarding
+        from neuroos.cli import main
+        with patch("neuroos.onboarding.settings", return_value=None), patch("neuroos.onboarding.configure") as configure:
+            with self.assertRaisesRegex(ValueError, "setup"):
+                onboarding.launch(open_browser=False, interactive=False)
+            configure.assert_not_called()
+        with tempfile.TemporaryDirectory() as temp:
+            cwd = Path.cwd()
+            try:
+                os.chdir(temp)
+                with patch("neuroos.onboarding.settings", return_value=dict(onboarding.DEFAULT)), \
+                     patch("neuroos.onboarding.local_service"), patch("neuroos.onboarding.ensure_model") as model, \
+                     patch("neuroos.menubar.dashboard_running", return_value=False), \
+                     patch("neuroos.server.serve") as serve:
+                    self.assertEqual(main(["menubar", "--serve"]), 0)
+                    model.assert_called_once_with(interactive=False)
+                    self.assertFalse(serve.call_args.kwargs["open_browser"])
+                    self.assertEqual(serve.call_args.kwargs["launcher_id"],menubar.workspace_id())
+            finally:
+                os.chdir(cwd)
+
+    def test_native_session_to_result_without_loading_html(self):
+        workspace = menubar.workspace_id()
+        server, controller = make_server(0, ":memory:", launcher_id=workspace)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        def request(path, headers, body=None):
+            conn = http.client.HTTPConnection("127.0.0.1",server.server_port,timeout=3)
+            try:
+                conn.request("GET" if body is None else "POST",path,json.dumps(body) if body is not None else None,headers)
+                response = conn.getresponse()
+                return response.status, json.loads(response.read())
+            finally:
+                conn.close()
+        try:
+            self.assertEqual(request("/api/native-session", {})[0],403)
+            self.assertEqual(request("/api/native-session", {"X-NeuroOS-Workspace":"other"})[0],403)
+            code, session = request("/api/native-session", {"X-NeuroOS-Workspace":workspace})
+            self.assertEqual(code,200)
+            self.assertEqual(session["workspace"],workspace)
+            headers={"Origin": f"http://127.0.0.1:{server.server_port}", "Content-Type":"application/json",
+                     "X-NeuroOS-Token":session["token"]}
+            code, state=request("/api/start",headers,{"goal":"Calculate 12 * 8"})
+            self.assertEqual(code,200)
+            for _ in range(15):
+                if state["status"]!="running": break
+                _,state=request("/api/step",headers,{})
+            self.assertEqual(state["status"],"completed")
+            self.assertTrue(any("96" in event["message"] for event in state["timeline"]))
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
+            controller.close()
+
+    @unittest.skipUnless(sys.platform == "darwin", "needs macOS SDK")
+    def test_native_build_and_signature(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app = menubar.create_app(Path(tmp), Path.cwd(), Path(sys.executable), 8767)
+            subprocess.run(["/usr/bin/codesign", "--verify", "--strict", str(app)],check=True)
 
     def test_install_platform_guard(self):
         with patch("neuroos.menubar.sys.platform", "linux"), self.assertRaisesRegex(ValueError, "macOS only"):

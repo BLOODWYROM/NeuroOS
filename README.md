@@ -21,15 +21,15 @@ npx vercel deploy --prod
 
 See [Vercel deployment instructions](docs/vercel.md) for more detail.
 
-## NeuroOS v2.8 — native macOS menu bar
+## NeuroOS v2.9 — speak directly from your Mac desktop
 
-From your existing project directory and activated virtual environment, run
-`python -m pip install 'pyobjc-framework-Cocoa>=10'` and
-`python -m neuroos menubar`. A native waveform status item opens the assistant
-with one click, reusing its saved accounts and settings. Right-click to quit
-the icon; the dashboard remains a separate local process. See the
-[menu bar setup guide](docs/menu-bar.md) for optional login startup, placement
-and troubleshooting. The companion has no always-on microphone.
+Quit the old menu bar icon and dashboard. From your configured checkout and
+virtual environment, run `python -m neuroos menubar`. The installer builds the
+Swift app locally using Apple Command Line Tools. Click the waveform to speak
+one command, pause, and view the result in a floating panel. The web dashboard
+is optional and available by right-click. Final transcripts run automatically.
+Apple may process audio online if local recognition is unavailable.
+Read the [upgrade and voice guide](docs/menu-bar.md) before sending messages.
 
 ## NeuroOS v2.7 — one command across apps
 

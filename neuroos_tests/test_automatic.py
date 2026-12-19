@@ -405,7 +405,10 @@ class AutomaticControllerTests(unittest.TestCase):
         self.executor.execute=blocked
         self.ctrl.command("/api/start",{"goal":"Write a note: Hi"})
         self.assertTrue(started.wait(2))
-        self.ctrl.command("/api/stop",{})
+        with self.assertRaisesRegex(ValueError, "mission changed"):
+            self.ctrl.command("/api/stop",{"id":"old-job"})
+        self.assertFalse(self.ctrl.cancel.is_set())
+        self.ctrl.command("/api/stop",{"id":self.ctrl.state()["id"]})
         self.assertEqual(wait_finished(self.ctrl)["status"],"stopped")
         self.assertEqual(self.backend.captures,0)
 

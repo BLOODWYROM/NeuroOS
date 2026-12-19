@@ -86,10 +86,11 @@ def local_service():
             except subprocess.TimeoutExpired:process.kill();process.wait(timeout=5)
 
 
-def ensure_model():
+def ensure_model(*, interactive=True):
     try:LocalModelPlanner(DEFAULT_MODEL).check_installed()
     except RuntimeError as exc:
         if "not installed locally" not in str(exc):raise
+        if not interactive: raise RuntimeError("Download the configured model in Terminal: ollama pull qwen2.5:3b") from exc
         executable=ollama_executable()
         if not executable:raise ValueError("Open the Ollama app and install qwen2.5:3b using its CLI")
         if not choose("Download the local Qwen 2.5 3B model (roughly 2 GB)?",True):
@@ -147,12 +148,15 @@ def configure():
     return config
 
 
-def launch(port=8767):
-    config=settings() or configure()
+def launch(port=8767, *, open_browser=True, interactive=True):
+    config=settings()
+    if not config:
+        if not interactive: raise ValueError("Run python -m neuroos setup in Terminal first.")
+        config=configure()
     with local_service():
-        ensure_model()
+        ensure_model(interactive=interactive)
         from .server import serve
         from .menubar import workspace_id
         # Optional permission is checked at actual dispatch by the native adapter.
-        serve(port,"memory/neuroos.sqlite3",mode="desktop",model=config["model"],auto_plan=config["auto_plan"],
+        serve(port,"memory/neuroos.sqlite3",open_browser=open_browser,mode="desktop",model=config["model"],auto_plan=config["auto_plan"],
               native_agent=config["native_agent"] and sys.platform=="darwin",personal_whatsapp=config["personal_whatsapp"],allow_preview=config["screen_preview"],launcher_id=workspace_id())

@@ -119,6 +119,10 @@ def make_server(port: int, memory_path: str, *, controller=None, launcher_id: st
                     return self.json_response({"error":"Generated file unavailable"},404)
             if path == "/api/launcher" and launcher_id is not None:
                 return self.json_response({"product": "NeuroOS", "workspace": launcher_id})
+            if path == "/api/native-session" and launcher_id is not None:
+                if not secrets.compare_digest(self.headers.get("X-NeuroOS-Workspace",""), launcher_id):
+                    return self.json_response({"error": "Wrong local installation"},403)
+                return self.json_response({"product":"NeuroOS","workspace":launcher_id,"token":token})
             if path == "/api/state":
                 return self.json_response(controller.state())
             if path == "/api/screen":

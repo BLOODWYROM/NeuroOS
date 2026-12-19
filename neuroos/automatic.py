@@ -254,7 +254,8 @@ class AutomaticController:
     def command(self,path,data):
         with self.lock:
             if path == "/api/stop":
-                if data: raise ValueError("No arguments expected")
+                if data and (set(data) != {"id"} or not self.run_id or data["id"] != self.run_id):
+                    raise ValueError("The active mission changed. Check status before stopping.")
                 if self.busy: self.cancel.set()
                 elif self.pending_plan: self._discard_plan()
                 return self.state()
