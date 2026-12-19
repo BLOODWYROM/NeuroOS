@@ -1,0 +1,146 @@
+"""A local-only simulator control center using the standard library."""
+from __future__ import annotations
+import io
+import json
+import secrets
+import threading
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from .backends import DemoBackend
+from .memory import Memory
+from .planners import DemoPlanner
+from .runtime import Agent
+
+WEB = Path(__file__).with_name("web")
+
+
+class Controller:
+    def __init__(self, memory_path: str):
+        self.lock = threading.RLock()
+        self.memory = Memory(memory_path)
+        self.agent = Agent(DemoBackend(), DemoPlanner(), self.memory)
+        self.agent.observation = self.agent.backend.observe()
+
+    def state(self):
+        with self.lock:
+            return self.agent.state()
+
+    def screen(self):
+        with self.lock:
+            buffer = io.BytesIO()
+            self.agent.observation.image.save(buffer, format="PNG")
+            return buffer.getvalue()
+
+    def command(self, path: str, data: dict):
+        with self.lock:
+            if path == "/api/start":
+                if set(data) != {"goal"} or not isinstance(data["goal"], str):
+                    raise ValueError("A text goal is required")
+                self.agent.start(data["goal"])
+            elif path == "/api/step":
+                if data:
+                    raise ValueError("No arguments expected")
+                self.agent.step()
+            elif path == "/api/stop":
+                if data:
+                    raise ValueError("No arguments expected")
+                self.agent.stop()
+            elif path == "/api/reset":
+                if data:
+                    raise ValueError("No arguments expected")
+                self.agent.stop()
+                self.agent = Agent(DemoBackend(), DemoPlanner(), self.memory)
+                self.agent.observation = self.agent.backend.observe()
+            else:
+                raise ValueError("Unknown command")
+            return self.state()
+
+
+def make_server(port: int, memory_path: str):
+    if not 0 <= port <= 65535:
+        raise ValueError("Invalid port")
+    controller = Controller(memory_path)
+    token = secrets.token_urlsafe(32)
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, fmt, *args):
+            pass  # Do not log requests or query parameters.
+
+        def send(self, data: bytes, status=200, content_type="application/json; charset=utf-8"):
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Content-Security-Policy",
+                             "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'")
+            self.end_headers()
+            try:
+                self.wfile.write(data)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+        def json_response(self, data, status=200):
+            self.send(json.dumps(data).encode(), status)
+
+        def check_host(self):
+            return self.headers.get("Host") == f"127.0.0.1:{self.server.server_port}"
+
+        def do_GET(self):
+            if not self.check_host():
+                return self.json_response({"error": "Invalid host"}, 403)
+            path = urlsplit(self.path).path
+            if path == "/":
+                data = (WEB / "index.html").read_text().replace("__SESSION_TOKEN__", token)
+                return self.send(data.encode(), content_type="text/html; charset=utf-8")
+            if path in ("/style.css", "/app.js"):
+                types = {"/style.css": "text/css", "/app.js": "text/javascript"}
+                return self.send((WEB / path[1:]).read_bytes(), content_type=types[path])
+            if path == "/api/state":
+                return self.json_response(controller.state())
+            if path == "/api/screen":
+                return self.send(controller.screen(), content_type="image/png")
+            self.json_response({"error": "Not found"}, 404)
+
+        def do_POST(self):
+            if (not self.check_host() or
+                self.headers.get("Origin") != f"http://127.0.0.1:{self.server.server_port}" or
+                not secrets.compare_digest(self.headers.get("X-NeuroOS-Token", ""), token)):
+                return self.json_response({"error": "Unauthorized local request"}, 403)
+            try:
+                if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
+                    raise ValueError("JSON required")
+                size = int(self.headers.get("Content-Length", "0"))
+                if not 2 <= size <= 8192:
+                    raise ValueError("Request body size invalid")
+                data = json.loads(self.rfile.read(size))
+                if not isinstance(data, dict):
+                    raise ValueError("Expected a JSON object")
+                path = urlsplit(self.path).path
+                return self.json_response(controller.command(path, data))
+            except (ValueError, RuntimeError, KeyError) as exc:
+                return self.json_response({"error": str(exc)}, 400)
+
+    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    return server, controller
+
+
+def serve(port: int, memory_path: str, *, open_browser: bool = True):
+    server, controller = make_server(port, memory_path)
+    url = f"http://127.0.0.1:{server.server_port}"
+    print(f"NeuroOS control center: {url}\nSimulator only. Press Ctrl+C to stop.")
+    if open_browser:
+        webbrowser.open(url)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        controller.agent.stop()
+        server.server_close()
+        controller.memory.close()

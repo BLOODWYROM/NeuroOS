@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "neuroos-agent"
+version = "1.0.0"
+description = "Local-first bounded desktop agent with a simulation environment"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["Pillow>=10.4,<13"]
+
+[project.optional-dependencies]
+desktop = ["numpy>=1.26,<3", "opencv-python>=4.9,<5", "mss>=9,<11", "pytesseract>=0.3.10,<1", "PyAutoGUI>=0.9.54,<1"]
+
+[project.scripts]
+neuroos = "neuroos.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["neuroos", "perception", "actions", "agents"]
+
+[tool.setuptools.package-data]
+neuroos = ["web/*.html", "web/*.css", "web/*.js"]
