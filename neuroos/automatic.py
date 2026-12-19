@@ -5,6 +5,7 @@ arbitrary model-controlled GUI actions, or external side effects are exposed.
 """
 from __future__ import annotations
 import io
+from dataclasses import replace
 import threading
 import time
 import uuid
@@ -31,6 +32,9 @@ class AutomaticController:
         self.result = None
         self.notice = ""
         self.observation = None
+        self.conversation = []
+        self.intent = None
+        self.max_steps = 5
 
     def _event(self, kind, outcome, message):
         with self.lock:
@@ -44,13 +48,13 @@ class AutomaticController:
             result = dict(self.result) if self.result else None
             return {"id":self.run_id, "goal":self.goal, "status":self.status, "mode":"desktop",
                     "planner":self.planner_name,"steps":sum(x["outcome"]=="success" for x in self.timeline),
-                    "max_steps":5,"recoveries":0,"pending":None,
+                    "max_steps":self.max_steps,"recoveries":0,"pending":None,
                     "elements":[e.public() for e in obs.elements] if obs else [],
                     "image_size":list(obs.image.size) if obs else None,
                     "perception_ms":round(obs.latency_ms,1) if obs else 0,
                     "timeline":list(self.timeline), "memory":{**self.memory.summary(),"desktop_statuses":self.memory.recall("desktop")},
                     "foreground_app":result.get("app") if result else None,
-                    "mission_result":result,
+                    "mission_result":result,"intent":self.intent,"conversation":list(self.conversation),
                     "live":{"automatic":True,"busy":self.busy,"phase":"execute" if self.busy else "",
                             "countdown":0,"approval_id":None,"preview_revision":self.revision,
                             "preview_available":bool(self.preview),"notice":self.notice,
@@ -66,7 +70,11 @@ class AutomaticController:
         try:
             result = self.executor.execute(mission, self.cancel.is_set, self._event)
             with self.lock:
+                result.setdefault("intent", self.intent)
                 self.result = result
+                if mission.kind == "answer" and result.get("status") == "completed" and not self.cancel.is_set():
+                    self.conversation.append({"id":self.run_id,"question":self.goal,"reply":result["text"]})
+                    self.conversation = self.conversation[-6:]
             status, message = result["status"], result["summary"]
             # Capture only after an explicit mission. A missing/changed preview
             # does not undo or falsely label a successfully created draft.
@@ -96,6 +104,9 @@ class AutomaticController:
             status, message = "stopped", str(exc)
         except Exception as exc:
             message = f"{type(exc).__name__}: {str(exc)[:240]}"
+            with self.lock:
+                self.result = {"summary":"Could not complete the request","intent":self.intent,
+                               "detail":str(exc)[:500],"status":"failed","app":None}
         finally:
             with self.lock:
                 self.status = status
@@ -117,6 +128,10 @@ class AutomaticController:
                 goal = data["goal"].strip()
                 # Reject unsupported missions before making any OS changes.
                 mission = parse_mission(goal)
+                if mission.kind == "answer":
+                    mission = replace(mission, history=tuple((x["question"],x["reply"]) for x in self.conversation))
+                self.intent = "answer" if mission.kind == "answer" else "task"
+                self.max_steps = max(5, len(mission.actions)+2)
                 self.cancel.clear()
                 self.run_id = uuid.uuid4().hex[:12]
                 self.goal,self.status,self.busy = goal,"running",True
@@ -128,6 +143,7 @@ class AutomaticController:
             elif path == "/api/reset":
                 if data: raise ValueError("No arguments expected")
                 self.run_id,self.goal,self.status = None,"","idle"
+                self.conversation,self.intent,self.max_steps = [],None,5
                 self.timeline,self.result,self.notice,self.observation,self.preview = [],None,"",None,b""
                 self.revision += 1
             else:

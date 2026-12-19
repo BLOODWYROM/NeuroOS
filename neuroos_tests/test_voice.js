@@ -87,3 +87,77 @@ test("constructor errors do not leave microphone active",()=>{
   assert.equal(f.voice.active,false);
   assert.match(f.statuses.at(-1),/Could not start/);
 });
+
+// Exercise the actual dashboard's speech response integration with a mock DOM.
+const vm = require("node:vm");
+const fs = require("node:fs");
+const path = require("node:path");
+function dashboardFixture() {
+  const nodes=new Map(), spoken=[], listeners={};
+  function node(id) {
+    if(!nodes.has(id)) nodes.set(id,{
+      id,hidden:false,checked:true,textContent:"",dataset:{},
+      classList:{toggle(){},add(){}},setAttribute(){},replaceChildren(){},append(){},
+      addEventListener(name,fn){listeners[id+":"+name]=fn;}
+    });
+    return nodes.get(id);
+  }
+  const synthesis={
+    cancel(){},
+    getVoices(){return [{lang:"en-IN",localService:true}]},
+    speak(utterance){spoken.push(utterance);}
+  };
+  class Utterance {constructor(text){this.text=text;}}
+  const document={
+    getElementById:node,
+    querySelector(){return {content:"fake"};},
+    querySelectorAll(){return [];},
+    createElement(tag){return node("generated-"+tag+"-"+nodes.size);},
+    addEventListener(){}
+  };
+  const context=vm.createContext({
+    document,window:{SpeechRecognition:Recognition,speechSynthesis:synthesis,SpeechSynthesisUtterance:Utterance,addEventListener(){}},
+    VoiceInput,SpeechSynthesisUtterance:Utterance,console,
+    fetch:()=>new Promise(()=>{}),setInterval(){},setTimeout,clearTimeout
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname,"../neuroos/web/app.js"),"utf8"),context);
+  function render(id,result,voice=true,busy=false,status="completed") {
+    context.testState={id,status,intent:result.intent,mission_result:result,conversation:[],
+        live:{automatic:true,busy,notice:""}};
+    context.voiceId=voice?id:null;
+    vm.runInContext("voiceRunId=voiceId; renderLive(testState);",context);
+  }
+  return {node,spoken,render,listeners,context};
+}
+test("spoken answer is read once, not repeated on polling",()=>{
+  const f=dashboardFixture();
+  const result={intent:"answer",summary:"NeuroOS replied",text:"Happy birthday, dear sister!",status:"completed"};
+  f.render("run1",result);
+  f.render("run1",result);
+  assert.equal(f.spoken.length,1);
+  assert.equal(f.spoken[0].text,result.text);
+  assert.equal(f.node("resultText").textContent,result.text);
+  assert.equal(f.node("resultHeading").textContent,"NeuroOS response");
+});
+test("typed or muted replies remain visible without audio; task speaks summary",()=>{
+  const f=dashboardFixture();
+  const result={intent:"answer",summary:"NeuroOS replied",text:"A neural network learns patterns.",status:"completed"};
+  f.render("run2",result,false);
+  assert.equal(f.spoken.length,0);
+  assert.equal(f.node("resultText").textContent,result.text);
+  f.node("speakReplies").checked=false;
+  f.render("run3",result);
+  assert.equal(f.spoken.length,0);
+  f.node("speakReplies").checked=true;
+  f.render("run4",{intent:"task",summary:"3 of 3 launches accepted",status:"reported_done"});
+  assert.equal(f.spoken.length,1);
+  assert.equal(f.spoken[0].text,"3 of 3 launches accepted");
+});
+test("reply is not spoken before completion or after stop",()=>{
+  const f=dashboardFixture();
+  const result={intent:"answer",summary:"NeuroOS replied",text:"A reply.",status:"completed"};
+  f.render("run5",result,true,true,"running");
+  assert.equal(f.spoken.length,0);
+  f.render("run5",result,true,false,"stopped");
+  assert.equal(f.spoken.length,0);
+});

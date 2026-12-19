@@ -59,7 +59,7 @@ flowchart LR
 | Dashboard | Responsive loopback-only web interface; simulator by default, optional supervised desktop mode |
 | Evaluation | Headless unit/integration tests, deterministic workload benchmark and multi-version CI |
 
-## Real macOS dashboard: automatic mode (v1.3)
+## Real macOS dashboard: automatic mode (v1.4)
 
 Read [macOS setup and safety](docs/macos.md). Native mode requires the appropriate macOS Screen Recording and Accessibility permissions, Tesseract and the optional desktop dependencies.
 
@@ -78,11 +78,13 @@ python -m neuroos dashboard --mode desktop --port 8767
 | `Type "Hello NeuroOS" into the open document.` | Create a fresh draft with the exact quoted content (never modify an existing document) |
 | `Calculate 12 * 8 + 5` | Open Calculator, send bounded arithmetic input and independently calculate expected result |
 | `Open Finder` | Launch the installed application |
-| `Write three lines about neural networks` | Generate a local AI draft and open it in TextEdit, when a model is configured |
+| `Write three lines about neural networks` | Answer directly in dashboard using the local model |
+| `Write a note about neural networks` | Generate and open a new local TextEdit draft |
+| `Open YouTube, GitHub and LinkedIn in Chrome` | Send three websites to Chrome in one batch |
 
 Supported app launches include TextEdit, Calculator, Finder, Calendar, Notes, Safari, Chrome, VS Code, Spotify, and other installed Mac apps by their names. Websites and web searches launch in the default browser. Drafts are private new files under `memory/drafts/` and remain until you choose to remove them; they are not part of the audit database. Preview capture is limited to draft and calculator workflows. Press Stop to prevent new actions; completed changes are not undone.
 
-### Voice commands (v1.3)
+### Voice commands (v1.4)
 
 Open the dashboard in Chrome. Click **Speak command**, grant microphone access if prompted, and speak one command in English. A completed final transcript authorizes a supported mission automatically when **Run automatically after speech** is checked (the default in automatic desktop mode). Uncheck it to review the transcript before pressing Start. Click **Cancel listening** to abort.
 
@@ -100,7 +102,15 @@ Examples:
 
 Voice uses the browser's Web Speech recognition service; depending on the browser, audio may leave the Mac and internet may be needed. NeuroOS does not store audio. Listening is push-to-talk only, times out after 20 seconds, and aborted/failed/incomplete speech never executes. The browser/OS may still require one-time microphone authorization. If voice recognition is unavailable, type the goal or use macOS Dictation in the goal box. In demo and supervised mode voice only fills the goal box.
 
-### Optional AI drafting
+### Conversation and multiple launches
+
+NeuroOS distinguishes explicit desktop tasks from normal questions and creative requests. With Ollama configured, ask "What is machine learning?", "Give my sister best wishes", or "Write three lines about Python". The answer appears in the dashboard rather than opening TextEdit. Follow-up questions can use the last three conversational exchanges, within the small local model's context budget. The last six exchanges are held in process memory for display, not persisted in SQLite. **Clear session & chat** removes them. The model cannot browse the web or read personal files in this mode; it may make mistakes or have outdated knowledge.
+
+For website/app lists, say "Open YouTube, GitHub and LinkedIn", "Open Spotify and VS Code", or "Open YouTube in one tab and GitHub in another tab". Up to eight targets per mission are accepted. Website URLs are sent together to the default browser or named browser (e.g. "in Chrome"). The browser determines tab/window placement and site loading; NeuroOS reports dispatch, not verified web content. No additional mission authorization is needed.
+
+Replies to spoken requests are read aloud when **Speak replies to voice commands** is checked. You can mute speech, or use **Read aloud** on a result. Browser speech synthesis availability and voice providers vary; local voices are preferred where available. Text always remains available even if audio fails.
+
+### Optional local AI answers and drafting
 
 Quit any already-running Ollama server, then start it in local-only mode (see [Ollama's local-only configuration](https://docs.ollama.com/faq)):
 
@@ -116,7 +126,7 @@ python -m neuroos doctor --model qwen2.5:3b
 python -m neuroos dashboard --mode desktop --model qwen2.5:3b --port 8767
 ```
 
-Automatic exact-text, app-launch, web navigation and arithmetic missions **do not depend on LLM output**. The model generates draft text only, never executable actions. Screen content is not sent to the model in automatic mode.
+Automatic exact-text, app-launch, web navigation and arithmetic missions **do not depend on LLM output**. The model generates conversational replies and draft text only, never executable actions. Screen content is not sent to the model in automatic mode.
 
 ### Supervised general GUI mode
 
@@ -161,7 +171,7 @@ The earlier Day 1–5 prototypes are retained for historical context. Use `pytho
 - Simulator signals are synthetic, not computer-vision inference. Real OCR and GUI fusion use the native adapter.
 - Native macOS input, app launch behavior, screen permissions, Tesseract and Ollama need target-hardware validation; no real-world performance claims are made. Real-mode controller tests use a mocked Mac.
 - Visual target identification is heuristic; a screen change or ambiguous label may stop the agent. Native typing is ASCII-only and primary-display-only.
-- Start authorizes supported automatic workflows; arbitrary general visual actions still require per-action approval. There is no unrestricted system control, credential access, shell tool or file deletion tool. Visual guards are best-effort, not comprehensive security guarantees.
+- Send authorizes supported automatic workflows; arbitrary general visual actions still require per-action approval. There is no unrestricted system control, credential access, shell tool or file deletion tool. Visual guards are best-effort, not comprehensive security guarantees.
 - Memory is structured outcome retrieval, not semantic/vector RAG. A learned GUI detector, multimodal policy training and cross-application benchmark remain future research.
 
 **Author:** Aditya Rao

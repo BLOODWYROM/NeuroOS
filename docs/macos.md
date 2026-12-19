@@ -15,7 +15,7 @@ python -m neuroos doctor
 
 Grant **only your terminal application** the macOS permissions needed for Screen Recording and Accessibility, under System Settings → Privacy & Security. Restart the terminal if required. Avoid granting permissions to unrelated applications.
 
-## Automatic missions (v1.3)
+## Automatic missions (v1.4)
 
 Running the desktop dashboard without `--supervised` enables automatic missions:
 
@@ -39,6 +39,12 @@ The automatic workflow scope is intentionally narrow: no arbitrary screen clicks
 Open the dashboard in Chrome and click **Speak command**. Approve the browser microphone prompt; macOS may also require Chrome under System Settings → Privacy & Security → Microphone. The microphone does not listen in the background. In automatic mode a completed voice command runs once with no further app-level approval; deselect **Run automatically after speech** to review first. In supervised or demo mode, speech fills the editor only.
 
 Say "Open YouTube", "Open Spotify", "Open Xcode", "Go to example dot com", "Search the web for AI internships in India", or "Write a note that says hello". App names must be installed; website navigation is HTTPS only. NeuroOS launches the site in the default browser and reports dispatch, not successful page load. Browser speech recognition may use an external provider and require internet; no audio is stored by NeuroOS. Use typing or macOS Dictation if the browser does not support speech recognition, denies permission, or reports a network error.
+
+## Conversational and batch requests
+
+With the local Ollama model running, ask a normal question or request a greeting (e.g. "Give my sister best wishes"). NeuroOS answers in the result panel and, by default, reads responses to voice commands aloud using the browser's speech synthesizer. Uncheck **Speak replies to voice commands** to mute. Browser audio may be unavailable; use **Read aloud** or read the visible response. The last six exchanges are temporary conversation memory (the latest three are offered to the model, with bounded context). Clear session & chat resets that memory. Conversational replies cannot execute actions, access personal files, send messages or retrieve live facts.
+
+Say "Open YouTube, GitHub and LinkedIn in Chrome" to send up to eight websites/apps in one mission. Website URLs are validated and passed together to the browser; the browser decides whether to open them in tabs or windows, and the agent reports dispatch rather than page load. A compound command that mixes website launches with unsupported system actions is rejected before execution.
 
 ## Supervised GUI mode
 

@@ -44,3 +44,7 @@ Real Mac desktop permissions, native screenshot and click behavior, live Ollama 
 ## v1.3 voice and navigation
 
 Headless tests exercise final-only push-to-talk dispatch, cancellation, timeout, microphone denial, network failure, duplicate events, and dictation mode, plus native app and URL routing without shell arguments. Browser speech recognition, microphone prompts and physical Mac launches need target-machine validation. Website dispatch does not prove the page loaded.
+
+## v1.4 conversation and launch batches
+
+Headless tests cover question/command routing, genuine reply generation with mocked Ollama responses, echo/paraphrase recovery, bounded conversation context, model errors and cancellation, no dispatch from model-generated text, validation of the full launch batch, multiple browser URLs in one native call, partial outcomes, and voice-response rendering/deduplication with a mocked browser. Model answer quality, real Chrome tab behavior, and voice synthesis on the target Mac still need local validation.

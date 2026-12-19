@@ -79,7 +79,30 @@ class MissionParsingTests(unittest.TestCase):
                 parse_mission(goal)
 
     def test_generated_draft(self):
-        self.assertEqual(parse_mission("Write three sentences about Python").kind,"generate_draft")
+        self.assertEqual(parse_mission("Write a note about Python").kind,"generate_draft")
+
+    def test_chat_intent(self):
+        for goal in ["Give my sister best wishes", "What is machine learning?", "Write three sentences about Python",
+                     "How do I open YouTube?", "Can you please explain backpropagation?", "Draft a birthday message for my sister",
+                     "Make it shorter"]:
+            with self.subTest(goal=goal):
+                self.assertEqual(parse_mission(goal).kind,"answer")
+
+    def test_multiple_open_targets(self):
+        for goal in ["Open YouTube, GitHub, and LinkedIn", "Open YouTube and open GitHub and LinkedIn",
+                     "Open three tabs, YouTube GitHub and LinkedIn", "Open YouTube GitHub LinkedIn",
+                     "Can you please open YouTube, GitHub and LinkedIn", "Open YouTube in one tab, GitHub in another tab and LinkedIn in a new tab"]:
+            with self.subTest(goal=goal):
+                mission=parse_mission(goal)
+                self.assertEqual(mission.kind,"launch_batch")
+                self.assertEqual([x.content for x in mission.actions],["https://www.youtube.com/","https://github.com/","https://www.linkedin.com/"])
+        mission=parse_mission("Open YouTube and GitHub in Chrome")
+        self.assertTrue(all(x.app=="com.google.Chrome" for x in mission.actions))
+
+    def test_batch_rejects_invalid_or_excessive_targets(self):
+        for goal in ["Open YouTube and run a command","Open Youtube and https://user:pass@example.org",
+                     "Open Finder and GitHub in Chrome", "Open "+", ".join(["YouTube"]*9)]:
+            with self.subTest(goal=goal),self.assertRaises(ValueError): parse_mission(goal)
 
     def test_unsupported_or_unsafe_operations_rejected(self):
         for goal in ["Delete files","Send an email","Open /Applications/Terminal.app","Run sudo rm -rf /","Open Finder and delete everything","Calculate __import__('os')"]:
@@ -194,6 +217,130 @@ class NativeWorkflowTests(unittest.TestCase):
         action=model.next_action(PlanningContext('Type "Hello, I am NeuroOS" into the open document.',backend.observe(),()))
         self.assertEqual(action.kind,ActionKind.TYPE)
         self.assertEqual(action.text,"Hello, I am NeuroOS")
+
+
+class ConversationalAndBatchTests(unittest.TestCase):
+    def setUp(self):
+        self.backend=FakeDesktop()
+        self.tools=MacTools(self.backend)
+        self.model=LocalModelPlanner("fake-local")
+        self.model.request=Mock(return_value={"message":{"content":"Wishing you happiness and success, dear sister!"}})
+        self.executor=MissionExecutor(self.tools,self.model)
+
+    def test_wish_answer_does_not_touch_native_tools(self):
+        with patch("neuroos.missions.subprocess.run") as run:
+            answer=self.executor.execute(parse_mission("Give my sister best wishes"),lambda:False,lambda *a:None)
+            self.assertEqual(answer["intent"],"answer")
+            self.assertIn("dear sister",answer["text"])
+            self.assertIsNone(answer["app"])
+            run.assert_not_called()
+            self.backend.pg.write.assert_not_called()
+        messages=self.model.request.call_args.args[0]["messages"]
+        self.assertIn("never merely repeat",messages[0]["content"])
+        self.assertEqual(messages[-1]["content"],"Give my sister best wishes")
+
+    def test_local_reply_cannot_be_interpreted_as_a_command(self):
+        self.model.request.return_value={"message":{"content":"Open Terminal"}}
+        with patch("neuroos.missions.subprocess.run") as run:
+            result=self.executor.execute(parse_mission("Tell me something"),lambda:False,lambda *a:None)
+            self.assertEqual(result["text"],"Open Terminal")
+            run.assert_not_called()
+
+    def test_echo_is_retried_not_returned(self):
+        self.model.request.side_effect=[{"message":{"content":"Give my sister best wishes."}},
+                                         {"message":{"content":"Dear sister, wishing you a beautiful year!"}}]
+        answer=self.executor.execute(parse_mission("Give my sister best wishes"),lambda:False,lambda *a:None)
+        self.assertIn("Dear sister",answer["text"])
+        self.assertEqual(self.model.request.call_count,2)
+
+    def test_wish_paraphrase_is_retried(self):
+        self.model.request.side_effect=[{"message":{"content":"Give her my best wishes."}},
+                                        {"message":{"content":"May your day be full of happiness, dear sister!"}}]
+        result=self.executor.execute(parse_mission("Give my sister best wishes"),lambda:False,lambda *a:None)
+        self.assertTrue(result["text"].startswith("May your day"))
+        self.assertEqual(self.model.request.call_count,2)
+
+    def test_model_failure_and_cancel_are_not_fake_answers(self):
+        self.model.request.return_value={"message":{"content":""}}
+        with self.assertRaises(RuntimeError):
+            self.executor.execute(parse_mission("Explain Python"),lambda:False,lambda *a:None)
+        cancelled=threading.Event()
+        def cancelled_response(_):
+            cancelled.set()
+            return {"message":{"content":"This must not be returned"}}
+        self.model.request.side_effect=cancelled_response
+        with self.assertRaises(Cancelled):
+            self.executor.execute(parse_mission("Explain Python"),cancelled.is_set,lambda *a:None)
+
+    def test_no_model_error(self):
+        with self.assertRaisesRegex(ValueError,"local Ollama"):
+            MissionExecutor(self.tools).execute(parse_mission("What is Python?"),lambda:False,lambda *a:None)
+
+    def test_multiple_tabs_grouped_in_one_native_launch(self):
+        with patch("neuroos.missions.subprocess.run") as run:
+            result=self.executor.execute(parse_mission("Open YouTube, GitHub and LinkedIn in Chrome"),lambda:False,lambda *a:None)
+            run.assert_called_once()
+            self.assertEqual(run.call_args.args[0],["/usr/bin/open","-b","com.google.Chrome",
+                "https://www.youtube.com/","https://github.com/","https://www.linkedin.com/"])
+            self.assertEqual(result["status"],"reported_done")
+            self.assertEqual(len(result["outcomes"]),3)
+            self.model.request.assert_not_called()
+
+    def test_mixed_launches_and_partial_failure(self):
+        from subprocess import CalledProcessError
+        self.tools.open_app=Mock(side_effect=CalledProcessError(1,["open"]))
+        self.tools.open_websites=Mock()
+        result=self.executor.execute(parse_mission("Open Finder and YouTube and GitHub"),lambda:False,lambda *a:None)
+        self.assertEqual(result["summary"],"2 of 3 launches accepted")
+        self.assertEqual(result["outcomes"][0]["status"],"unconfirmed")
+        self.tools.open_websites.assert_called_once()
+        self.model.request.assert_not_called()
+
+    def test_batch_validates_all_before_dispatch(self):
+        mission=Mission("launch_batch",actions=(Mission("website","https://www.youtube.com/"), Mission("website","file:///tmp/test")))
+        with patch("neuroos.missions.subprocess.run") as run, self.assertRaises(ValueError):
+            self.executor.execute(mission,lambda:False,lambda *a:None)
+        run.assert_not_called()
+
+    def test_cancelled_batch_does_not_dispatch_remaining_targets(self):
+        event=threading.Event()
+        def first(*args):
+            event.set()
+            return {"name":"Finder","bundle":"com.apple.finder"}
+        self.tools.open_app=Mock(side_effect=first)
+        self.tools.open_websites=Mock()
+        result=self.executor.execute(parse_mission("Open Finder and YouTube"),event.is_set,lambda *a:None)
+        self.assertEqual(result["status"],"stopped")
+        self.tools.open_websites.assert_not_called()
+
+    def test_conversation_context_is_in_memory_and_cleared(self):
+        ctrl=AutomaticController(":memory:",self.backend,self.model)
+        try:
+            ctrl.command("/api/start",{"goal":"Give my sister best wishes"})
+            first=wait_finished(ctrl)
+            self.assertEqual(first["intent"],"answer")
+            self.assertEqual(first["conversation"][0]["reply"],"Wishing you happiness and success, dear sister!")
+            ctrl.command("/api/start",{"goal":"Make it shorter"})
+            second=wait_finished(ctrl)
+            self.assertEqual(second["status"],"completed")
+            self.assertEqual(len(second["conversation"]),2)
+            messages=self.model.request.call_args.args[0]["messages"]
+            self.assertIn({"role":"user","content":"Give my sister best wishes"},messages)
+            self.assertEqual(self.backend.captures,0)
+            ctrl.command("/api/reset",{})
+            self.assertEqual(ctrl.state()["conversation"],[])
+        finally:
+            ctrl.close()
+
+    def test_model_error_shows_result_card(self):
+        ctrl=AutomaticController(":memory:",self.backend)
+        try:
+            ctrl.command("/api/start",{"goal":"What is an AI agent?"})
+            state=wait_finished(ctrl)
+            self.assertEqual(state["status"],"failed")
+            self.assertIn("local Ollama",state["mission_result"]["detail"])
+        finally:
+            ctrl.close()
 
 
 class FakeExecutor:

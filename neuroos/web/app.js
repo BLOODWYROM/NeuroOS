@@ -3,7 +3,39 @@ const $ = id => document.getElementById(id);
 const token = document.querySelector('meta[name="neuroos-token"]').content;
 let current = null, runningAuto = false, busy = false, frame = 0, generation = 0;
 let configured = false, lastRevision = null, requestSeq = 0, polling = false;
-let previousGoal = "";
+let previousGoal = "", lastDictatedText = "", voiceRunId = null, spokenRunId = null;
+let utterance = null;
+const canSpeak = Boolean(window.speechSynthesis && window.SpeechSynthesisUtterance);
+function stopSpeech() {
+  if(canSpeak) window.speechSynthesis.cancel();
+  utterance=null;
+  $("readAloud").textContent="Read aloud";
+}
+function speakText(text) {
+  if(!canSpeak || !text || voice.active) return;
+  stopSpeech();
+  $("speechNotice").hidden=true;
+  const next=new SpeechSynthesisUtterance(text.slice(0,6000));
+  next.lang="en-IN";
+  const voices=window.speechSynthesis.getVoices();
+  const localVoice=voices.find(v=>v.localService && v.lang==="en-IN")||voices.find(v=>v.localService && /^en[-_]/i.test(v.lang));
+  if(localVoice) next.voice=localVoice;
+  utterance=next;
+  $("readAloud").textContent="Stop speaking";
+  next.onend=()=>{if(utterance===next){utterance=null;$("readAloud").textContent="Read aloud";}};
+  next.onerror=event=>{
+    if(utterance!==next)return;
+    utterance=null;$("readAloud").textContent="Read aloud";
+    if(event.error==="canceled"||event.error==="interrupted")return;
+    $("speechNotice").textContent="Audio unavailable. Try Read aloud; the response is still visible.";
+    $("speechNotice").hidden=false;
+  };
+  try {window.speechSynthesis.speak(next);} catch(_){utterance=null;$("readAloud").textContent="Read aloud";}
+}
+function responseSpeech(result) {
+  return result.intent==="answer" && result.text ? result.text : [result.summary,result.status==="failed"&&result.detail].filter(Boolean).join(". ");
+}
+
 const voice = new VoiceInput(window.SpeechRecognition || window.webkitSpeechRecognition, {
   status: message => { $("voiceState").textContent = message; },
   transcript: text => { $("goal").value = text.slice(0,1100); },
@@ -17,9 +49,11 @@ const voice = new VoiceInput(window.SpeechRecognition || window.webkitSpeechReco
   },
   complete: (text,execute) => {
     $("goal").value=text;
+    lastDictatedText=text;
     const active=current?.status==="running"||current?.status==="awaiting_approval"||current?.live?.busy;
     if(execute && current?.live?.automatic && !busy && !active) {
-      command("start",{goal:text});
+      command("start",{goal:text},true);
+      lastDictatedText="";
       $("voiceState").textContent="Command sent to NeuroOS.";
     } else {
       $("voiceState").textContent="Command heard. Press Start when ready.";
@@ -43,25 +77,30 @@ function configure(state) {
   if(state.live.automatic){
     $("modePill").textContent="● Automatic macOS";
     $("modePill").classList.add("mode-live");
-    $("introDescription").textContent="Speak or type a supported task. NeuroOS runs authorized commands directly on your Mac.";
+    $("introDescription").textContent="Ask NeuroOS a question or tell it what to do. It replies using your local model or runs supported Mac tasks.";
+    $("missionHeading").textContent="Ask or command";
+    $("missionSubtitle").textContent="NeuroOS distinguishes questions from desktop actions.";
+    $("goalLabel").textContent="What can I help you with?";
+    $("start").replaceChildren(document.createTextNode("Send to NeuroOS "),item("span","","→"));
+    $("speakLabel").hidden=!canSpeak;
     $("voiceAutoLabel").hidden=false;
     $("previewDescription").textContent="Captured desktop after supported draft/calculator missions; no continuous recording";
     $("emptyPreview").replaceChildren(item("strong","","No captured preview"),item("span","","Open-app missions do not capture private app contents."));
     $("displayMode").textContent="Real macOS · automatic mission";
-    $("completedLabel").textContent="Desktop completions";
-    $("goal").value="Write a note: Hello, I am NeuroOS";
-    $("goal").placeholder="E.g. Open YouTube, or search the web for AI internships";
+    $("completedLabel").textContent="Completed requests";
+    $("goal").value="";
+    $("goal").placeholder="Ask a question or say what to open…";
     const examples=document.querySelectorAll(".sample");
     [["Write note","Write a note: Hello, I am NeuroOS"],["Calculate","Calculate 12 * 8 + 5"],["Open Finder","Open Finder"]].forEach(([label,goal],i)=>{
       examples[i].textContent=label;examples[i].dataset.goal=goal;
     });
-    examples[3].hidden=false;examples[4].hidden=false;
+    examples[3].hidden=false;examples[4].hidden=false;examples[5].hidden=false;examples[6].hidden=false;
     $("liveInstructions").hidden=false;
-    $("liveInstructions").replaceChildren(item("strong","","One mission, one authorization"),item("p","","Start or a completed voice command authorizes opening apps and HTTPS websites, web searches, calculations and new local drafts. No extra approval or app switching."));
+    $("liveInstructions").replaceChildren(item("strong","","One mission, one authorization"),item("p","","Questions and creative requests receive a reply. Supported tasks run once you send them, including multiple app or website launches."));
     $("step").hidden=true;$("auto").hidden=true;
     $("stop").parentElement.classList.add("live-controls");
     $("safetyCopy").textContent="Approved local workflows only. No command execution, file deletion, external send or account actions. Stop prevents further input; already-completed effects remain.";
-    $("reset").textContent="Clear session preview";
+    $("reset").textContent="Clear session & chat";
     return;
   }
   $("modePill").textContent="● Real macOS";
@@ -113,15 +152,43 @@ function renderLive(state) {
   $("countdown").hidden=!live.busy;
   if(live.automatic){
     $("countdownNumber").textContent="…";
-    $("countdownText").textContent=live.cancel_requested?"Stopping before the next action.":"Executing the authorized mission automatically. No additional approval needed.";
+    $("countdownText").textContent=live.cancel_requested?"Stopping before the next action or discarding the reply.":state.intent==="answer"?"Thinking locally with your selected AI model…":"Executing the authorized desktop task.";
+    $("intentBadge").hidden=!state.intent;
+    $("intentBadge").textContent=state.intent==="answer"?"Conversation":"Desktop task";
+    $("intentBadge").classList.toggle("answer",state.intent==="answer");
     $("approval").hidden=true;
     const result=state.mission_result;
     $("missionResult").hidden=!result;
     if(result){
+      $("resultHeading").textContent=result.intent==="answer"?"NeuroOS response":"Mission result";
       $("resultSummary").textContent=result.summary;
+      $("resultText").classList.toggle("answer-text",result.intent==="answer");
+      $("readAloud").hidden=!canSpeak||!responseSpeech(result);
+      const list=$("launchOutcomes");
+      list.hidden=!result.outcomes?.length;
+      list.replaceChildren(...(result.outcomes||[]).map(outcome=>{
+        const row=item("div","launch-outcome");
+        row.append(item("span","",outcome.target),item("span","outcome "+(outcome.status==="unconfirmed"?"failed":"success"),outcome.status));
+        return row;
+      }));
       $("resultText").hidden=!result.text;$("resultText").textContent=result.text||"";
       $("resultPath").hidden=!result.path;$("resultPath").textContent=result.path||"";
       $("resultDetail").hidden=!result.detail;$("resultDetail").textContent=result.detail||"";
+    }
+    const prior=(state.conversation||[]).filter(turn=>turn.id!==state.id).slice().reverse();
+    $("conversationCard").hidden=prior.length===0;
+    const signature=JSON.stringify(prior.map(t=>t.id));
+    if($("conversation").dataset.signature!==signature){
+      $("conversation").dataset.signature=signature;
+      $("conversation").replaceChildren(...prior.map(turn=>{
+        const block=item("div","chat-turn");
+        block.append(item("p","chat-label","You"),item("p","chat-question",turn.question),
+                     item("p","chat-label","NeuroOS"),item("p","chat-reply",turn.reply));return block;
+      }));
+    }
+    if(result&&!live.busy&&state.id===voiceRunId&&state.id!==spokenRunId){
+      spokenRunId=state.id;
+      if($("speakReplies").checked&&state.status!=="stopped")speakText(responseSpeech(result));
     }
     $("notice").hidden=!live.notice;$("notice").textContent=live.notice||"";
     return;
@@ -144,7 +211,7 @@ function renderLive(state) {
 function render(state) {
   const unchanged=state.live && current?.live && state.live.preview_revision===lastRevision;
   current=state; configure(state);
-  $("status").textContent=state.live?.busy?(state.live.automatic?"Executing automatically":"Processing"):statusLabels[state.status]||state.status;
+  $("status").textContent=state.live?.busy?(state.live.automatic?(state.intent==="answer"?"Thinking":"Executing automatically"):"Processing"):(state.intent==="answer"&&state.status==="completed"?"Answered":statusLabels[state.status]||state.status);
   $("status").className="status "+(state.live?.busy?"running":state.status);
   if(unchanged){renderLive(state);controls();return;}
   $("steps").replaceChildren(document.createTextNode(state.steps+" "),item("small","", "/ "+state.max_steps));
@@ -185,15 +252,21 @@ function render(state) {
   if(state.status!=="running")runningAuto=false;
   renderLive(state);controls();
 }
-async function command(path,data={}) {
+async function command(path,data={},fromVoice=false) {
   if(busy||voice.active)return;
+  if(path==="start"||path==="reset") {
+    stopSpeech();
+    $("speechNotice").hidden=true;
+    voiceRunId=null;
+  }
   busy=true; requestSeq++; showError(""); controls();
   try{
     const r=await fetch("/api/"+path,{method:"POST",headers:{"Content-Type":"application/json","X-NeuroOS-Token":token},body:JSON.stringify(data)});
     const answer=await r.json();
     if(!r.ok)throw Error(answer.error||"Request failed");
+    if(path==="start"&&fromVoice)voiceRunId=answer.id;
     render(answer);
-  }catch(err){showError(err.message);runningAuto=false;}
+  }catch(err){showError(err.message);runningAuto=false;if(fromVoice&&$("speakReplies").checked)speakText(err.message);}
   finally{busy=false;controls();}
 }
 async function autoLoop(epoch){
@@ -215,19 +288,32 @@ async function poll(){
 $("voiceMic").addEventListener("click",()=>{
   if(voice.active) { voice.cancel(); return; }
   if($("voiceMic").disabled) return;
+  stopSpeech();
   previousGoal=$("goal").value;
   showError("");
   voice.start({lang:"en-IN",execute:Boolean(current?.live?.automatic && $("voiceAuto").checked)});
 });
-window.addEventListener("pagehide",()=>voice.cancel());
+window.addEventListener("pagehide",()=>{voice.cancel();stopSpeech();});
 document.addEventListener("visibilitychange",()=>{if(document.hidden&&voice.active)voice.cancel("Voice input cancelled because the dashboard was hidden.");});
-$("start").addEventListener("click",()=>command("start",{goal:$("goal").value}));
+$("start").addEventListener("click",()=>{
+  const goal=$("goal").value;
+  command("start",{goal},Boolean(lastDictatedText&&lastDictatedText===goal));
+  lastDictatedText="";
+});
+$("goal").addEventListener("keydown",event=>{
+  if(event.key==="Enter"&&!event.shiftKey&&current?.live?.automatic&&!$("start").disabled){event.preventDefault();$("start").click();}
+});
+$("readAloud").addEventListener("click",()=>{
+  if(utterance){stopSpeech();return;}
+  if(current?.mission_result)speakText(responseSpeech(current.mission_result));
+});
+$("speakReplies").addEventListener("change",()=>{if(!$("speakReplies").checked)stopSpeech();});
 $("step").addEventListener("click",()=>command("step"));
 $("auto").addEventListener("click",()=>{runningAuto=!runningAuto;generation++;controls();if(runningAuto)autoLoop(generation);});
 $("stop").addEventListener("click",async()=>{runningAuto=false;generation++;controls();while(busy)await new Promise(r=>setTimeout(r,30));await command("stop");});
-$("reset").addEventListener("click",()=>{runningAuto=false;generation++;command("reset");});
+$("reset").addEventListener("click",()=>{runningAuto=false;generation++;lastDictatedText="";command("reset");});
 $("approve").addEventListener("click",()=>command("approve",{approval_id:current.live.approval_id,allowed:true}));
 $("deny").addEventListener("click",()=>command("approve",{approval_id:current.live.approval_id,allowed:false}));
 $("overlay").addEventListener("change",drawBoxes);
-document.querySelectorAll(".sample").forEach(b=>b.addEventListener("click",()=>{$("goal").value=b.dataset.goal;}));
+document.querySelectorAll(".sample").forEach(b=>b.addEventListener("click",()=>{lastDictatedText="";$("goal").value=b.dataset.goal;}));
 poll().then(()=>{if(current?.live)setInterval(poll,500);});

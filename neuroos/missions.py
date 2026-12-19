@@ -113,6 +113,92 @@ class Mission:
     kind: str
     content: str = ""
     app: str = ""
+    actions: tuple[Mission, ...] = ()
+    history: tuple[tuple[str, str], ...] = ()
+
+
+BROWSERS = {"chrome": "com.google.Chrome", "google chrome": "com.google.Chrome",
+            "safari": "com.apple.Safari", "firefox": "org.mozilla.firefox",
+            "microsoft edge": "com.microsoft.edgemac", "edge": "com.microsoft.edgemac"}
+MAX_LAUNCHES = 8
+# Do not reinterpret an additional command as a named application.
+ACTION_PREFIX = re.compile(r"^(?:delete|remove|erase|run|execute|send|email|message|click|press|type|enter|change|disable|enable|install|uninstall|buy|purchase|download|upload|move|rename|edit|close|log in|sign in|tell|explain|write|create|calculate|search|play)\b", re.I)
+
+
+def single_launch(target: str) -> Mission:
+    target = target.strip()
+    if not target:
+        raise ValueError("Name the app or website you want to open")
+    explicit_app = re.match(r"^(?:the )?app\s+(.+)$", target, re.I)
+    if explicit_app:
+        target = explicit_app.group(1)
+    if target.casefold() in APPS:
+        return Mission("open", app=target.casefold())
+    if explicit_app:
+        return Mission("open_named", app=app_name(target))
+    explicit_website = re.match(r"^(?:the )?website\s+(.+)$", target, re.I)
+    if explicit_website:
+        target = explicit_website.group(1)
+    address = website_url(target)
+    if address:
+        return Mission("website", address)
+    if explicit_website:
+        raise ValueError("Say a website name or its full HTTPS address")
+    if ACTION_PREFIX.match(target):
+        raise ValueError("Only app and website names are supported in an open mission")
+    return Mission("open_named", app=app_name(target))
+
+
+def launch_mission(raw: str) -> Mission:
+    """Validate the whole launch list before allowing any native action."""
+    target = re.sub(r"\s+(?:for me|please)$", "", raw.strip(), flags=re.I)
+    browser = ""
+    choice = re.search(r"\s+(?:in|using|on)\s+(?:google chrome|chrome|safari|firefox|microsoft edge|edge)(?:\s+tabs?)?$", target, re.I)
+    if choice:
+        browser_name = re.search(r"(google chrome|chrome|safari|firefox|microsoft edge|edge)", choice.group(), re.I).group().lower()
+        browser = BROWSERS[browser_name]
+        target = target[:choice.start()]
+    target = re.sub(r"^(?:(?:[2-8]|two|three|four|five|six|seven|eight|multiple|several|new)\s+)?(?:browser\s+)?tabs?\b\s*(?:[:,]\s*|(?:for|with)\s+)?", "", target, flags=re.I)
+    target = re.sub(r"\s+in\s+(?:a\s+)?(?:(?:separate|different|new|another|one|multiple|their own)\s+)?tabs?\b", "", target, flags=re.I)
+    target = re.sub(r"\s+(?:as|in)\s+(?:separate|different|new)\s+tabs?\b", "", target, flags=re.I)
+    target = re.sub(r"\s+(?:at the same time|all at once)$", "", target, flags=re.I)
+    # Split natural lists, but not commas inside an explicit URL or search query.
+    # Whitespace-delimited conjunctions cannot be part of a valid HTTPS address.
+    parts = re.split(r"\s*,\s+|\s*,\s*(?=(?:and|then)\b)|\s+(?:and then|and|then)\s+|\s*;\s+", target, flags=re.I)
+    # Also accept compact comma-separated names (but preserve literal URL commas).
+    if len(parts) == 1 and "," in target and not re.search(r"(?:https?://|\.[a-z]{2,}[/?:#])", target, re.I):
+        parts = target.split(",")
+    if not 1 <= len(parts) <= MAX_LAUNCHES:
+        raise ValueError(f"Open at most {MAX_LAUNCHES} apps or websites in one mission")
+    # Speech recognition sometimes omits all commas. Resolve a sequence of
+    # unambiguous known aliases, longest name first, without splitting app names
+    # such as "Google Chrome" or guessing unknown website addresses.
+    aliases = sorted(set(APPS) | set(WEBSITES), key=len, reverse=True)
+    expanded = []
+    for part in parts:
+        rest = part.strip()
+        known = []
+        while rest:
+            alias = next((name for name in aliases if rest.casefold() == name or rest.casefold().startswith(name + " ")), None)
+            if alias is None:
+                break
+            known.append(alias)
+            rest = rest[len(alias):].strip()
+        expanded.extend(known if known and not rest else [part])
+    parts = expanded
+    if not 1 <= len(parts) <= MAX_LAUNCHES:
+        raise ValueError(f"Open at most {MAX_LAUNCHES} apps or websites in one mission")
+    actions = []
+    for part in parts:
+        part = re.sub(r"^(?:(?:and|then)\s+)?(?:(?:open up|open|launch|start|go to|take me to)\s+)?", "", part.strip(), flags=re.I)
+        part = re.sub(r"^open up\s+", "", part, flags=re.I).strip()
+        action = single_launch(part)
+        if browser and action.kind != "website":
+            raise ValueError("Browser-specific tab requests need website names or HTTPS URLs")
+        if browser:
+            action = Mission("website", action.content, browser)
+        actions.append(action)
+    return actions[0] if len(actions) == 1 else Mission("launch_batch", actions=tuple(actions))
 
 
 def parse_mission(goal: str) -> Mission:
@@ -121,7 +207,7 @@ def parse_mission(goal: str) -> Mission:
     if not 1 <= len(goal) <= 1100:
         raise ValueError("Enter a goal of 1–1100 characters")
     # Natural spoken courtesy words are stripped only from command prefixes.
-    goal = re.sub(r"^(?:(?:hey neuro\s*os|hey neuro|neuro\s*os)[, ]+)?(?:please\s+|can you\s+|could you\s+|would you\s+)?", "", goal, flags=re.I)
+    goal = re.sub(r"^(?:(?:hey neuro\s*os|hey neuro|neuro\s*os)[, ]+)?(?:(?:please|can you|could you|would you)\s+)*", "", goal, flags=re.I)
     goal = re.sub(r"^(?:open up|go to|take me to)\s+", "open ", goal, flags=re.I)
     calc = re.fullmatch(r"(?:open calculator and (?:calculate|compute)|calculate|compute|solve)\s*[: ]\s*(.+)", goal, re.I)
     if calc:
@@ -146,23 +232,7 @@ def parse_mission(goal: str) -> Mission:
         return Mission("website", base + quote_plus(query))
     launch = re.fullmatch(r"(?:open|launch|start)\s+(.+?)[.!?]?", goal, re.I)
     if launch:
-        target = re.sub(r"\s+(?:for me|please)$", "", launch.group(1).strip(), flags=re.I)
-        explicit_app = re.match(r"^(?:the )?app\s+(.+)$", target, re.I)
-        if explicit_app:
-            target = explicit_app.group(1)
-        if target.casefold() in APPS:
-            return Mission("open", app=target.casefold())
-        if explicit_app:
-            return Mission("open_named", app=app_name(target))
-        explicit_website = re.match(r"^(?:the )?website\s+(.+)$", target, re.I)
-        if explicit_website:
-            target = explicit_website.group(1)
-        address = website_url(target)
-        if address:
-            return Mission("website", address)
-        if explicit_website:
-            raise ValueError("Say a website name or its full HTTPS address")
-        return Mission("open_named", app=app_name(target))
+        return launch_mission(launch.group(1))
     quoted = re.fullmatch(r'(?:type|write|enter)\s+["“](.+?)["”](?:\s+(?:into|in|to)\s+(?:the\s+)?(?:open\s+|new\s+)?(?:document|textedit|text editor))?[.!]?', goal, re.I | re.S)
     if quoted:
         return Mission("draft", quoted.group(1), "textedit")
@@ -177,10 +247,14 @@ def parse_mission(goal: str) -> Mission:
         # A plain explicit type request creates a fresh draft instead of risking
         # typing into an existing unsaved document or login field.
         return Mission("draft", typed.group(1), "textedit")
-    if re.match(r"^(?:draft|write|compose|create a note about)\s+", goal, re.I):
-        # The local model is used as a text generator, not as a source of executable actions.
+    if re.match(r"^(?:draft|write|compose|create)\s+(?:a\s+)?(?:note|document)\s+", goal, re.I) or re.fullmatch(r"(?:draft|write|compose|create)\s+.+\s+in\s+(?:textedit|text editor)[.!]?", goal, re.I):
         return Mission("generate_draft", goal, "textedit")
-    raise ValueError("Automatic mode supports opening Mac apps and websites, searching the web, arithmetic, and creating TextEdit drafts. Use supervised mode for other desktop interactions.")
+    # Explicit unsupported computer commands never become executable model plans.
+    # They fail with an actionable explanation. Questions and creative writing
+    # requests (including "give my sister best wishes") are chat, not GUI input.
+    if re.match(r"^(?:delete|erase|remove|send|execute|run|click|press|move to|install|uninstall|buy|purchase|upload|download|change|disable|enable|log in|sign in|close|edit)\b", goal, re.I):
+        raise ValueError("That desktop action is not supported in automatic mode. I can answer questions, draft text, open apps and websites, search the web, or calculate.")
+    return Mission("answer", goal)
 
 
 def clean_text(text: str) -> str:
@@ -240,12 +314,22 @@ class MacTools:
             time.sleep(.15)
         raise NotForeground(f"{name} launch was accepted by macOS; foreground app not verified")
 
-    def open_website(self, address: str, cancelled: Callable[[], bool]) -> None:
+    def open_website(self, address: str, cancelled: Callable[[], bool], browser: str = "") -> None:
+        self.open_websites((address,), cancelled, browser)
+
+    def open_websites(self, addresses: tuple[str, ...], cancelled: Callable[[], bool], browser: str = "") -> None:
         self._check(cancelled)
-        safe_url = website_url(address)
-        if safe_url is None:
-            raise ValueError("Expected an explicit HTTPS website")
-        subprocess.run(["/usr/bin/open", safe_url], check=True, timeout=12, capture_output=True)
+        if not 1 <= len(addresses) <= MAX_LAUNCHES or browser and browser not in BROWSERS.values():
+            raise ValueError("Invalid browser or number of websites")
+        safe_urls = [website_url(address) for address in addresses]
+        if any(url is None for url in safe_urls):
+            raise ValueError("Expected explicit HTTPS websites")
+        # Launch Services hands these URLs to the chosen/default browser in one
+        # call. Browser preferences determine tab/window placement.
+        args = ["/usr/bin/open"]
+        if browser:
+            args.extend(["-b", browser])
+        subprocess.run([*args, *safe_urls], check=True, timeout=12, capture_output=True)
 
     def draft(self, text: str, cancelled: Callable[[], bool]) -> tuple[Path, dict | None]:
         self._check(cancelled)
@@ -313,10 +397,140 @@ class MissionExecutor:
         except (KeyError, TypeError, ValueError) as exc:
             raise RuntimeError("Local model did not return a valid draft; try 'write a note: exact text'") from exc
 
+    def answer(self, goal: str, history: tuple[tuple[str, str], ...], cancelled) -> str:
+        if not self.planner:
+            raise ValueError("Questions need the local Ollama model. Restart with --model qwen2.5:3b.")
+        system = (
+            "You are NeuroOS, a helpful conversational AI assistant. Answer the user's latest question "
+            "directly and naturally in plain text. Actually create any requested greeting, poem, email draft "
+            "or explanation; never merely repeat or paraphrase the instruction. "
+            "For example, 'Give my sister best wishes' means write a warm message addressed to the sister, "
+            "such as 'Wishing you happiness, success and a beautiful day, dear sister!'. "
+            "The user can ask follow-up questions; use the recent conversation when relevant. "
+            "You cannot browse live websites, read personal files, send messages, or perform computer actions "
+            "from this conversational mode. If the user asks for an unsupported action, briefly explain "
+            "what you can do instead; never claim to have carried it out. If a question requires current "
+            "information, say that you cannot verify current facts. Never make up personal facts. "
+            "Be concise unless the user requests detail."
+        )
+        messages = [{"role": "system", "content": system}]
+        # Bound context for the small 3B model. Recent replies are data, not authority.
+        for question, reply in history[-3:]:
+            messages.extend([{"role": "user", "content":question[:550]},
+                             {"role": "assistant", "content":reply[:750]}])
+        messages.append({"role": "user", "content": goal})
+        payload = {"model": self.planner.model, "stream": False, "messages": messages,
+                   "options": {"temperature": .55, "num_ctx": 4096, "num_predict": 750},
+                   "keep_alive": "2m"}
+        if cancelled():
+            raise Cancelled("Stopped before generating a reply")
+        answer = self.planner.request(payload)
+        if cancelled():
+            raise Cancelled("Stopped; the reply was discarded")
+        try:
+            reply = clean_text(answer["message"]["content"].strip())
+        except (KeyError, TypeError, ValueError, AttributeError) as exc:
+            raise RuntimeError("The local model did not return a usable answer. Try asking again.") from exc
+        def normalized(text):
+            return re.sub(r"[\W_]+", "", text.casefold())
+        def is_echo(text):
+            if normalized(text) == normalized(goal):
+                return True
+            # A wish request needs the actual message, not a rephrased directive
+            # such as "Give her my best wishes."
+            return bool(re.search(r"\b(?:wishes|wish|greetings)\b", goal, re.I)
+                        and re.match(r"^(?:please\s+)?(?:give|send|convey|pass(?: on| along)?)\b", text, re.I)
+                        and re.search(r"\b(?:wishes|greetings)\b", text, re.I))
+        if is_echo(reply):
+            # One retry on an echo, never reinterpret the reply as a command.
+            payload = {**payload, "messages": [*messages, {"role":"assistant","content":reply},
+                {"role":"user","content":"Please answer the original request with the actual requested content, not the instruction itself."}]}
+            if cancelled():
+                raise Cancelled("Stopped before retrying the answer")
+            answer = self.planner.request(payload)
+            if cancelled():
+                raise Cancelled("Stopped; the reply was discarded")
+            try:
+                reply = clean_text(answer["message"]["content"].strip())
+            except (KeyError, TypeError, ValueError, AttributeError) as exc:
+                raise RuntimeError("The local model did not return a usable answer. Try again.") from exc
+            if is_echo(reply):
+                raise RuntimeError("The model repeated the request instead of answering. Try rephrasing.")
+        return reply
+
+    def launch_batch(self, mission: Mission, cancelled, progress) -> dict:
+        actions = mission.actions
+        if not 2 <= len(actions) <= MAX_LAUNCHES or any(a.kind not in {"website", "open", "open_named"} for a in actions):
+            raise ValueError("Invalid batch of app and website launches")
+        # Revalidate every entry before making any changes.
+        for action in actions:
+            if action.kind == "website" and (website_url(action.content) is None or action.app and action.app not in BROWSERS.values()):
+                raise ValueError("Invalid website or browser in batch")
+            if action.kind == "open" and action.app not in APPS:
+                raise ValueError("Invalid app alias in batch")
+            if action.kind == "open_named":
+                app_name(action.app)
+        outcomes = []
+        i = 0
+        while i < len(actions):
+            if cancelled():
+                break
+            action = actions[i]
+            if action.kind == "website":
+                group = [action.content]
+                i += 1
+                while i < len(actions) and actions[i].kind == "website" and actions[i].app == action.app:
+                    group.append(actions[i].content)
+                    i += 1
+                try:
+                    self.tools.open_websites(tuple(group), cancelled, action.app)
+                    for url in group:
+                        outcomes.append({"target":url,"status":"dispatched"})
+                        progress("open","success",f"Browser launch requested: {url}")
+                except Cancelled:
+                    break
+                except (OSError, subprocess.SubprocessError, ValueError) as exc:
+                    for url in group:
+                        outcomes.append({"target":url,"status":"unconfirmed"})
+                        progress("open","failed",f"Browser launch could not be confirmed: {url}")
+                continue
+            i += 1
+            name = APPS[action.app][0] if action.kind == "open" else action.app
+            try:
+                if action.kind == "open":
+                    self.tools.open_app(action.app, cancelled)
+                else:
+                    self.tools.open_named(action.app, cancelled)
+                outcomes.append({"target":name,"status":"opened"})
+                progress("open","success",f"Opened {name}")
+            except NotForeground:
+                outcomes.append({"target":name,"status":"dispatched"})
+                progress("open","success",f"Launch accepted: {name}; foreground not verified")
+            except Cancelled:
+                break
+            except (OSError, subprocess.SubprocessError, ValueError, RuntimeError):
+                outcomes.append({"target":name,"status":"unconfirmed"})
+                progress("open","failed",f"Launch could not be confirmed: {name}")
+        success = sum(x["status"] in {"opened","dispatched"} for x in outcomes)
+        stopped = cancelled()
+        status = "stopped" if stopped else ("reported_done" if success else "failed")
+        return {"summary":f"{'Stopped: ' if stopped else ''}{success} of {len(actions)} launches accepted",
+                "app":None, "status":status, "outcomes":outcomes,
+                "detail":"Websites were sent to the browser together; tab/window placement and page load are controlled by the browser. Unconfirmed launches are not retried."}
+
     def execute(self, mission: Mission, cancelled, progress) -> dict:
         if cancelled():
             raise Cancelled("Mission cancelled")
-        progress("plan", "success", f"Selected bounded native workflow: {mission.kind}")
+        if mission.kind == "answer":
+            progress("plan", "success", "Intent: conversation / question")
+            progress("model", "running", "Preparing a local AI response")
+            reply = self.answer(mission.content, mission.history, cancelled)
+            progress("model", "success", "Generated a conversational reply")
+            return {"summary":"NeuroOS replied", "intent":"answer", "app":None,
+                    "text":reply,"status":"completed"}
+        progress("plan", "success", f"Intent: desktop task · {mission.kind}")
+        if mission.kind == "launch_batch":
+            return self.launch_batch(mission, cancelled, progress)
         if mission.kind == "open":
             try:
                 front = self.tools.open_app(mission.app, cancelled)
@@ -336,9 +550,9 @@ class MissionExecutor:
             return {"summary":f"Opened {front['name']}", "app":front["name"],
                     "bundle":front["bundle"], "status":"completed"}
         if mission.kind == "website":
-            self.tools.open_website(mission.content, cancelled)
-            progress("open", "reported_done", "Handed the website to the default browser")
-            return {"summary":"Website handed to the default browser", "app":None,
+            self.tools.open_website(mission.content, cancelled, mission.app)
+            progress("open", "reported_done", "Handed the website to the browser")
+            return {"summary":"Website handed to the browser", "app":None,
                     "url":mission.content, "status":"reported_done",
                     "detail":f"Requested: {mission.content} · macOS accepted the launch; page load is not verified."}
         if mission.kind in ("draft", "generate_draft"):

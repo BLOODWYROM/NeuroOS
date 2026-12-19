@@ -12,7 +12,7 @@
 <body>
 <header class="topbar">
   <div class="brand"><div class="logo" aria-hidden="true"><span></span><span></span><span></span></div><div><strong>Neuro<span>OS</span></strong><small>Agent control center</small></div></div>
-  <div class="head-right"><span class="pill" id="modePill"><i></i> Local sandbox</span><span class="version">v1.3</span></div>
+  <div class="head-right"><span class="pill" id="modePill"><i></i> Local sandbox</span><span class="version">v1.4</span></div>
 </header>
 <main>
   <section class="intro">
@@ -35,8 +35,8 @@
     </section>
     <aside class="right">
       <section class="card controls">
-        <div class="card-heading"><div><h2>Mission</h2><p>Choose an objective to give the planner.</p></div></div>
-        <label for="goal">Goal</label>
+        <div class="card-heading"><div><h2 id="missionHeading">Mission</h2><p id="missionSubtitle">Choose an objective to give the planner.</p></div><span id="intentBadge" class="intent-badge" hidden></span></div>
+        <label for="goal" id="goalLabel">Goal</label>
         <textarea id="goal" maxlength="1100" rows="3" placeholder="Create a note: Ship NeuroOS" spellcheck="false">Create a note: NeuroOS is online</textarea>
         <div class="voice-bar" id="voiceBar">
           <div class="voice-main">
@@ -48,6 +48,7 @@
             <span id="voiceState" role="status" aria-live="polite">Ready</span>
           </div>
           <label class="voice-auto" id="voiceAutoLabel" hidden><input id="voiceAuto" type="checkbox" checked> Run automatically after speech</label>
+          <label class="voice-auto" id="speakLabel" hidden><input id="speakReplies" type="checkbox" checked> Speak replies to voice commands</label>
           <p id="voicePrivacy">English speech recognition uses your browser's service, which may send audio to its provider. Microphone is on only while listening.</p>
         </div>
         <div class="examples" id="examples" aria-label="Example goals">
@@ -56,6 +57,8 @@
           <button class="sample" data-goal="Enable focus mode">Focus mode</button>
           <button class="sample" data-goal="Open YouTube" hidden>Open YouTube</button>
           <button class="sample" data-goal="Search the web for AI internships in India" hidden>Web search</button>
+          <button class="sample" data-goal="Give my sister best wishes" hidden>Ask a question</button>
+          <button class="sample" data-goal="Open YouTube, GitHub and LinkedIn in Chrome" hidden>Open 3 tabs</button>
         </div>
         <div id="liveInstructions" class="live-instructions" hidden>
           <strong>Focus a harmless target app</strong>
@@ -68,9 +71,15 @@
         <div class="notice" id="notice" role="status" hidden></div>
       </section>
       <section class="card result" id="missionResult" hidden>
-        <div class="card-heading"><div><h2>Mission result</h2><p id="resultSummary"></p></div></div>
+        <div class="card-heading"><div><h2 id="resultHeading">Mission result</h2><p id="resultSummary"></p></div><button id="readAloud" class="subtle" hidden>Read aloud</button></div>
         <pre id="resultText" hidden></pre><p id="resultPath" class="result-path" hidden></p>
         <p id="resultDetail" class="result-detail" hidden></p>
+        <div id="launchOutcomes" class="launch-outcomes" hidden></div>
+        <p id="speechNotice" class="muted speech-notice" role="status" hidden></p>
+      </section>
+      <section class="card" id="conversationCard" hidden>
+        <div class="card-heading"><div><h2>Recent conversation</h2><p>Temporary context for follow-up questions.</p></div></div>
+        <div class="conversation" id="conversation"></div>
       </section>
       <section class="card approval" id="approval" hidden>
         <div class="card-heading"><div><h2>Review next action</h2><p>Only the exact approved input will be dispatched.</p></div></div>
@@ -90,6 +99,6 @@
     <section class="card"><div class="card-heading"><div><h2>Session memory</h2><p>Local SQLite audit history</p></div></div><div id="history" class="history"><p class="muted empty">No sessions yet.</p></div></section>
   </div>
 </main>
-<footer>NeuroOS v1.3 <span>Local-first AI agent research project</span></footer>
+<footer>NeuroOS v1.4 <span>Local-first AI agent research project</span></footer>
 </body>
 </html>
