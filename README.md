@@ -21,6 +21,17 @@ npx vercel deploy --prod
 
 See [Vercel deployment instructions](docs/vercel.md) for more detail.
 
+## NeuroOS v2.7 — one command across apps
+
+Try `In Notes: create a note and write Study AI then in Calendar: show this week`
+in the local dashboard. Use `Show controls in Notes` to discover exact control
+labels, or link a trusted macOS Shortcut to an app-specific phrase. Direct
+messages can share a queue with app tasks. The new Instagram and Snapchat
+Web senders are experimental and require one-time chat linking in Chrome.
+They have been tested against offline fixtures only.
+
+[Setup, examples, privacy and limits](docs/app-actions.md)
+
 ## NeuroOS v2.6.1 — verified Apple Music playback
 
 Native Music control now supports **Open Apple Music and play music**,
@@ -137,8 +148,7 @@ actionable errors instead of a conversational answer that cannot send.
 The dedicated Chrome profile opens WhatsApp Web using the user's own linked
 account; it is not automation of the native WhatsApp desktop window. Unverified
 recipient, duplicate name, group results, a changed chat, existing different
-draft, missing login, or uncertain send stop without an automatic retry. Other
-messaging apps are not yet connected to the personal sender. See
+draft, missing login, or uncertain send stop without an automatic retry. See
 [WhatsApp setup](docs/whatsapp.md).
 
 ## NeuroOS v2.4 — longer in-app workflows and app handoffs
@@ -172,7 +182,7 @@ routes each clause to a browser navigator, a native macOS app controller, a
 local AI planning worker, or another supported desktop tool. It executes the
 queue in order: native GUI work cannot safely compete for one foreground window.
 With `--auto-plan --native-agent`, supported mixed plans need no per-step approval.
-The existing WhatsApp integration still uses standalone explicit commands.
+Exact personal WhatsApp sends can also run in explicit queues as of v2.7.
 
 Examples:
 - `Open YouTube, Amazon, GitHub and LinkedIn in Chrome`
@@ -321,7 +331,7 @@ python -m neuroos dashboard --mode desktop --supervised --model qwen2.5:3b --por
 
 This uses vision/OCR target selection, a focus-switch countdown, freshness checks and per-action human approval. The terminal command interface (`python -m neuroos run ... --mode desktop`) also remains supervised. Add `--vision` only with `--supervised` and a local image-capable model. Native results remain experimental and must be tested on your Mac.
 
-Automatic mode is deliberately limited to the supported application workflows. It does not execute arbitrary commands, delete files, transact online or change security settings. Explicit selected TXT/MD in-place edits are supported with a backup; ordinary drafts never overwrite existing documents. Messaging is limited to personal WhatsApp drafts, the opt-in one-recipient personal Web sender, and the explicitly configured Business integration described above. Unsupported direct operations are rejected; generated plans explicitly list unfulfilled parts of a request.
+Automatic mode is deliberately limited to the supported application workflows. It does not execute arbitrary commands, delete files, transact online or change security settings. Explicit selected TXT/MD in-place edits are supported with a backup; ordinary drafts never overwrite existing documents. Messaging requires dedicated senders or a user-linked Shortcut as described above. Unsupported direct operations are rejected; generated plans explicitly list unfulfilled parts of a request.
 
 ## Evaluation
 

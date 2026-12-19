@@ -143,6 +143,7 @@ class Mission:
     history: tuple[tuple[str, str], ...] = ()
     source: str = ""
     label: str = ""
+    chat_binding: tuple[str, str] | None = None
 
 
 BROWSERS = {"chrome": "com.google.Chrome", "google chrome": "com.google.Chrome",

@@ -12,7 +12,7 @@
 <body>
 <header class="topbar">
   <div class="brand"><div class="logo" aria-hidden="true"><span></span><span></span><span></span></div><div><strong>Neuro<span>OS</span></strong><small>Agent control center</small></div></div>
-  <div class="head-right"><span class="pill" id="modePill"><i></i> Local sandbox</span><span class="version">v2.6.1</span></div>
+  <div class="head-right"><span class="pill" id="modePill"><i></i> Local sandbox</span><span class="version">v2.7.0</span></div>
 </header>
 <main>
   <section class="intro">
@@ -48,6 +48,8 @@
             <span id="voiceState" role="status" aria-live="polite">Ready</span>
           </div>
           <label class="voice-auto" id="voiceAutoLabel" hidden><input id="voiceAuto" type="checkbox" checked> Run automatically after speech</label>
+          <label class="voice-auto" id="longLabel" hidden><input id="longVoice" type="checkbox"> Pause between tasks until I tap Finish</label>
+          <button type="button" id="finishVoice" hidden>Finish command</button>
           <label class="voice-auto" id="wakeLabel" hidden><input id="wakeMode" type="checkbox"> Listen for “Hey NeuroOS” while this dashboard is visible</label>
           <label class="voice-auto" id="speakLabel" hidden><input id="speakReplies" type="checkbox" checked> Speak replies to voice commands</label>
           <p id="voicePrivacy">English speech recognition uses your browser's service, which may send audio to its provider. Microphone is on only while listening. Wake mode is opt-in and stops when the dashboard is hidden.</p>
@@ -69,6 +71,8 @@
           <button class="sample" data-goal="Prepare a presentation about the history of computer science" hidden>Make presentation</button>
           <button class="sample" data-goal="Create a to-do list for tomorrow and open Calendar" hidden>Plan a task</button>
           <button class="sample" data-goal="Open WhatsApp and send a message to Riya saying Hello" hidden>Send WhatsApp</button>
+          <button class="sample" data-goal="List app actions" hidden>Linked actions</button>
+          <button class="sample native-control" data-goal="Show controls in Notes" hidden>Inspect controls</button>
           <button class="sample" data-goal="List WhatsApp contacts" hidden>WhatsApp contacts</button>
           <button class="sample native-control" data-goal="Open Notes and create a note then write Study AI, then switch to Calendar and show this week, then return to Notes and show the note" hidden>Switch apps</button>
           <button class="sample native-control" data-goal="Control Notes: Create a new note and write NeuroOS is online" hidden>Control Notes</button>
@@ -120,6 +124,6 @@
     <section class="card"><div class="card-heading"><div><h2>Session memory</h2><p>Local SQLite audit history</p></div></div><div id="history" class="history"><p class="muted empty">No sessions yet.</p></div></section>
   </div>
 </main>
-<footer>NeuroOS v2.6.1 <span>Local-first AI agent research project</span></footer>
+<footer>NeuroOS v2.7.0 <span>Local-first AI agent research project</span></footer>
 </body>
 </html>

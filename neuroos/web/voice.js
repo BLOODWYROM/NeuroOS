@@ -18,28 +18,29 @@ class VoiceInput {
   static safeWakeAuto(command) {
     // Ambient audio is not a reliable authorization channel for external
     // side effects. Only research, questions and straightforward navigation.
-    if (/\b(?:send|message|text|tell|write|create|edit|delete|buy|purchase|pay|submit|apply|install|execute|run|control|press|click|type|remember|forget|replace|set|change|file|resume|document|password|contact|whatsapp)\b/i.test(command)) return false;
-    if (/^(?:open|launch|go to)\b/i.test(command) && /\b(?:and|then|switch|return|use|in)\b/i.test(command)) return false;
+    if (/\b(?:send|message|text|tell|write|create|edit|delete|buy|purchase|pay|submit|apply|install|execute|run|control|press|click|type|remember|forget|replace|set|change|file|resume|document|password|contact|whatsapp|dm|instagram|snapchat|shortcut)\b/i.test(command)) return false;
+    if (/[,;:\n]|\b(?:then|switch|launch|open|control|use|go to)\b/i.test(command.replace(/^(?:open|launch|go to)\s+/i,''))) return false;
+    if (/^(?:open|launch|go to)\b/i.test(command) && /\b(?:and|then|switch|return|use|in|to)\b/i.test(command)) return false;
     return /^(?:what|why|how|who|when|where|explain|research|look up|find|search|read|summarize|calculate|open|launch|go to)\b/i.test(command);
   }
 
   get active() { return this.session !== null; }
   get supported() { return typeof this.Recognition === "function"; }
 
-  start({lang = "en-IN", execute = false} = {}) {
+  start({lang = "en-IN", execute = false, continuous = false} = {}) {
     if (this.active || !this.supported) return false;
-    const s = {recognition: null, timer: null, final: "", hasInterim: false, aborted: false, execute};
+    const s = {recognition: null, timer: null, final: "", hasInterim: false, aborted: false, execute, continuous, finishing:false};
     this.session = s;
     try {
       s.recognition = new this.Recognition();
       const r = s.recognition;
       r.lang = lang;
-      r.continuous = false;
+      r.continuous = continuous;
       r.interimResults = true;
       r.maxAlternatives = 1;
       const current = () => this.session === s && !s.aborted;
       r.onstart = () => {
-        if (current()) this.callbacks.status?.("Listening… speak one command.");
+        if (current()) this.callbacks.status?.(continuous?"Listening… tap Finish after your last task.":"Listening… speak one command.");
       };
       r.onresult = event => {
         if (!current()) return;
@@ -66,6 +67,7 @@ class VoiceInput {
       };
       r.onend = () => {
         if (!current()) return;
+        if (continuous && !s.finishing) return this.finish(s,"Listening ended early. Nothing was executed.",false);
         const transcript = s.final.trim();
         if (!transcript || s.hasInterim) return this.finish(s, "No complete command heard. Try again.", false);
         if (transcript.length > 1100) return this.finish(s, "The voice command is too long. Try a shorter command.", false);
@@ -73,7 +75,7 @@ class VoiceInput {
       };
       s.timer = setTimeout(() => {
         if (current()) this.cancel("Listening timed out. No command was executed.");
-      }, this.timeout);
+      }, continuous ? 90000 : this.timeout);
       this.callbacks.change?.(true);
       this.callbacks.status?.("Requesting microphone access…");
       r.start();
@@ -95,6 +97,14 @@ class VoiceInput {
     this.callbacks.change?.(false);
     this.callbacks.status?.(message);
     if (accept) this.callbacks.complete?.(s.final, s.execute);
+  }
+
+  endCommand() {
+    const s=this.session;
+    if (!s?.continuous || s.finishing) return;
+    s.finishing=true;
+    try { s.recognition.stop(); }
+    catch { this.cancel("Could not finish safely. Nothing was executed."); }
   }
 
   cancel(message = "Voice input cancelled. No command executed.") {

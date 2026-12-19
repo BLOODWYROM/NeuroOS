@@ -53,22 +53,22 @@ def _on_whatsapp(url):
 
 
 @contextmanager
-def browser_session(*,visible=False):
+def browser_session(*,visible=False,profile=PROFILE):
     try:
         from playwright.sync_api import sync_playwright
     except ImportError as exc:
-        raise RuntimeError("Install the personal WhatsApp dependency: python -m pip install playwright") from exc
-    if PROFILE.is_symlink():
+        raise RuntimeError("Install the chat dependency: python -m pip install playwright") from exc
+    if profile.is_symlink():
         raise ValueError("WhatsApp profile must not be a symbolic link")
-    PROFILE.mkdir(parents=True,exist_ok=True,mode=0o700)
-    PROFILE.chmod(0o700)
+    profile.mkdir(parents=True,exist_ok=True,mode=0o700)
+    profile.chmod(0o700)
     with sync_playwright() as playwright:
         try:
             context=playwright.chromium.launch_persistent_context(
-                str(PROFILE.resolve()),channel="chrome",headless=not visible,
+                str(profile.resolve()),channel="chrome",headless=not visible,
                 accept_downloads=False,chromium_sandbox=True,viewport={"width":1440,"height":960})
         except Exception as exc:
-            raise RuntimeError("Could not open the dedicated Chrome profile. Install Google Chrome and close any other NeuroOS WhatsApp session.") from exc
+            raise RuntimeError("Could not open the dedicated Chrome profile. Install Google Chrome and close any other NeuroOS session for this app.") from exc
         try:
             page=context.new_page()
             page.set_default_timeout(3500)
@@ -335,7 +335,10 @@ class PersonalSender:
         body=message_text(body)
         _check(cancelled)
         if self.last_attempt and time.monotonic()-self.last_attempt<15:
-            raise RuntimeError("Wait at least 15 seconds between personal WhatsApp send attempts")
+            progress("message","running","Waiting for the 15-second WhatsApp send interval")
+            while time.monotonic()-self.last_attempt<15:
+                _check(cancelled)
+                time.sleep(.2)
         self.last_attempt=time.monotonic()
         try:
             with self.session_factory() as page:

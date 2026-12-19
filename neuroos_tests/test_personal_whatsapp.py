@@ -8,6 +8,10 @@ from unittest.mock import Mock, patch
 
 from neuroos.personal_whatsapp import dispatch_chat, explicit_send, WebChat, _same_phone
 from neuroos.whatsapp import WhatsApp
+from neuroos.social import dispatch
+
+IG="https://www.instagram.com/direct/t/1234567890/"
+SNAP="https://www.snapchat.com/web/abcdef12345-67890"
 from neuroos.automatic import AutomaticController
 from neuroos.missions import Cancelled, MacTools, MissionExecutor
 from neuroos.portable import PortableBackend
@@ -189,3 +193,46 @@ class WebFixtureTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             dispatch_chat(WebChat(page),NUMBER,"Hello",lambda:False,lambda *a:None)
         self.assertEqual(page.locator(".message-out").count(),0)
+
+    def social_page(self,original=""):
+        page=self.browser.new_page()
+        self.addCleanup(page.close)
+        html="""<header><h2>Jay</h2></header><section></section>
+        <div role="textbox" contenteditable="true">"""+original+"""</div>
+        <script>
+        const editor=document.querySelector('[role=textbox]');
+        editor.onkeydown=e=>{
+          if(e.key==='Enter'){
+            e.preventDefault();
+            const row=document.createElement('div');
+            row.setAttribute('aria-label','You sent');
+            row.textContent=editor.innerText;
+            editor.innerText='';
+            document.querySelector('section').appendChild(row);
+          }
+        }
+        </script>"""
+        page.route("**/*",lambda route:route.fulfill(content_type="text/html",body=html))
+        return page
+
+    def test_dispatch_once(self):
+        for app,url in (("instagram",IG),("snapchat",SNAP)):
+            page=self.social_page()
+            result=dispatch(page,app,url,"Jay","Hi! 🎵",lambda:False,Mock())
+            self.assertEqual(result["status"],"completed")
+            self.assertEqual(page.locator("section div").all_text_contents(),["Hi! 🎵"])
+
+    def test_existing_draft_or_cancel(self):
+        page=self.social_page("prior")
+        with self.assertRaisesRegex(RuntimeError,"draft"):
+            dispatch(page,"instagram",IG,"Jay","Hello",lambda:False,Mock())
+        with self.assertRaises(Cancelled):
+            dispatch(page,"instagram",IG,"Jay","Hello",lambda:True,Mock())
+        self.assertEqual(page.locator("section div").count(),0)
+
+    def test_changed_chat_before_enter(self):
+        page=self.social_page()
+        with self.assertRaisesRegex(RuntimeError,"changed"):
+            dispatch(page,"instagram",IG,"Jay","Hello",lambda:False,
+                     lambda *args:page.locator("h2").evaluate("el=>el.innerText='Other'"))
+        self.assertEqual(page.locator("section div").count(),0)

@@ -170,3 +170,21 @@ test("wake mode requires explicit wake phrase and keeps consequential actions ma
   for(const command of ["Send WhatsApp to Riya: hi","Open Notes and create a note","Edit file in place","Research jobs and compare with my resume","Buy a shirt","Remember my phone number"])
     assert.equal(VoiceInput.safeWakeAuto(command),false,command);
 });
+
+test("long speech waits for Finish and keeps every final segment",()=>{
+  const f=fixture();
+  f.voice.start({continuous:true,execute:true});
+  const r=Recognition.latest;
+  r.stop=()=>r.onend();
+  r.result("Open Notes");
+  assert.deepEqual(f.completed,[]);
+  const parts=["Open Notes","then open Calendar"].map(transcript=>Object.assign([{transcript}],{isFinal:true}));
+  r.onresult({results:parts});
+  f.voice.endCommand();
+  assert.deepEqual(f.completed,[["Open Notes then open Calendar",true]]);
+  f.voice.start({continuous:true,execute:true});
+  Recognition.latest.result("Open Notes");
+  Recognition.latest.onend();
+  assert.equal(f.completed.length,1);
+  assert.equal(VoiceInput.safeWakeAuto("Open Telegram, message Pat saying Hello"),false);
+});

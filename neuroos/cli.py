@@ -88,6 +88,16 @@ def main(argv=None) -> int:
     launch=sub.add_parser("launch",help="Launch using per-device settings; first run opens onboarding")
     launch.add_argument("--port",type=int,default=8767)
     sub.add_parser("whatsapp-login",help="Link your own WhatsApp account in a dedicated Chrome profile")
+    for name in ("link-chat","unlink-chat"):
+        chat=sub.add_parser(name,help="Set up or remove a local messaging shortcut")
+        chat.add_argument("service",choices=("instagram","snapchat","whatsapp"))
+        chat.add_argument("alias",nargs="?")
+    for name in ("link-action","unlink-action"):
+        action=sub.add_parser(name,help="Bind an app action to a trusted, existing macOS Shortcut" if name=="link-action" else "Remove a linked app action")
+        action.add_argument("app")
+        action.add_argument("phrase")
+        if name=="link-action":
+            action.add_argument("shortcut")
     doctor = sub.add_parser("doctor", help="Check Mac dependencies, permissions and optional model")
     doctor.add_argument("--model", help="Check that this local Ollama model is installed")
     doctor.add_argument("--capture", action="store_true", help="Perform a read-only screen perception test")
@@ -102,6 +112,35 @@ def main(argv=None) -> int:
         if args.command == "launch":
             from .onboarding import launch
             launch(args.port)
+            return 0
+        if args.command in ("link-action","unlink-action"):
+            from .app_actions import AppActions
+            AppActions().link(args.app,args.phrase,getattr(args,"shortcut",None))
+            if args.command=="link-action":
+                print("App action linked. Use it with: Open",args.app,"and",args.phrase)
+            else:
+                print("App action unlinked.")
+            return 0
+        if args.command in ("link-chat","unlink-chat"):
+            remove=args.command=="unlink-chat"
+            if args.service=="whatsapp":
+                if args.alias:
+                    raise ValueError("WhatsApp uses your linked contacts. Omit the alias.")
+                from .onboarding import settings,save_settings
+                from .personal_whatsapp import login
+                config=settings()
+                if not config:
+                    raise ValueError("Run python -m neuroos setup first to configure the launcher.")
+                if not remove:
+                    login()
+                config["personal_whatsapp"]=not remove
+                save_settings(config)
+                print("Restart neuroos launch. To revoke the WhatsApp session, log out under Linked Devices on your phone.")
+            else:
+                if not args.alias:
+                    raise ValueError("Specify one chat alias, for example: link-chat instagram Riya")
+                from .social import SocialSender
+                SocialSender().link(args.service,args.alias,remove=remove)
             return 0
         if args.command == "whatsapp-login":
             from .personal_whatsapp import login

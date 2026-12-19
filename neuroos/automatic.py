@@ -18,12 +18,15 @@ from .agent_plan import MESSAGE_TOOLS, plan_request, execute_plan
 from .whatsapp import parse_command, message_task_hint, generated_send_request, message_text
 from .native_agent import execute_native, MAX_NATIVE_STEPS
 from .personal_whatsapp import explicit_send, PersonalSender
+from .message_queue import route_messages
+from .social import SocialSender
+from .app_actions import AppActions
 from .workspace_tasks import parse_workspace, execute_workspace, KINDS as WORKSPACE_KINDS
 from .multi_agent import route_request, execute_tasks
 
 
 class AutomaticController:
-    def __init__(self, memory_path, backend, planner=None, *, executor=None, auto_plan=False, native_agent=False, personal_whatsapp=False, personal_sender=None, allow_preview=True):
+    def __init__(self, memory_path, backend, planner=None, *, executor=None, auto_plan=False, native_agent=False, personal_whatsapp=False, personal_sender=None, social_sender=None, allow_preview=True):
         self.lock = threading.RLock()
         self.cancel = threading.Event()
         self.memory = Memory(memory_path)
@@ -41,6 +44,8 @@ class AutomaticController:
         self.native_agent=native_agent
         self.executor.music_catalog_enabled=native_agent
         self.personal_whatsapp=personal_whatsapp
+        self.social_sender=social_sender or SocialSender()
+        self.app_actions=AppActions()
         self.allow_preview=allow_preview
         self.personal_sender=(personal_sender or PersonalSender()) if personal_whatsapp else None
         self.pending_plan=None
@@ -169,16 +174,27 @@ class AutomaticController:
         self.memory.end(self.run_id,"stopped")
         self.revision+=1
 
+    def _send_task(self, action):
+        if action.kind=="personal_send":
+            if not self.personal_sender:
+                raise RuntimeError("Personal WhatsApp is disabled")
+            return self.personal_sender.send(action.app,action.content,self.cancel.is_set,self._event)
+        return self.social_sender.send(action.source,action.app,action.content,self.cancel.is_set,self._event,binding=action.chat_binding)
+
     def _do(self, mission, plan=None):
         status = "failed"
         message = "Mission failed"
         try:
-            if mission.kind in WORKSPACE_KINDS:
+            if mission.kind=="list_actions":
+                rows=[f"Open {a['app']} and {a['phrase']}" for a in self.app_actions.load().values()]
+                result={"summary":f"{len(rows)} linked app actions","status":"completed","app":None,
+                        "text":"\n".join(rows) or "Link a trusted macOS Shortcut with python -m neuroos link-action."}
+            elif mission.kind in WORKSPACE_KINDS:
                 result=execute_workspace(mission,self.local_model,self.memory,self.cancel.is_set,self._event)
             elif mission.kind=="native_gui":
                 result=execute_native(self.executor,mission.app,mission.content,self.cancel.is_set,self._event)
             elif mission.kind=="multi_task":
-                result=execute_tasks(self.executor,mission,self.local_model,self.cancel.is_set,self._event,execute_native,native_agent=self.native_agent)
+                result=execute_tasks(self.executor,mission,self.local_model,self.cancel.is_set,self._event,execute_native,native_agent=self.native_agent,send_task=self._send_task,app_actions=self.app_actions)
             elif mission.kind=="message_help":
                 result={"summary":"WhatsApp request needs more information","detail":mission.content,"status":"failed","app":None,"intent":"task"}
             elif mission.kind=="personal_send":
@@ -278,9 +294,12 @@ class AutomaticController:
                 # Keep deterministic fast paths for simple tasks. Complex
                 # artifact and multi-tool goals are planned and reviewed once.
                 workspace=parse_workspace(goal)
-                direct = parse_command(goal) if workspace is None else None
-                if workspace is not None:
-                    mission=workspace
+                queue = None if workspace else route_messages(
+                    goal,getattr(self.executor,"messaging",None),self.social_sender,self.app_actions,whatsapp_enabled=self.personal_whatsapp,
+                    native_agent=self.native_agent,auto_plan=self.auto_plan)
+                direct = parse_command(goal) if workspace is None and queue is None else None
+                if workspace is not None or queue is not None:
+                    mission=workspace or queue
                 elif direct:
                     kind,target,content=direct
                     if kind=="whatsapp_draft" and explicit_send(goal):

@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 from urllib.parse import quote_plus
 
-from .missions import BROWSERS, MAX_LAUNCHES, Cancelled, Mission, WEBSITES, parse_mission, website_url
+from .missions import APPS, BROWSERS, MAX_LAUNCHES, Cancelled, Mission, WEBSITES, parse_mission, website_url
 from .agent_plan import MESSAGE_TOOLS, should_plan, plan_request, execute_plan
 from .native_agent import parse_native
 from .music import parse_music
@@ -77,7 +77,7 @@ def parse_site_search(goal: str) -> Mission | None:
 # Only split explicit task boundaries, never a list of product keywords or a
 # quoted message. Unquoted literal notes and message commands are opaque.
 BOUNDARY = re.compile(
-    r"\s*;\s*|\n+|(?:\s*,\s*(?:(?:and then|then|and)\s+)?|\s+(?:and then|then|and)\s+)(?=(?:open(?: up)?|go to|go back to|return to|switch to|take me to|launch|start|control|use|search|find|show|browse|shop|buy|calculate|compute|create|write|type|prepare|make|draft|send|delete|run|execute|install|purchase|close|add|set|select|edit|view|scroll|navigate|expand|sort|filter|play|pause)\b)",
+    r"\s*;\s*|\n+|(?:\s*,\s*(?:(?:and then|then|and)\s+)?|\s+(?:and then|then|and)\s+)(?=(?:in\s+[^,;:\n]{1,80}(?=:)|open(?: up)?|go to|go back to|return to|switch to|take me to|launch|start|control|use|search|find|show|browse|shop|buy|calculate|compute|create|write|type|prepare|make|draft|send|delete|run|execute|install|purchase|close|add|set|select|edit|view|scroll|navigate|expand|sort|filter|play|pause)\b)",
     re.I,
 )
 LITERAL = re.compile(r"^(?:(?:create|write|save)\s+(?:a\s+)?(?:note|draft|document)\s*(?::|that says\b|saying\b|with the text\b)|(?:type|enter)\b)", re.I)
@@ -108,8 +108,16 @@ def split_tasks(goal: str) -> list[str]:
             break
         # Keep successive in-app instructions together until an explicit
         # destination changes. "Create, then type" isn't a new worker.
-        handoff = re.match(r"^(?:open(?: up)?|switch to|go back to|return to|go to|take me to|launch|start|control|use)\b",tail,re.I)
+        handoff = re.match(r"^(?:in\s+[^,;:\n]{1,80}(?=:)|open(?: up)?|switch to|go back to|return to|go to|take me to|launch|start|control|use)\b",tail,re.I)
         if not handoff and not parse_site_search(tail) and not parse_native(tail) and not (parse_music(prefix) and parse_music(tail)) and parse_native(prefix) and not re.match(r"^\s*;",match[0]):
+            continue
+        # Keep "open App, then <action>" bound to App. Handoffs still
+        # change the destination. Preserve separate calculations and sites.
+        if (not handoff and re.fullmatch(r"(?:open(?: up)?|launch|switch to|go to|use)\s+[^,;\n]+",prefix,re.I)
+                and not re.search(r"\b(?:and|then)\b",prefix,re.I)
+                and not re.match(r"^(?:calculate|compute)\b",tail,re.I)
+                and not parse_site_search(tail) and not parse_native(tail)
+                and parse_native(prefix+" and "+tail)):
             continue
         is_and = bool(re.search(r"\band\s*$", match[0], re.I))
         if is_and and not (parse_music(prefix) and parse_music(tail)) and (APP_ACTION.match(tail) or re.match(SEARCH_VERBS + r"\b", tail,re.I)):
@@ -130,22 +138,27 @@ def route_single(goal: str, *, native_agent: bool) -> Mission:
     if music := parse_music(goal):
         return music
     if site := parse_site_search(goal):
-        return site
-    # Calculator and simple launch lists must precede the generic AX planner.
+        # Known native apps such as Spotify also have a website alias.
+        if not (native_agent and any(re.match(r"^(?:open|launch)\s+"+re.escape(name)+r"\s+and\b",goal,re.I) for name in APPS)):
+            return site
+    # Reject missing bindings before a launcher can reinterpret a send.
+    if re.match(r"^(?:open|launch|switch to|go to)\s+[^,;]+?\s+(?:and |then )+(?:send|message|dm|tell|text)\b",goal,re.I):
+        raise ValueError("Link a recipient-specific macOS Shortcut with python -m neuroos link-action, or use a linked web chat.")
+    # A named app's in-app instruction has priority over treating words
+    # like "zoom" as another app to open.
+    native=parse_native(goal)
+    if native and not re.match(r"^open calculator and (?:calculate|compute)\b",goal,re.I):
+        if not native_agent:
+            raise ValueError("Enable in-app control in NeuroOS setup or use --native-agent")
+        return Mission("native_gui",native[1],app=native[0])
+    # Keep app lists and calculations on their deterministic route.
     candidate = None
     try:
         candidate = parse_mission(goal)
     except ValueError:
         pass
     if candidate and candidate.kind in LAUNCH_KINDS | {"launch_batch","calculate"}:
-        # Do not mistake a natural "open App and perform action" for launch.
-        if candidate.kind != "launch_batch" or not parse_native(goal):
-            return candidate
-    native = parse_native(goal)
-    if native:
-        if not native_agent:
-            raise ValueError("Launch with --native-agent for in-app actions")
-        return Mission("native_gui", native[1], app=native[0])
+        return candidate
     if candidate and candidate.kind=="draft" and re.fullmatch(r'["“].+["”]',candidate.content,re.S):
         return Mission("draft",candidate.content[1:-1],candidate.app)
     if should_plan(goal):
@@ -190,7 +203,7 @@ def route_request(goal: str, *, native_agent: bool, auto_plan: bool) -> Mission:
     return Mission("multi_task", actions=tuple(actions))
 
 
-def execute_tasks(executor, mission, model, cancelled, progress, run_native, *, native_agent=False):
+def execute_tasks(executor, mission, model, cancelled, progress, run_native, *, native_agent=False, send_task=None, app_actions=None):
     """Run independently routed clauses in request order with one Start/Stop."""
     outcomes, artifacts, texts = [], [], []
     count = len(mission.actions)
@@ -201,27 +214,48 @@ def execute_tasks(executor, mission, model, cancelled, progress, run_native, *, 
         if cancelled():
             break
         attempted=idx
-        worker = {"native_gui":"App controller", "agent_plan":"AI task planner", "answer":"Conversation",
+        is_send = action.kind in {"personal_send","social_send"}
+        worker = {"app_shortcut":"Mac Shortcut", "social_send":action.label, "personal_send":action.label, "native_gui":"App controller", "agent_plan":"AI task planner", "answer":"Conversation",
                   "website":"Web navigator", "resolve_website":"Web navigator"}.get(action.kind, "Desktop worker")
         label = action.label or action.app or action.content or action.kind
         progress("task","running",f"Task {idx}/{count} · {worker}")
         try:
-            if action.kind == "native_gui":
+            if is_send:
+                if send_task is None:
+                    raise ValueError("No linked chat sender configured")
+                result=send_task(action)
+                if result["status"] not in {"completed","reported_done"}:
+                    raise RuntimeError(result["summary"])
+                verified=result["status"]=="completed"
+                accepted+=int(verified)
+                problem |= not verified
+                outcomes.append({"target":f"{idx}. {worker}: {result['summary']}",
+                                 "status":"completed" if verified else "unconfirmed"})
+                progress("task","success" if verified else "unconfirmed",f"Task {idx}: {result['summary']}")
+                if not verified:
+                    texts.append(f"Task {idx}: {result.get('detail','Check the chat before repeating.')}")
+                # Other explicitly addressed tasks are independent. Never retry
+                # an uncertain send or turn it into model input.
+                continue
+            if action.kind=="app_shortcut":
+                result=app_actions.run(action,cancelled,progress)
+            elif action.kind == "native_gui":
                 result=run_native(executor,action.app,action.content,cancelled,progress)
             elif action.kind == "agent_plan":
                 plan=plan_request(model,action.content,cancelled,progress,executor.messaging,native_agent=native_agent)
                 if any(step["tool"] in MESSAGE_TOOLS for step in plan["steps"]):
                     raise ValueError("Messaging requires a separate explicit request or reviewed plan")
                 result=execute_plan(executor,plan,action.content,cancelled,progress,native_agent=native_agent)
-                problem |= bool(plan["remaining"])
+                if plan["remaining"]:
+                    result = {**result, "incomplete":True}
             else:
                 result=executor.execute(action,cancelled,progress)
             if result["status"] not in {"completed","reported_done"}:
-                raise RuntimeError(result["summary"])
+                raise RuntimeError(result.get("detail") or result["summary"])
             # An accepted launch is not proof of a loaded page or finished task.
             accepted += 1
             outcomes.append({"target":f"{idx}. {worker}{' · '+action.app if action.kind=='native_gui' else ''}: {result['summary']}","status":"completed" if result["status"]=="completed" else "dispatched"})
-            if result.get("action_count") is not None:
+            if result.get("action_count") is not None or action.kind=="app_shortcut":
                 texts.append(f"Task {idx} ({action.app}): {result.get('detail','')}")
             artifacts.extend(result.get("artifacts", []))
             if result.get("text"):
@@ -230,7 +264,7 @@ def execute_tasks(executor, mission, model, cancelled, progress, run_native, *, 
                 texts.append(f"Task {idx} file: {result['path']}")
             outcomes.extend(result.get("outcomes", []))
             progress("task","success",f"Task {idx}: {result['summary']}")
-            if problem or any(x["status"]=="unconfirmed" for x in result.get("outcomes", [])):
+            if result.get("incomplete") or any(x["status"]=="unconfirmed" for x in result.get("outcomes", [])):
                 problem=True
                 break
         except Cancelled:
@@ -239,12 +273,21 @@ def execute_tasks(executor, mission, model, cancelled, progress, run_native, *, 
         except Exception as exc:
             problem=True
             outcomes.append({"target":f"{idx}. {worker}: {label[:120]} — {str(exc)[:180]}","status":"unconfirmed"})
+            if is_send:
+                progress("task","failed",f"Task {idx}: {worker} could not confirm a send. No retry.")
+                continue
             progress("task","failed",f"Task {idx} could not complete; later tasks not dispatched")
             break
     stopped=cancelled()
     for idx in range(attempted+1,count+1):
         outcomes.append({"target":f"{idx}. Not run","status":"not run"})
     status=("stopped" if stopped else "failed" if not accepted else "reported_done" if problem or accepted<count or any(o["status"]!="completed" for o in outcomes) else "completed")
-    return {"summary":f"{accepted} of {count} tasks completed or dispatched","status":status,"app":None,
+    summary=f"{accepted} of {count} tasks completed or dispatched"
+    if any(a.kind in {"personal_send","social_send"} for a in mission.actions):
+        if accepted<count:
+            summary+=f". Check {count-accepted} unconfirmed or skipped task(s) before repeating."
+        elif all(a.kind in {"personal_send","social_send"} for a in mission.actions):
+            summary=f"{accepted} outgoing message(s) observed. Delivery unknown."
+    return {"summary":summary,"status":status,"app":None,
             "outcomes":outcomes,"artifacts":artifacts,"text":"\n\n".join(texts),
             "detail":"Workers run in order to avoid competing for the foreground app. Unconfirmed actions are not retried. Navigation does not purchase items or verify page load."}

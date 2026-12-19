@@ -47,6 +47,8 @@ const voice = new VoiceInput(window.SpeechRecognition || window.webkitSpeechReco
   transcript: text => { $("goal").value = text.slice(0,1100); },
   change: listening => {
     $("voiceBar").classList.toggle("listening",listening);
+    $("finishVoice").hidden=!(listening&&voice.session?.continuous);
+    $("longVoice").disabled=listening;
     $("voiceMic").setAttribute("aria-pressed",String(listening));
     $("voiceMic").setAttribute("aria-label",listening?"Cancel voice input":"Start voice command");
     $("micLabel").textContent=listening?"Cancel listening":"Speak command";
@@ -100,6 +102,7 @@ function configure(state) {
     $("start").replaceChildren(document.createTextNode("Send to NeuroOS "),item("span","","→"));
     $("speakLabel").hidden=!canSpeak;
     $("voiceAutoLabel").hidden=false;
+    $("longLabel").hidden=!voice.supported;
     $("wakeLabel").hidden=!voice.supported;
     $("previewDescription").textContent=state.live.preview_enabled===false
       ?"Screen preview is disabled in your setup."
@@ -110,17 +113,17 @@ function configure(state) {
     $("displayMode").textContent="Real "+platform+" · local companion";
     $("completedLabel").textContent="Completed requests";
     $("goal").value="";
-    $("goal").placeholder="Ask a question or say what to open…";
+    $("goal").placeholder="Open Notes and create a note, then open Calendar and show this week";
     const examples=document.querySelectorAll(".sample");
     [["Write note","Write a note: Hello, I am NeuroOS"],["Calculate","Calculate 12 * 8 + 5"],["Open Finder","Open Finder"]].forEach(([label,goal],i)=>{
       examples[i].textContent=label;examples[i].dataset.goal=goal;
     });
     Array.from(examples).slice(3).forEach(b=>b.hidden=b.classList.contains("native-control")&&!state.live.native_agent);
     $("liveInstructions").hidden=false;
-    $("liveInstructions").replaceChildren(item("strong","","One mission, one authorization"),item("p","","Start authorizes supported tasks, including several queued destinations and app actions. Routine AI plans "+(state.live?.auto_plan?"run automatically":"require one review")+". "+(state.live.native_agent?"Longer in-app workflows can switch and return to named apps using Accessibility. ":"")+(state.live.personal_whatsapp?"Dictated WhatsApp sends act through the linked personal account. ":"Enable --personal-whatsapp for actual sends. ")+"AI-composed messages require one review."));
+    $("liveInstructions").replaceChildren(item("strong","","One mission, one authorization"),item("p","","Start authorizes supported tasks, including several queued destinations and app actions. Routine AI plans "+(state.live?.auto_plan?"run automatically":"require one review")+". "+(state.live.native_agent?"Longer in-app workflows can switch and return to named apps using Accessibility. ":"")+(state.live.personal_whatsapp?"Dictated WhatsApp sends act through the linked personal account. ":"Run python -m neuroos link-chat whatsapp for WhatsApp sends. ")+"AI-composed messages require one review."));
     $("step").hidden=true;$("auto").hidden=true;
     $("stop").parentElement.classList.add("live-controls");
-    $("safetyCopy").textContent="Scoped workflows only. Exact personal WhatsApp sends require the enabled linked session; verify recipient and message before commanding Send. Stop prevents further actions, not effects already dispatched.";
+    $("safetyCopy").textContent="Separate tasks with “then open” and quote messages containing commands. Instagram and Snapchat require linked chats. Other apps can use linked Shortcuts. Stop prevents further actions. Check unconfirmed sends before repeating.";
     $("reset").textContent="Clear session & chat";
     return;
   }
@@ -352,6 +355,7 @@ $("wakeMode").addEventListener("change",()=>{
   else disableWake();
 });
 setInterval(rearmWake,750);
+$("finishVoice").addEventListener("click",()=>voice.endCommand());
 $("voiceMic").addEventListener("click",()=>{
   if(voice.active) { disableWake(); return; }
   $("wakeMode").checked=false;wakeSession=false;
@@ -359,7 +363,7 @@ $("voiceMic").addEventListener("click",()=>{
   stopSpeech();
   previousGoal=$("goal").value;
   showError("");
-  voice.start({lang:"en-IN",execute:Boolean(current?.live?.automatic && $("voiceAuto").checked)});
+  voice.start({lang:"en-IN",continuous:$("longVoice").checked,execute:Boolean(current?.live?.automatic && $("voiceAuto").checked)});
 });
 window.addEventListener("pagehide",()=>{disableWake();stopSpeech();});
 document.addEventListener("visibilitychange",()=>{if(document.hidden)disableWake("Listening stopped because the dashboard was hidden.");});

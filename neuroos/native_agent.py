@@ -33,12 +33,15 @@ SCHEMA={"type":"object","properties":{
 
 def parse_native(goal):
     goal=re.sub(r"^(?:(?:hey neuro\s*os)[, ]+)?(?:(?:please|can you|could you|would you|i want you to|i would like you to)\s+)*","",goal.strip(),flags=re.I)
-    verbs=r"(?:create|write|type|make|find|search|select|show|view|click|play|pause|set|calculate|edit|change|add|sort|filter|navigate|scroll|expand|organize|review|read|copy|open|switch|go|look|start|stop|skip|browse)"
+    verbs=r"(?:create|write|type|make|find|search|select|show|view|click|play|pause|set|calculate|edit|change|add|sort|filter|navigate|scroll|expand|organize|review|read|copy|open|switch|go|look|start|stop|skip|browse|press|tap|choose|enter|toggle|zoom(?=\s+(?:in|out|to)\b)|rotate|draw|format|highlight|rename|pin|jump|next|previous|resume|rewind|shuffle|move|duplicate|mark|check|uncheck|hide|collapse|insert|append|focus)"
     match=re.fullmatch(r"(?:control|use|in|switch to|go to)\s+(.+?)\s*:\s*(.+)",goal,re.I|re.S)
     if match:
         return app_name(natural_app_name(match[1])),match[2].strip()
+    inspect=re.fullmatch(r"(?:list|show|inspect)(?: the)? (?:available )?controls (?:in|for|of) (.+?)[.!?]?",goal,re.I)
+    if inspect:
+        return app_name(natural_app_name(inspect[1])),"list accessible controls"
     # Explicit app handoffs by voice.
-    match=re.fullmatch(r"(?:open(?: up)?|switch to|go to|go into|launch|use|access|bring up)\s+(.+?)\s+(?:and(?: then)?|to)\s+("+verbs+r"\b.+)",goal,re.I|re.S)
+    match=re.fullmatch(r"(?:open(?: up)?|switch to|go to|go into|launch|use|access|bring up)\s+([^,;\n]+?)(?:\s*,\s*(?:(?:and then|then|and)\s+)?|\s+(?:and(?: then)?|then|to)\s+)("+verbs+r"\b.*)",goal,re.I|re.S)
     if match:
         return app_name(natural_app_name(match[1])),match[2].strip()
     # A known app can be named after the action, or supplied as a quoted name.
@@ -350,6 +353,11 @@ def run_agent(driver,model,goal,cancelled,progress,max_steps=MAX_NATIVE_STEPS):
             raise ValueError("The model proposed an invalid app action; stopped before dispatch") from exc
         kind=action["action"]
         if kind=="finish":
+            if not performed and not re.match(r"^(?:view|show|read|review|look)\b",goal,re.I):
+                if not any(entry["action"]=="premature_finish" for entry in recent):
+                    recent.append({"action":"premature_finish","result":"Only the app was opened. Perform the requested in-app action or stop with a reason."})
+                    continue
+                raise RuntimeError("Only the app opened. The model performed no in-app action. Try a named control or link a Shortcut.")
             return {"summary":"AI reported the requested app task complete","status":"reported_done","app":driver.front["name"],
                     "detail":f"{performed} app actions accepted; {verified} text/selection readbacks verified. Final goal completion is a model assessment; inspect the app.",
                     "action_count":performed,"verified_actions":verified}
@@ -374,6 +382,51 @@ def run_agent(driver,model,goal,cancelled,progress,max_steps=MAX_NATIVE_STEPS):
             "detail":"Inspect the app for completed changes; no further actions were dispatched."}
 
 
+def explicit_controls(goal):
+    """Compile a complete sequence of named accessible controls, or defer to AI."""
+    steps=[]
+    masked=re.sub(r'"[^"]*"|“[^”]*”',lambda m:"x"*len(m[0]),goal)
+    start=0
+    boundaries=list(re.finditer(r"\s*(?:,\s*|\s+)(?:and then|then|and)\s+",masked,re.I))
+    for split in [*boundaries,None]:
+        part=goal[start:split.start() if split else None].strip().rstrip(".")
+        start=split.end() if split else len(goal)
+        click=re.fullmatch(r'(click|press|tap|select|choose)\s+["“]([^"”]+)["”]',part,re.I)
+        field=re.fullmatch(r'(?:type|enter|write)\s+["“]([^"”]+)["”]\s+(?:in|into)\s+["“]([^"”]+)["”]',part,re.I)
+        if click:
+            kind="select" if click[1].lower() in {"select","choose"} else "press"
+            steps.append((kind,click[2],""))
+        elif field:
+            steps.append(("set_text",field[2],field[1]))
+        else:
+            return None
+    if len(steps)>MAX_NATIVE_STEPS or any(BLOCKED_CONTROL.search(label) for _,label,_ in steps):
+        raise ValueError("This sequence includes a restricted control or too many steps.")
+    return steps
+
+
+def run_controls(driver,steps,cancelled,progress):
+    verified=0
+    for kind,label,text in steps:
+        _check(cancelled)
+        nodes=driver.snapshot()
+        candidates=[n for n in nodes if n.enabled and label.casefold() in
+                    {v.casefold() for v in n.label.split(" · ")} and
+                    {"select":n.selectable,"press":n.pressable,"set_text":n.editable}[kind]]
+        if len(candidates)!=1:
+            raise RuntimeError(f"Found {len(candidates)} usable controls named {label!r} in {driver.front['name']}. Stopped after {verified} readbacks.")
+        node=candidates[0]
+        action=dict(action=kind,target=node.id,text=text,reason="Exact user instruction")
+        parse_action(action,nodes)
+        observed=driver.perform(action,node)
+        verified+=int("readback verified" in observed)
+        progress("tool","success",label+" · "+observed)
+    return {"summary":f"{len(steps)} named actions accepted in {driver.front['name']}",
+            "app":driver.front["name"],"status":"completed" if verified==len(steps) else "reported_done",
+            "detail":f"{verified} text or selection changes verified. Button presses indicate acceptance only.",
+            "action_count":len(steps),"verified_actions":verified}
+
+
 def execute_native(executor,app,goal,cancelled,progress):
     # A model-decomposed Music task uses the same deterministic adapter when
     # its playback intent is explicit, rather than guessing generic buttons.
@@ -383,8 +436,10 @@ def execute_native(executor,app,goal,cancelled,progress):
         if mission:
             return executor.execute(mission,cancelled,progress)
     if BLOCKED_NAMES.search(app):
-        raise ValueError("This app requires a dedicated integration or supervised mode")
-    if executor.planner is None:
+        raise ValueError("For this app, link a trusted macOS Shortcut with python -m neuroos link-action or use a dedicated integration.")
+    steps=explicit_controls(goal)
+    inspect=goal.casefold()=="list accessible controls"
+    if executor.planner is None and not steps and not inspect:
         raise ValueError("Autonomous app control requires --model")
     _check(cancelled)
     progress("open","running",f"Switching to {app}")
@@ -401,4 +456,17 @@ def execute_native(executor,app,goal,cancelled,progress):
     ensure_app(front)
     progress("open","success",f"Verified foreground app: {front['name']}")
     driver=MacAX(executor.tools.backend,front,cancelled)
+    if inspect:
+        rows=[]
+        for node in driver.snapshot():
+            if not node.enabled or not node.label:
+                continue
+            verbs=[v for v,available in (("click",node.pressable),("select",node.selectable),
+                                        ("type",node.editable and not node.value)) if available]
+            if verbs:
+                rows.append(f'{", ".join(verbs)} · "{node.label}"')
+        return {"app":front["name"],"summary":f"{len(rows)} named controls available in {front['name']}",
+                "status":"completed","text":"\n".join(rows) or "No usable named controls in this window. Try a linked Shortcut."}
+    if steps:
+        return run_controls(driver,steps,cancelled,progress)
     return run_agent(driver,executor.planner,goal,cancelled,progress)
