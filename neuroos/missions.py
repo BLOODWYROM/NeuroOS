@@ -97,6 +97,18 @@ def website_url(target: str) -> str | None:
     return urlunsplit(("https", parts.netloc, parts.path or "/", parts.query, parts.fragment))
 
 
+DEVICE_SUFFIX = re.compile(r"\s+on\s+(?:my|this|the)\s+(?:macbook|mac|computer|desktop|device)(?:\s+pro|\s+air)?$",re.I)
+
+def natural_app_name(target: str) -> str:
+    """Strip speech wrappers around an explicit app name, not launch arguments."""
+    target=target.strip().strip('"').strip("“”")
+    target=DEVICE_SUFFIX.sub("",target)
+    target=re.sub(r"^(?:the|my)\s+","",target,flags=re.I)
+    target=re.sub(r"^(?:mac(?:os)?\s+)?(?:app|application)(?:\s+(?:called|named))?\s+","",target,flags=re.I)
+    target=re.sub(r"\s+(?:app|application)$","",target,flags=re.I)
+    return target.strip().strip('"').strip("“”")
+
+
 def app_name(target: str) -> str:
     """A name, never a path, extra launch arguments or a compound command."""
     target = target.strip()
@@ -141,17 +153,18 @@ ACTION_PREFIX = re.compile(r"^(?:delete|remove|erase|run|execute|send|email|mess
 
 
 def single_launch(target: str, browser: str = "", force_web: bool = False) -> Mission:
-    target = target.strip()
+    target = DEVICE_SUFFIX.sub("",target.strip())
     if not target:
         raise ValueError("Name the app or website you want to open")
-    explicit_app = re.match(r"^(?:the )?(?:mac )?app\s+(.+)$", target, re.I)
+    app_requested=bool(re.search(r"\b(?:app|application)$|^(?:the |my )?(?:mac(?:os)? )?(?:app|application)\s+",target,re.I))
+    explicit_app = re.match(r"^(?:the |my )?(?:mac(?:os)? )?(?:app|application)(?:\s+(?:called|named))?\s+(.+)$", target, re.I)
     explicit_website = re.match(r"^(?:the )?(?:official )?(?:website|site)\s+(?:(?:for|of)\s+)?(.+)$", target, re.I)
     if not explicit_website:
         explicit_website = re.fullmatch(r"(?:the )?(.+?)(?:['’]s)?\s+(?:official )?(?:website|site)",target,re.I)
-    if explicit_app:
+    if explicit_app or (app_requested and not explicit_website):
         if force_web or browser:
             raise ValueError("A browser tab needs a website, not a Mac app")
-        target = explicit_app.group(1)
+        target = natural_app_name(target)
         if target.casefold() in APPS:
             return Mission("open",app=target.casefold())
         return Mission("open_named",app=app_name(target))
@@ -160,6 +173,11 @@ def single_launch(target: str, browser: str = "", force_web: bool = False) -> Mi
         force_web = True
     force_web = force_web or bool(browser)
     # App aliases have precedence only when the user didn't request a website.
+    clean=natural_app_name(target)
+    if not force_web and clean.casefold() in APPS:
+        target=clean
+    elif not force_web and clean.casefold().endswith(" browser") and clean[:-8].casefold() in BROWSERS:
+        target=clean[:-8]
     if not force_web and target.casefold() in APPS:
         return Mission("open",app=target.casefold())
     address = website_url(target)
@@ -229,11 +247,11 @@ def parse_mission(goal: str) -> Mission:
     goal = goal.strip()
     if not 1 <= len(goal) <= 1100:
         raise ValueError("Enter a goal of 1–1100 characters")
-    if re.fullmatch(r"(?:list|show|find)(?: me)?(?: all)?(?: my| the)?(?: installed)? (?:apps|applications)[.!?]?",goal,re.I):
-        return Mission("list_apps")
     # Natural spoken courtesy words are stripped only from command prefixes.
     goal = re.sub(r"^(?:(?:hey neuro\s*os|hey neuro|neuro\s*os)[, ]+)?(?:(?:please|can you|could you|would you|i want you to|i would like you to|i[’']d like you to)\s+)*", "", goal, flags=re.I)
-    goal = re.sub(r"^(?:open up|go to|take me to)\s+", "open ", goal, flags=re.I)
+    if re.fullmatch(r"(?:list|show|find)(?: me)?(?: all)?(?: my| the)?(?: installed)? (?:apps|applications)",DEVICE_SUFFIX.sub("",goal.rstrip(".!?")),re.I):
+        return Mission("list_apps")
+    goal = re.sub(r"^(?:open up|go to|go into|take me to|bring up|switch to|return to)\s+", "open ", goal, flags=re.I)
     calc = re.fullmatch(r"(?:open calculator and (?:calculate|compute)|calculate|compute|solve)\s*[: ]\s*(.+)", goal, re.I)
     if calc:
         expression = calc.group(1).strip()
@@ -255,7 +273,7 @@ def parse_mission(goal: str) -> Mission:
         query = search.group(2).strip()
         base = "https://www.youtube.com/results?search_query=" if "youtube" in search.group(1).lower() else "https://www.google.com/search?q="
         return Mission("website", base + quote_plus(query))
-    launch = re.fullmatch(r"(?:open|launch|start)\s+(.+?)[.!?]?", goal, re.I)
+    launch = re.fullmatch(r"(?:open|launch|start|access)\s+(.+?)[.!?]?", goal, re.I)
     if launch:
         return launch_mission(launch.group(1))
     quoted = re.fullmatch(r'(?:type|write|enter)\s+["“](.+?)["”](?:\s+(?:into|in|to)\s+(?:the\s+)?(?:open\s+|new\s+)?(?:document|textedit|text editor))?[.!]?', goal, re.I | re.S)
@@ -320,16 +338,30 @@ class MacTools:
             time.sleep(.15)
         raise NotForeground(f"{name} was launched but did not become foreground; inspect your Mac")
 
-    def list_apps(self):
-        roots=(Path("/Applications"),Path("/System/Applications"),Path.home()/"Applications",
-               Path("/Applications/Utilities"),Path("/System/Applications/Utilities"))
-        names=set()
-        for root in roots:
+    def _app_catalog(self):
+        from .app_catalog import installed_apps
+        return installed_apps()
+
+    def _find_app(self,name):
+        from .app_catalog import match_app,bundle_info
+        record=match_app(name,self._app_catalog())
+        if record:return record
+        # Launch Services can locate apps installed outside standard directories.
+        workspace=getattr(self.backend,"workspace",None)
+        lookup=getattr(workspace,"fullPathForApplication_",None)
+        if callable(lookup):
             try:
-                names.update(p.stem for p in root.glob("*.app") if p.is_dir())
-            except OSError:
+                path=lookup(name)
+                if isinstance(path,str):
+                    candidate=bundle_info(path)
+                    if candidate and any(a.casefold()==name.removesuffix(".app").casefold() for a in candidate.aliases):
+                        return candidate
+            except (OSError,ValueError,TypeError):
                 pass
-        return sorted(names,key=str.casefold)
+        return None
+
+    def list_apps(self):
+        return sorted({app.name for app in self._app_catalog()},key=str.casefold)
 
     def open_artifact(self,path,cancelled):
         self._check(cancelled)
@@ -341,6 +373,7 @@ class MacTools:
     def installed_app(self, name: str) -> bool | None:
         """Best-effort, read-only macOS name lookup. None means unknown."""
         name=app_name(name)
+        if self._find_app(name):return True
         workspace=getattr(self.backend,"workspace",None)
         lookup=getattr(workspace,"fullPathForApplication_",None)
         if not callable(lookup):
@@ -353,10 +386,12 @@ class MacTools:
     def open_named(self, name: str, cancelled: Callable[[], bool]) -> dict:
         self._check(cancelled)
         name = app_name(name)
+        record=self._find_app(name)
         # macOS resolves the installed application name; the string is not a shell
         # command and cannot supply a path or launch arguments.
         try:
-            subprocess.run(["/usr/bin/open", "-a", name], check=True, timeout=12, capture_output=True)
+            args=["/usr/bin/open","-b",record.bundle] if record else ["/usr/bin/open","-a",name]
+            subprocess.run(args, check=True, timeout=12, capture_output=True)
         except subprocess.CalledProcessError as exc:
             raise AppLaunchRejected(f"Could not open {name}. Check the installed app name.") from exc
         end = time.monotonic() + 5
@@ -364,7 +399,7 @@ class MacTools:
         while time.monotonic() < end:
             self._check(cancelled)
             front = self.backend.frontmost()
-            if front.get("name", "").casefold() == expected:
+            if (front.get("bundle")==record.bundle if record else front.get("name", "").casefold()==expected):
                 return front
             time.sleep(.15)
         raise NotForeground(f"{name} launch was accepted by macOS; foreground app not verified")
@@ -681,7 +716,7 @@ class MissionExecutor:
             label=front["name"]
             summary=f"Launch requested: {label}" if dispatched else f"Opened {label}"
             progress("open","success",summary)
-            return {"summary":summary,"app":label,"bundle":front["bundle"],
+            return {"summary":summary,"app":label,"bundle":front["bundle"],"pid":front.get("pid"),
                     "status":"reported_done" if dispatched else "completed"}
         if mission.kind == "open_named":
             try:
@@ -697,7 +732,7 @@ class MissionExecutor:
             dispatched=bool(front.get("dispatched"))
             summary=f"Launch requested: {front['name']}" if dispatched else f"Opened {front['name']}"
             progress("open","success",summary)
-            return {"summary":summary,"app":front["name"],"bundle":front["bundle"],
+            return {"summary":summary,"app":front["name"],"bundle":front["bundle"],"pid":front.get("pid"),
                     "status":"reported_done" if dispatched else "completed"}
         if mission.kind == "website":
             self.tools.open_website(mission.content, cancelled, mission.app)

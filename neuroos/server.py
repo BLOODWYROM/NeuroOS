@@ -152,7 +152,7 @@ def make_server(port: int, memory_path: str, *, controller=None):
 def serve(port: int, memory_path: str, *, open_browser: bool = True,
           mode: str = "demo", model: str | None = None, vision: bool = False,
           max_steps: int = 15, delay: float = 5.0, supervised: bool = False, auto_plan: bool = False,
-          native_agent: bool = False, personal_whatsapp: bool = False):
+          native_agent: bool = False, personal_whatsapp: bool = False, allow_preview: bool = True):
     controller = None
     if mode == "desktop":
         from .backends import AutomaticBackend, NativeBackend
@@ -176,7 +176,7 @@ def serve(port: int, memory_path: str, *, open_browser: bool = True,
         else:
             from .automatic import AutomaticController
             controller = AutomaticController(memory_path, backend, planner if model else None, auto_plan=auto_plan,
-                                             native_agent=native_agent, personal_whatsapp=personal_whatsapp)
+                                             native_agent=native_agent, personal_whatsapp=personal_whatsapp, allow_preview=allow_preview)
     server, controller = make_server(port, memory_path, controller=controller)
     url = f"http://127.0.0.1:{server.server_port}"
     print(f"NeuroOS control center: {url}")

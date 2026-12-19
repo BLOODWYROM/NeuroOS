@@ -4,7 +4,25 @@
 
 ![Virtual desktop after the agent calculates 12 * 8 + 5](docs/calculator-demo.png)
 
-## Run it in 2 minutes
+## NeuroOS v2.6 — native app discovery and installable macOS beta
+
+Type or say **Open Music**, **Open the Notes application**, **List installed apps**,
+or **Open the app called Pixelmator Pro**. The native router launches installed
+Mac applications directly, without asking the language model. The installed-app
+catalog discovers bundle names from system and user Application directories and
+verifies the foreground bundle identity. **Open Notes and create a note** and
+other named app tasks use the opt-in Accessibility controller rather than a
+chat reply, where the app provides usable controls. In-app automation is
+experimental and not universal.
+
+New users can download the source and run `bash install-mac.command`. Setup
+requests optional device permissions, configures a local model and creates a
+per-user launcher. Existing users can run `python -m neuroos setup` followed by
+`python -m neuroos launch`. This update also provides explicit public web
+research, resume matching, selected local document tools, local preferences and
+opt-in browser wake-word mode. See [macOS beta setup and capabilities](docs/public-beta.md).
+
+## Run the simulator in 2 minutes
 
 Python 3.10–3.12 recommended. From a clone of the repository:
 
@@ -263,7 +281,7 @@ python -m neuroos dashboard --mode desktop --supervised --model qwen2.5:3b --por
 
 This uses vision/OCR target selection, a focus-switch countdown, freshness checks and per-action human approval. The terminal command interface (`python -m neuroos run ... --mode desktop`) also remains supervised. Add `--vision` only with `--supervised` and a local image-capable model. Native results remain experimental and must be tested on your Mac.
 
-Automatic mode is deliberately limited to the supported application workflows. It does not execute arbitrary commands, modify preexisting documents, delete files, transact online or change security settings. Messaging is limited to personal WhatsApp drafts, the opt-in one-recipient personal Web sender, and the explicitly configured Business integration described above. Unsupported direct operations are rejected; generated plans explicitly list unfulfilled parts of a request.
+Automatic mode is deliberately limited to the supported application workflows. It does not execute arbitrary commands, delete files, transact online or change security settings. Explicit selected TXT/MD in-place edits are supported with a backup; ordinary drafts never overwrite existing documents. Messaging is limited to personal WhatsApp drafts, the opt-in one-recipient personal Web sender, and the explicitly configured Business integration described above. Unsupported direct operations are rejected; generated plans explicitly list unfulfilled parts of a request.
 
 ## Evaluation
 

@@ -5,7 +5,7 @@ import json
 import re
 import time
 
-from .missions import APPS, Cancelled, app_name
+from .missions import APPS, Cancelled, app_name, natural_app_name
 
 # Model-generated GUI actions never send messages, submit forms, run code, or
 # handle credentials. Dedicated narrowly verified integrations do those tasks.
@@ -32,20 +32,20 @@ SCHEMA={"type":"object","properties":{
 
 
 def parse_native(goal):
-    goal=re.sub(r"^(?:(?:please|can you|could you|would you)\s+)*","",goal.strip(),flags=re.I)
-    verbs=r"(?:create|write|type|make|find|search|select|show|view|click|play|pause|set|calculate|edit|change|add|sort|filter|navigate|scroll|expand|organize|review|read|copy|open|switch|go|look)"
+    goal=re.sub(r"^(?:(?:hey neuro\s*os)[, ]+)?(?:(?:please|can you|could you|would you|i want you to|i would like you to)\s+)*","",goal.strip(),flags=re.I)
+    verbs=r"(?:create|write|type|make|find|search|select|show|view|click|play|pause|set|calculate|edit|change|add|sort|filter|navigate|scroll|expand|organize|review|read|copy|open|switch|go|look|start|stop|skip|browse)"
     match=re.fullmatch(r"(?:control|use|in|switch to|go to)\s+(.+?)\s*:\s*(.+)",goal,re.I|re.S)
     if match:
-        return app_name(match[1]),match[2].strip()
+        return app_name(natural_app_name(match[1])),match[2].strip()
     # Explicit app handoffs by voice.
-    match=re.fullmatch(r"(?:open|switch to|go to|launch|use)\s+(.+?)\s+(?:and|to)\s+("+verbs+r"\b.+)",goal,re.I|re.S)
+    match=re.fullmatch(r"(?:open(?: up)?|switch to|go to|go into|launch|use|access|bring up)\s+(.+?)\s+(?:and(?: then)?|to)\s+("+verbs+r"\b.+)",goal,re.I|re.S)
     if match:
-        return app_name(match[1]),match[2].strip()
+        return app_name(natural_app_name(match[1])),match[2].strip()
     # A known app can be named after the action, or supplied as a quoted name.
     aliases="|".join(re.escape(name) for name in sorted(APPS,key=len,reverse=True))
     match=re.fullmatch(r"((?!(?:open|switch|go)\b)"+verbs+r"\b.*?)\s+(?:in|using|with)\s+(?:("+aliases+r')|[“"]([^”"]+)[”"])[.!?]?',goal,re.I|re.S)
     if match:
-        return app_name(match[2] or match[3]),match[1].strip()
+        return app_name(natural_app_name(match[2] or match[3])),match[1].strip()
     return None
 
 
@@ -389,7 +389,7 @@ def execute_native(executor,app,goal,cancelled,progress):
         raise RuntimeError("Could not verify the requested app in the foreground")
     front=executor.tools.backend.frontmost()
     expected=APPS.get(app.casefold())
-    if front["bundle"]!=result["bundle"] or (expected and front["bundle"]!=expected[1]) or (not expected and front["name"].casefold()!=app.removesuffix(".app").casefold()):
+    if front["bundle"]!=result["bundle"] or (expected and front["bundle"]!=expected[1]) or (result.get("pid") is not None and front["pid"]!=result["pid"]):
         raise RuntimeError("The requested app lost foreground focus or identity did not match")
     ensure_app(front)
     progress("open","success",f"Verified foreground app: {front['name']}")

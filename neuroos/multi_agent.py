@@ -87,7 +87,7 @@ def opaque_literal(goal):
     return not re.match(r'\s*["“][^"”]+["”]',goal[match.end():])
 
 
-APP_ACTION = re.compile(r"^(?:create|write|type|make|find|search|select|show|view|click|play|pause|set|calculate|edit|change|add|sort|filter|navigate|scroll|expand|organize|review|read|look)\b", re.I)
+APP_ACTION = re.compile(r"^(?:create|write|type|make|find|search|select|show|view|click|play|pause|set|calculate|edit|change|add|sort|filter|navigate|scroll|expand|organize|review|read|look|start|stop|skip|browse)\b", re.I)
 
 
 def split_tasks(goal: str) -> list[str]:
@@ -114,7 +114,7 @@ def split_tasks(goal: str) -> list[str]:
         if is_and and (APP_ACTION.match(tail) or re.match(SEARCH_VERBS + r"\b", tail,re.I)):
             # "Open Notes and create..." / "Open Amazon and search..." are one
             # scoped action; don't detach what to do from its destination.
-            if re.fullmatch(r"(?:open(?: up)?|switch to|go back to|return to|go to|launch|use)\s+[^,;\n]+", prefix, re.I) and not re.search(r"\band\b", prefix, re.I):
+            if re.fullmatch(r"(?:open(?: up)?|switch to|go back to|return to|go to|go into|launch|use|access|bring up)\s+[^,;\n]+", prefix, re.I) and not re.search(r"\band\b", prefix, re.I):
                 continue
             if re.match(r"^(?:control|use|in)\s+.+?:", prefix, re.I):
                 continue

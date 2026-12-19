@@ -10,6 +10,19 @@ class VoiceInput {
     this.session = null;
   }
 
+  static wakeCommand(text) {
+    const match=/^hey neuro\s*os[\s,:.-]+(.+)$/i.exec(text.trim());
+    return match ? match[1].trim() : "";
+  }
+
+  static safeWakeAuto(command) {
+    // Ambient audio is not a reliable authorization channel for external
+    // side effects. Only research, questions and straightforward navigation.
+    if (/\b(?:send|message|text|tell|write|create|edit|delete|buy|purchase|pay|submit|apply|install|execute|run|control|press|click|type|remember|forget|replace|set|change|file|resume|document|password|contact|whatsapp)\b/i.test(command)) return false;
+    if (/^(?:open|launch|go to)\b/i.test(command) && /\b(?:and|then|switch|return|use|in)\b/i.test(command)) return false;
+    return /^(?:what|why|how|who|when|where|explain|research|look up|find|search|read|summarize|calculate|open|launch|go to)\b/i.test(command);
+  }
+
   get active() { return this.session !== null; }
   get supported() { return typeof this.Recognition === "function"; }
 

@@ -161,3 +161,12 @@ test("reply is not spoken before completion or after stop",()=>{
   f.render("run5",result,true,false,"stopped");
   assert.equal(f.spoken.length,0);
 });
+
+test("wake mode requires explicit wake phrase and keeps consequential actions manual",()=>{
+  assert.equal(VoiceInput.wakeCommand("Hey NeuroOS, research AI internships"),"research AI internships");
+  assert.equal(VoiceInput.wakeCommand("ordinary conversation"),"");
+  assert.equal(VoiceInput.safeWakeAuto("Research neural networks"),true);
+  assert.equal(VoiceInput.safeWakeAuto("Open Safari"),true);
+  for(const command of ["Send WhatsApp to Riya: hi","Open Notes and create a note","Edit file in place","Research jobs and compare with my resume","Buy a shirt","Remember my phone number"])
+    assert.equal(VoiceInput.safeWakeAuto(command),false,command);
+});

@@ -84,6 +84,9 @@ def main(argv=None) -> int:
     dashboard.add_argument("--vision", action="store_true", help="Include screen JPEG for a local vision model")
     dashboard.add_argument("--max-steps", type=int, default=15)
     dashboard.add_argument("--switch-delay", type=float, default=5, help="Seconds to return to target app; 3–15")
+    sub.add_parser("setup",help="Configure this device and request optional permissions")
+    launch=sub.add_parser("launch",help="Launch using per-device settings; first run opens onboarding")
+    launch.add_argument("--port",type=int,default=8767)
     sub.add_parser("whatsapp-login",help="Link your own WhatsApp account in a dedicated Chrome profile")
     doctor = sub.add_parser("doctor", help="Check Mac dependencies, permissions and optional model")
     doctor.add_argument("--model", help="Check that this local Ollama model is installed")
@@ -92,6 +95,14 @@ def main(argv=None) -> int:
         args = parser.parse_args(argv)
         if args.command == "run":
             return run(args)
+        if args.command == "setup":
+            from .onboarding import configure
+            configure()
+            return 0
+        if args.command == "launch":
+            from .onboarding import launch
+            launch(args.port)
+            return 0
         if args.command == "whatsapp-login":
             from .personal_whatsapp import login
             return login()
@@ -116,7 +127,7 @@ def main(argv=None) -> int:
               max_steps=args.max_steps, delay=args.switch_delay, supervised=args.supervised, auto_plan=args.auto_plan,
               native_agent=args.native_agent, personal_whatsapp=args.personal_whatsapp)
         return 0
-    except (ValueError, RuntimeError, OSError) as exc:
+    except (ValueError, RuntimeError, OSError, EOFError) as exc:
         print(f"NeuroOS: {exc}", file=sys.stderr)
         return 2
 
