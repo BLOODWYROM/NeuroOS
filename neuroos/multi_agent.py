@@ -76,7 +76,7 @@ def parse_site_search(goal: str) -> Mission | None:
 # Only split explicit task boundaries, never a list of product keywords or a
 # quoted message. Unquoted literal notes and message commands are opaque.
 BOUNDARY = re.compile(
-    r"\s*;\s*|\n+|(?:\s*,\s*(?:(?:and then|then|and)\s+)?|\s+(?:and then|then|and)\s+)(?=(?:open(?: up)?|go to|take me to|launch|start|control|use|search|find|show|browse|shop|buy|calculate|compute|create|write|prepare|make|draft|send|delete|run|execute|install|purchase|close)\b)",
+    r"\s*;\s*|\n+|(?:\s*,\s*(?:(?:and then|then|and)\s+)?|\s+(?:and then|then|and)\s+)(?=(?:open(?: up)?|go to|go back to|return to|switch to|take me to|launch|start|control|use|search|find|show|browse|shop|buy|calculate|compute|create|write|type|prepare|make|draft|send|delete|run|execute|install|purchase|close|add|set|select|edit|view|scroll|navigate|expand|sort|filter|play|pause)\b)",
     re.I,
 )
 LITERAL = re.compile(r"^(?:(?:create|write|save)\s+(?:a\s+)?(?:note|draft|document)\s*(?::|that says\b|saying\b|with the text\b)|(?:type|enter)\b)", re.I)
@@ -87,7 +87,7 @@ def opaque_literal(goal):
     return not re.match(r'\s*["“][^"”]+["”]',goal[match.end():])
 
 
-APP_ACTION = re.compile(r"^(?:create|write|type|make|find|search|select|show|view|click|play|pause|set|calculate|edit|change|add|sort|filter)\b", re.I)
+APP_ACTION = re.compile(r"^(?:create|write|type|make|find|search|select|show|view|click|play|pause|set|calculate|edit|change|add|sort|filter|navigate|scroll|expand|organize|review|read|look)\b", re.I)
 
 
 def split_tasks(goal: str) -> list[str]:
@@ -105,11 +105,16 @@ def split_tasks(goal: str) -> list[str]:
             continue
         if opaque_literal(prefix) or parse_command(prefix):
             break
+        # Keep successive in-app instructions together until an explicit
+        # destination changes. "Create, then type" isn't a new worker.
+        handoff = re.match(r"^(?:open(?: up)?|switch to|go back to|return to|go to|take me to|launch|start|control|use)\b",tail,re.I)
+        if not handoff and not parse_site_search(tail) and not parse_native(tail) and parse_native(prefix) and not re.match(r"^\s*;",match[0]):
+            continue
         is_and = bool(re.search(r"\band\s*$", match[0], re.I))
         if is_and and (APP_ACTION.match(tail) or re.match(SEARCH_VERBS + r"\b", tail,re.I)):
             # "Open Notes and create..." / "Open Amazon and search..." are one
             # scoped action; don't detach what to do from its destination.
-            if re.fullmatch(r"open(?: up)?\s+[^,;\n]+", prefix, re.I) and not re.search(r"\band\b", prefix, re.I):
+            if re.fullmatch(r"(?:open(?: up)?|switch to|go back to|return to|go to|launch|use)\s+[^,;\n]+", prefix, re.I) and not re.search(r"\band\b", prefix, re.I):
                 continue
             if re.match(r"^(?:control|use|in)\s+.+?:", prefix, re.I):
                 continue
@@ -120,6 +125,7 @@ def split_tasks(goal: str) -> list[str]:
 
 
 def route_single(goal: str, *, native_agent: bool) -> Mission:
+    goal=re.sub(r"^(?:switch to|return to|go back to)\s+","open ",goal.strip(),flags=re.I)
     if site := parse_site_search(goal):
         return site
     # Calculator and simple launch lists must precede the generic AX planner.
@@ -148,6 +154,8 @@ def route_request(goal: str, *, native_agent: bool, auto_plan: bool) -> Mission:
     # Preserve simple launch list parsing, including a shared browser suffix.
     # More complicated lists are split before site-search parsing, so a second
     # command is not accidentally included in product search keywords.
+    if re.match(r"^(?:agent:|plan and perform:)",goal.strip(),re.I):
+        return Mission("agent_plan",goal)
     parts = split_tasks(goal)
     if len(parts) > MAX_LAUNCHES:
         raise ValueError(f"Use at most {MAX_LAUNCHES} tasks in a mission")
@@ -179,7 +187,7 @@ def route_request(goal: str, *, native_agent: bool, auto_plan: bool) -> Mission:
     return Mission("multi_task", actions=tuple(actions))
 
 
-def execute_tasks(executor, mission, model, cancelled, progress, run_native):
+def execute_tasks(executor, mission, model, cancelled, progress, run_native, *, native_agent=False):
     """Run independently routed clauses in request order with one Start/Stop."""
     outcomes, artifacts, texts = [], [], []
     count = len(mission.actions)
@@ -198,10 +206,10 @@ def execute_tasks(executor, mission, model, cancelled, progress, run_native):
             if action.kind == "native_gui":
                 result=run_native(executor,action.app,action.content,cancelled,progress)
             elif action.kind == "agent_plan":
-                plan=plan_request(model,action.content,cancelled,progress,executor.messaging)
+                plan=plan_request(model,action.content,cancelled,progress,executor.messaging,native_agent=native_agent)
                 if any(step["tool"] in MESSAGE_TOOLS for step in plan["steps"]):
                     raise ValueError("Messaging requires a separate explicit request or reviewed plan")
-                result=execute_plan(executor,plan,action.content,cancelled,progress)
+                result=execute_plan(executor,plan,action.content,cancelled,progress,native_agent=native_agent)
                 problem |= bool(plan["remaining"])
             else:
                 result=executor.execute(action,cancelled,progress)
@@ -209,7 +217,9 @@ def execute_tasks(executor, mission, model, cancelled, progress, run_native):
                 raise RuntimeError(result["summary"])
             # An accepted launch is not proof of a loaded page or finished task.
             accepted += 1
-            outcomes.append({"target":f"{idx}. {worker}: {result['summary']}","status":"completed" if result["status"]=="completed" else "dispatched"})
+            outcomes.append({"target":f"{idx}. {worker}{' · '+action.app if action.kind=='native_gui' else ''}: {result['summary']}","status":"completed" if result["status"]=="completed" else "dispatched"})
+            if result.get("action_count") is not None:
+                texts.append(f"Task {idx} ({action.app}): {result.get('detail','')}")
             artifacts.extend(result.get("artifacts", []))
             if result.get("text"):
                 texts.append(f"Task {idx}: {result['text']}")

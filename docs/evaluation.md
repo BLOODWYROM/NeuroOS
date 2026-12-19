@@ -104,3 +104,14 @@ a queue, domain-scoped search, named-app routing, combined local-AI/native
 missions, literal-message boundaries, and the validated planner search tool.
 These mock desktop adapters: live tab creation, site layouts, and local-model
 Accessibility success still need validation on a Mac.
+
+
+## v2.4 In-app workflows and app switching
+
+Regressions exercise the actual controller -> scoped native executor -> mocked
+Accessibility API path for Notes -> Calendar -> Notes; explicit app validation
+in model-generated plans; post-action same-process window transitions; rejecting
+unexpected app changes and modal windows; menu policy; selection and navigation
+capability checks; verified text with mission-owned appends; and failed readback
+without duplicate writes. Live app layouts, focus behavior and on-device model
+quality still require macOS testing.

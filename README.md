@@ -59,6 +59,30 @@ flowchart LR
 | Dashboard | Responsive loopback-only web interface; simulator by default, optional supervised desktop mode |
 | Evaluation | Headless unit/integration tests, deterministic workload benchmark and multi-version CI |
 
+## NeuroOS v2.4 — longer in-app workflows and app handoffs
+
+With the existing `--auto-plan --native-agent` launch flags, speak or type an
+ordered workflow such as:
+
+> Open Notes and create a note then write Study AI, then switch to Calendar and
+> show this week, then return to Notes and show the note.
+
+The coordinator keeps sequential steps inside their named app, automatically
+activates and verifies subsequent apps, and supports returning to earlier apps.
+Use `Agent: ...` for model-decomposed workflows across explicitly named apps.
+The plan's native tool is opt-in and revalidates each requested app before input.
+No per-step approvals for supported routines.
+
+Each native task has a 24-action / four-minute budget (checked between actions).
+The scoped controller supports advertised menu actions, selection, navigation,
+empty-field writes, and appends to unchanged text it created in that task.
+Text and selection are read back after input. Eligible navigation presses may
+rebind to up to four newly observed windows of the same app; unexpected focus
+changes and dialogs stop the task. Final goal completion remains a model
+assessment. App and window compatibility varies, and generic automation excludes
+sensitive apps and actions. These features have headless mock coverage, not
+live macOS validation. See [native agent setup](docs/native-agent.md).
+
 ## NeuroOS v2.3 — multi-task coordinator and contextual shopping navigation
 
 Give one spoken or typed request containing up to eight explicit tasks. NeuroOS

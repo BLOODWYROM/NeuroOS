@@ -15,7 +15,7 @@ from .memory import Memory
 from .missions import Cancelled, Mission, MissionExecutor, MacTools
 from .agent_plan import MESSAGE_TOOLS, plan_request, execute_plan
 from .whatsapp import parse_command
-from .native_agent import execute_native
+from .native_agent import execute_native, MAX_NATIVE_STEPS
 from .personal_whatsapp import explicit_send, PersonalSender
 from .multi_agent import route_request, execute_tasks
 
@@ -102,21 +102,21 @@ class AutomaticController:
     def _prepare_plan(self,mission):
         auto=False
         try:
-            plan=plan_request(self.local_model,mission.content,self.cancel.is_set,self._event,self.executor.messaging)
+            plan=plan_request(self.local_model,mission.content,self.cancel.is_set,self._event,self.executor.messaging,native_agent=self.native_agent)
             with self.lock:
                 if self.cancel.is_set():
                     raise Cancelled("Stopped before plan review")
                 exact_business=(len(plan["steps"])==1 and plan["steps"][0]["tool"]=="whatsapp_business_send"
                                 and self.executor.messaging.auto_send_enabled)
                 if exact_business or (self.auto_plan and not any(step["tool"] in MESSAGE_TOOLS for step in plan["steps"])):
-                    self.max_steps=4*len(plan["steps"])+3
+                    self.max_steps=sum(MAX_NATIVE_STEPS+3 if step["tool"]=="native_task" else 4 for step in plan["steps"])+3
                     self._event("plan","success","Exact Business send authorized by the configured allowlist and explicit command" if exact_business else "Routine plan authorized by Start and the automatic-plan setting")
                     auto=True
                 else:
                     auto=False
                     self.pending_plan={"id":self.run_id,"plan":plan}
                     self.status="awaiting_approval"
-                    self.max_steps=4*len(plan["steps"])+3
+                    self.max_steps=sum(MAX_NATIVE_STEPS+3 if step["tool"]=="native_task" else 4 for step in plan["steps"])+3
                     self._event("plan","started","Review the whole plan once before dispatching its tools")
             if auto:
                 self._do(mission,plan)
@@ -147,11 +147,11 @@ class AutomaticController:
             if mission.kind=="native_gui":
                 result=execute_native(self.executor,mission.app,mission.content,self.cancel.is_set,self._event)
             elif mission.kind=="multi_task":
-                result=execute_tasks(self.executor,mission,self.local_model,self.cancel.is_set,self._event,execute_native)
+                result=execute_tasks(self.executor,mission,self.local_model,self.cancel.is_set,self._event,execute_native,native_agent=self.native_agent)
             elif mission.kind=="personal_send":
                 result=self.personal_sender.send(mission.app,mission.content,self.cancel.is_set,self._event)
             else:
-                result = (execute_plan(self.executor,plan,mission.content,self.cancel.is_set,self._event)
+                result = (execute_plan(self.executor,plan,mission.content,self.cancel.is_set,self._event,native_agent=self.native_agent)
                           if plan is not None else self.executor.execute(mission,self.cancel.is_set,self._event))
             with self.lock:
                 result.setdefault("intent", self.intent)
@@ -251,7 +251,7 @@ class AutomaticController:
                 if mission.kind == "answer":
                     mission = replace(mission, history=tuple((x["question"],x["reply"]) for x in self.conversation))
                 self.intent = "answer" if mission.kind == "answer" else "task"
-                self.max_steps = 12 if mission.kind=="native_gui" else 12*len(mission.actions)+2 if mission.kind=="multi_task" else max(5, 2*len(mission.actions)+2)
+                self.max_steps = MAX_NATIVE_STEPS+3 if mission.kind=="native_gui" else (MAX_NATIVE_STEPS+3)*len(mission.actions)+2 if mission.kind=="multi_task" else max(5, 2*len(mission.actions)+2)
                 self.cancel.clear()
                 self.run_id = uuid.uuid4().hex[:12]
                 self.goal,self.status,self.busy = goal,"running",True

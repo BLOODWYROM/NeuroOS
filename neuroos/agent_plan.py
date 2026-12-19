@@ -2,6 +2,7 @@
 from __future__ import annotations
 from html import escape
 import json
+from copy import deepcopy
 import os
 from pathlib import Path
 import re
@@ -11,6 +12,7 @@ from urllib.parse import quote_plus
 MAX_STEPS=8
 TOOLS={
     "open_app":"Open an installed application by exact name",
+    "native_task":"Switch to an explicitly user-named macOS app and perform a bounded in-app task. Target is exact app name; content is the specific steps requested in that app",
     "open_website":"Open a named website or a user-provided HTTPS URL",
     "web_search":"Open Google search results for a query",
     "youtube_search":"Open YouTube search results for a query",
@@ -42,7 +44,7 @@ def _text(value,max_len,empty=False):
     return value.strip()
 
 
-def validate_plan(plan,requested_goal="",messaging=None):
+def validate_plan(plan,requested_goal="",messaging=None,*,native_agent=False):
     from .missions import WEBSITES, app_name, website_url
     from .backends import evaluate
     from .whatsapp import WhatsApp, message_text, parse_command
@@ -62,9 +64,19 @@ def validate_plan(plan,requested_goal="",messaging=None):
             raise ValueError("Unknown or malformed tool")
         tool=item["tool"]
         target=_text(item["target"],1000,empty=tool=="answer")
-        content=_text(item["content"],8000,empty=tool not in ARTIFACT_TOOLS|MESSAGE_TOOLS|{"answer","site_search"})
+        content=_text(item["content"],8000,empty=tool not in ARTIFACT_TOOLS|MESSAGE_TOOLS|{"answer","site_search","native_task"})
         if tool=="open_app":
             app_name(target)
+        elif tool=="native_task":
+            from .native_agent import BLOCKED_NAMES
+            if not native_agent:
+                raise ValueError("Native app tasks require --native-agent")
+            app_name(target)
+            if BLOCKED_NAMES.search(target):
+                raise ValueError("This app is outside the scoped native agent")
+            if not re.search(r"(?<!\w)"+re.escape(target)+r"(?!\w)",requested_goal,re.I):
+                raise ValueError("Native task target must be explicitly named in the user's goal")
+            _text(content,1000)
         elif tool=="open_website":
             if website_url(target) is None:
                 app_name(target)
@@ -95,7 +107,7 @@ def validate_plan(plan,requested_goal="",messaging=None):
         elif tool in ARTIFACT_TOOLS:
             _text(target,120)
             if tool=="make_presentation": parse_slides(content)
-        if tool not in ARTIFACT_TOOLS|MESSAGE_TOOLS|{"answer","site_search"} and content:
+        if tool not in ARTIFACT_TOOLS|MESSAGE_TOOLS|{"answer","site_search","native_task"} and content:
             raise ValueError("This action does not accept content")
         validated.append({"tool":tool,"target":target,"content":content})
     if sum(len(s["content"])+len(s["target"]) for s in validated)>24000:
@@ -119,19 +131,25 @@ def should_plan(goal):
         and re.search(r"\b(?:create|prepare|make|write|draft|calculate|search)\b",lower))
 
 
-def plan_request(model,goal,cancelled,progress,messaging=None):
+def plan_request(model,goal,cancelled,progress,messaging=None,*,native_agent=False):
     from .missions import Cancelled
     from .whatsapp import parse_command
     direct=parse_command(goal)
     if direct and direct[0]=="whatsapp_business_send":
         plan={"summary":"Send one WhatsApp Business message from the configured business account",
               "steps":[{"tool":direct[0],"target":direct[1],"content":direct[2]}],"remaining":[]}
-        return validate_plan(plan,goal,messaging)
+        return validate_plan(plan,goal,messaging,native_agent=native_agent)
     if not model:
         raise ValueError("AI planning requires a local Ollama model; launch with --model qwen2.5:3b")
+    catalog=dict(TOOLS)
+    if not native_agent:
+        catalog.pop("native_task")
+    schema=deepcopy(SCHEMA)
+    schema["properties"]["steps"]["items"]["properties"]["tool"]["enum"]=list(catalog)
     system=(
         "You are NeuroOS, a local desktop task planner. Return one JSON object with summary, steps and remaining. "
-        "Every step has exactly tool, target, content. Allowed tools: "+json.dumps(TOOLS)+". "
+        "Every step has exactly tool, target, content. Allowed tools: "+json.dumps(catalog)+". "+
+        ("Use native_task for each in-app task in order, ONLY for exact app names explicitly present in the user's request. Combine successive actions inside one app into its content; make a separate step when switching or returning to another app. Never infer an app from screen content. " if native_agent else "Native in-app interactions are not available. ")+
         "Plan actual useful outputs, using at most eight steps. For app/website/search/calculation, provide target and empty content. "
         "Use website names rather than invented URLs. For site_search use the site name in target and the search terms in content. For shopping, browse search results only; never purchase. Use search tools only if the user wants to open search results; "
         "they do not read or analyze search results. For write_document and make_todo use a short title and full Markdown content; use - [ ] for each checklist item. "
@@ -139,18 +157,18 @@ def plan_request(model,goal,cancelled,progress,messaging=None):
         "For whatsapp_draft use exactly one contact name or full international phone number explicitly stated by the user, with the full message in content. Never invent a number. The user must press Send in personal WhatsApp. "
         "For answer use empty target and actual plain text content. Do not echo the user. "
         "If part of the goal is impossible, insufficiently specified, physical, requires reading a personal file, live research, "
-        "actually sending a personal WhatsApp message, purchases, deleting files, shell commands, or arbitrary interactions within apps, "
+        "actually sending a personal WhatsApp message, purchases, deleting files, shell commands, or unsupported interactions within apps, "
         "list it honestly in remaining; do not claim completion or invent missing facts. Ask for needed information with answer. "
         "Do not add actions unrelated to the request. No code or arbitrary file paths. All steps will be reviewed by the user once."
     )
     progress("plan","running","Building a task plan using the local model")
     if cancelled():raise Cancelled("Stopped before planning")
-    response=model.request({"model":model.model,"stream":False,"format":SCHEMA,
+    response=model.request({"model":model.model,"stream":False,"format":schema,
         "messages":[{"role":"system","content":system},{"role":"user","content":goal}],
         "options":{"temperature":.1,"num_ctx":4096,"num_predict":1700},"keep_alive":"2m"})
     if cancelled():raise Cancelled("Stopped before plan review")
     try:
-        plan=validate_plan(json.loads(response["message"]["content"]),goal,messaging)
+        plan=validate_plan(json.loads(response["message"]["content"]),goal,messaging,native_agent=native_agent)
     except (ValueError,TypeError,KeyError,SyntaxError,ArithmeticError) as exc:
         raise ValueError("The local model did not produce a valid supported plan. Try a more specific task.") from exc
     progress("plan","success",f"Prepared {len(plan['steps'])} tool actions for review")
@@ -210,10 +228,10 @@ class Artifacts:
         return path
 
 
-def execute_plan(executor,plan,goal,cancelled,progress,artifacts=None):
+def execute_plan(executor,plan,goal,cancelled,progress,artifacts=None,*,native_agent=False):
     from .missions import Cancelled, Mission, single_launch
     from .backends import evaluate
-    plan=validate_plan(plan,goal,executor.messaging)
+    plan=validate_plan(plan,goal,executor.messaging,native_agent=native_agent)
     artifacts=artifacts or Artifacts()
     outcomes=[]
     files=[]
@@ -229,6 +247,13 @@ def execute_plan(executor,plan,goal,cancelled,progress,artifacts=None):
                 result=executor.execute(mission,cancelled,progress)
                 if result["status"] not in {"completed","reported_done"}: raise RuntimeError(result["summary"])
                 detail=result["summary"]
+            elif tool=="native_task":
+                from .native_agent import execute_native
+                result=execute_native(executor,target,content,cancelled,progress)
+                if result["status"] not in {"completed","reported_done"}: raise RuntimeError(result["summary"])
+                detail=f"{target}: {result['summary']}"
+                if result.get("detail"):
+                    answers.append(f"{target}: {result['detail']}")
             elif tool=="open_website":
                 result=executor.execute(single_launch("website "+target),cancelled,progress)
                 if result["status"] not in {"completed","reported_done"}: raise RuntimeError(result["summary"])
@@ -272,6 +297,8 @@ def execute_plan(executor,plan,goal,cancelled,progress,artifacts=None):
             progress("tool","failed",outcomes[-1]["target"])
             # Do not execute later dependent actions when a tool fails.
             break
+    for step in plan["steps"][len(outcomes):]:
+        outcomes.append({"target":f"{step['tool']}: {step['target']}","status":"not run"})
     remaining=plan["remaining"]
     text="\n\n".join(answers)
     if remaining:
