@@ -149,13 +149,14 @@ def create_app(home: Path, workspace: Path, python: Path, port: int, *, compiler
         raise ValueError("Choose a port between 1 and 65535.")
     if not workspace.is_dir() or not python.is_file():
         raise ValueError("The existing NeuroOS workspace or Python is missing.")
+    original_workspace = workspace
     workspace = workspace.resolve()
     applications = home / "Applications"
     applications.mkdir(parents=True, exist_ok=True)
     destination = applications / APP_NAME
     config = {"workspace": str(workspace), "python": str(python),
               "workspaceID": hashlib.sha256(os.fsencode(workspace)).hexdigest(), "port": port}
-    app_script, launch_script = scripts(workspace, python, port)
+    _, launch_script = scripts(workspace, python, port)
     if destination.exists() or destination.is_symlink():
         if destination.is_symlink():
             raise ValueError("Refusing to replace a symbolic link at the menu bar app path.")
@@ -164,9 +165,10 @@ def create_app(home: Path, workspace: Path, python: Path, port: int, *, compiler
             old_config = destination / "Contents/Resources/installation.json"
             matching = info.get("CFBundleIdentifier") == BUNDLE_ID and (
                 (old_config.is_file() and json.loads(old_config.read_text()) == config) or
-                (not old_config.exists()
-                 and (destination / "Contents/MacOS/NeuroOSMenuBar").read_text() == app_script
-                 and (destination / "Contents/Resources/launch.command").read_text() == launch_script))
+                (not old_config.exists() and
+                 ((destination / "Contents/MacOS/NeuroOSMenuBar").read_text(),
+                  (destination / "Contents/Resources/launch.command").read_text())
+                 in {scripts(original_workspace, python, port), scripts(workspace, python, port)}))
         except (OSError, ValueError, UnicodeError, plistlib.InvalidFileException):
             matching = False
         if not matching:

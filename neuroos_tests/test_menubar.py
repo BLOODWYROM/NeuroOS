@@ -19,8 +19,10 @@ class MenuBarTests(unittest.TestCase):
     def test_bundle_binds_existing_workspace_and_python_and_preserves_files(self):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
+            real = home / "checkout"
+            real.mkdir()
             workspace = home / "Neuro OS's project"
-            workspace.mkdir()
+            workspace.symlink_to(real, target_is_directory=True)
             (workspace / "memory").mkdir()
             config = workspace / "memory/installation.json"
             config.write_text('{"existing": true}')
