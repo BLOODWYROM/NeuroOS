@@ -10,7 +10,7 @@ import re
 import time
 from urllib.parse import urlsplit, urlencode
 
-from .whatsapp import phone_number, message_text
+from .whatsapp import phone_number, message_text, contact_name, message_request
 from .missions import Cancelled
 
 WEB="https://web.whatsapp.com/"
@@ -18,8 +18,20 @@ PROFILE=Path("memory/whatsapp_browser")
 
 
 def explicit_send(goal):
-    # An exact drafted message only becomes a send on an actual send command.
-    return bool(re.match(r"^(?:(?:please|can you|could you|would you|i want you to)\s+)*(?:open whatsapp and\s+)?send\b",goal.strip(),re.I))
+    direct=message_request(goal)
+    return bool(direct and direct[0] in {"send","message","text","tell"})
+
+
+def _phone_lines(text):
+    numbers=set()
+    for line in text.splitlines():
+        line=line.strip()
+        if re.fullmatch(r"\+[0-9 ()-]+",line):
+            try:
+                numbers.add(phone_number("+"+re.sub(r"[^0-9]","",line)))
+            except ValueError:
+                pass
+    return numbers
 
 
 def _same_phone(text,number):
@@ -71,8 +83,8 @@ def login():
         print("Link your own WhatsApp account using the QR code in this dedicated Chrome window.")
         print("Wait until your chats appear, then return to this Terminal.")
         input("Press Enter to save the local linked-device session and close the window: ")
-        if not _on_whatsapp(page.url):
-            raise RuntimeError("The linked page is no longer WhatsApp Web")
+        if not _on_whatsapp(page.url) or not page.locator("#pane-side, #side").first.is_visible():
+            raise RuntimeError("WhatsApp chat list was not detected. Complete the QR link and wait for chats before pressing Enter.")
         print("Session closed. Start NeuroOS with --personal-whatsapp to use it.")
     return 0
 
@@ -91,13 +103,10 @@ class WebChat:
         self.header=None
         self.drawer=None
         self.header_text=""
+        self.header_handle=None
         self.number=None
 
-    def open(self,number,cancelled):
-        _check(cancelled)
-        # Open the public web client's chat UI, without putting message text in
-        # the URL. Link route alone is NOT evidence of recipient identity.
-        self.page.goto(WEB+"send?"+urlencode({"phone":number[1:]}),wait_until="domcontentloaded",timeout=45_000)
+    def _wait_chat(self,cancelled):
         deadline=time.monotonic()+30
         while time.monotonic()<deadline:
             _check(cancelled)
@@ -107,15 +116,81 @@ class WebChat:
                 self.header=_one(self.page.locator("#main header"),"chat header")
                 self.header_text=self.header.inner_text().strip()
                 if self.header_text:
-                    break
+                    self.header_handle=self.header.element_handle(timeout=1500)
+                    if self.header_handle is not None:
+                        return
+            time.sleep(.35)
+        raise RuntimeError("No active chat. Run python -m neuroos whatsapp-login to link your account, then try again.")
+
+    def _search_name(self,name,cancelled):
+        self.page.goto(WEB,wait_until="domcontentloaded",timeout=45_000)
+        deadline=time.monotonic()+30
+        while time.monotonic()<deadline:
+            _check(cancelled)
+            if not _on_whatsapp(self.page.url):
+                raise RuntimeError("WhatsApp navigation left the expected website")
+            boxes=[e for e in self.page.locator('#side [contenteditable="true"][role="textbox"], #side input[type="search"]').all() if e.is_visible()]
+            if len(boxes)==1:
+                search=boxes[0]
+                break
             time.sleep(.35)
         else:
-            raise RuntimeError("No active chat. Run python -m neuroos whatsapp-login to link your account, then try again.")
-        self.number=number
-        # A numeric group title or stale header is not proof of a one-to-one
-        # chat. Open Contact info and require the full number in that panel.
+            raise RuntimeError("WhatsApp is not linked or its chat search is unavailable. Run python -m neuroos whatsapp-login.")
         _check(cancelled)
+        search.fill(name,timeout=3500)
+        # Official visible chat/contact search. Match a displayed contact-title
+        # attribute exactly, not text from a message preview or partial name.
+        # Never select a matching group: Contact info must prove a one-to-one
+        # identity and one unique phone number before dispatch.
+        deadline=time.monotonic()+10
+        prior=None
+        stable_since=None
+        while time.monotonic()<deadline:
+            _check(cancelled)
+            if not _on_whatsapp(self.page.url):
+                raise RuntimeError("WhatsApp navigation left the expected website")
+            titles=self.page.locator('#side [title], #pane-side [title]')
+            matches=[e for e in titles.all() if e.is_visible() and (e.get_attribute("title") or "").strip().casefold()==name.casefold() and e.inner_text().strip().casefold()==name.casefold()]
+            if len(matches)>1:
+                raise RuntimeError("More than one exact WhatsApp name matches. Supply the full international phone number.")
+            if len(matches)==1:
+                match=matches[0]
+                handle=match.element_handle(timeout=1500)
+                if handle is None:
+                    prior=None
+                    continue
+                # Re-observe across the search update/debounce. Pin the
+                # actual visible element and recheck its text before clicking.
+                if prior is None:
+                    prior=handle
+                    stable_since=time.monotonic()
+                elif time.monotonic()-stable_since>=1.0:
+                    if handle.evaluate("(el, prior) => el === prior",prior) and prior.evaluate("(el) => el.isConnected") and (prior.get_attribute("title") or "").strip().casefold()==name.casefold() and prior.inner_text().strip().casefold()==name.casefold():
+                        _check(cancelled)
+                        prior.click(timeout=2500)
+                        return
+                    prior=None
+            else:
+                prior=None
+            time.sleep(.25)
+        raise RuntimeError("No unique exact WhatsApp contact name found. Use the full international phone number or save a NeuroOS contact alias.")
+
+    def open(self,target,cancelled):
+        _check(cancelled)
+        self.number=None
+        self.drawer=None
+        if target.startswith("+"):
+            self.number=phone_number(target)
+            self.page.goto(WEB+"send?"+urlencode({"phone":self.number[1:]}),wait_until="domcontentloaded",timeout=45_000)
+            expected_name=None
+        else:
+            expected_name=contact_name(target)
+            self._search_name(expected_name,cancelled)
+        self._wait_chat(cancelled)
         identity_line=self.header_text.splitlines()[0].strip()
+        if expected_name and identity_line.casefold()!=expected_name.casefold():
+            raise RuntimeError("The opened chat name differs from the requested contact. No message sent.")
+        _check(cancelled)
         identity_controls=[e for e in self.header.get_by_text(identity_line,exact=True).all() if e.is_visible()]
         if len(identity_controls)==1:
             identity_controls[0].click(timeout=3500)
@@ -128,16 +203,26 @@ class WebChat:
             if len(panels)==1:
                 self.drawer=panels[0].element_handle(timeout=1500)
                 if self.drawer is not None:
+                    if self.number is None:
+                        numbers=_phone_lines(self.drawer.inner_text())
+                        if len(numbers)!=1:
+                            raise RuntimeError("Contact info did not expose exactly one phone number. No message sent.")
+                        self.number=next(iter(numbers))
                     break
             time.sleep(.2)
         if self.drawer is None:
-            raise RuntimeError("The exact phone number is not verified in the one-to-one Contact info panel. No message sent.")
+            raise RuntimeError("The exact phone number is not verified in the one-to-one Contact info panel. No message sent. Try a full international number.")
+        # The contact drawer may legitimately cause the header to re-render.
+        # Re-pin only here, after the number and same identity are established.
+        header=_one(self.page.locator("#main header"),"chat header")
+        lines=header.inner_text().strip().splitlines()
+        if not lines or lines[0].strip()!=identity_line:
+            raise RuntimeError("The chat changed while opening Contact info")
+        self.header_handle=header.element_handle(timeout=1500)
         self.verify_recipient()
 
     def _contact_panels(self):
         regions=self.page.locator('[data-testid="contact-info-drawer"], [data-testid="contact-info"], [aria-label="Contact info"], [role="dialog"]')
-        # The header's parent is a fallback for versions without these test
-        # IDs. Never accept a region containing the chat/composer itself.
         semantic=self.page.get_by_text("Contact info",exact=True).locator("xpath=ancestor::header[1]/..")
         candidates=regions.or_(semantic)
         panels=[]
@@ -145,9 +230,9 @@ class WebChat:
             if not element.is_visible():
                 continue
             details=element.inner_text()
-            if ("contact info" not in [line.strip().casefold() for line in details.splitlines()]
-                    or "group info" in [line.strip().casefold() for line in details.splitlines()]
-                    or not _same_phone(details,self.number)
+            headings=[line.strip().casefold() for line in details.splitlines()]
+            if ("contact info" not in headings or "group info" in headings
+                    or (not _same_phone(details,self.number) if self.number else len(_phone_lines(details))!=1)
                     or element.locator("#main, footer, [contenteditable=true]").count()):
                 continue
             panels.append(element)
@@ -157,7 +242,11 @@ class WebChat:
         if not _on_whatsapp(self.page.url):
             raise RuntimeError("The WhatsApp page changed")
         header=_one(self.page.locator("#main header"),"chat header")
-        if header.inner_text().strip()!=self.header_text:
+        current=header.element_handle(timeout=1500)
+        if (current is None or self.header_handle is None
+                or not current.evaluate("(el, prior) => el === prior",self.header_handle)
+                or not header.inner_text().strip()
+                or header.inner_text().strip().splitlines()[0].strip()!=self.header_text.splitlines()[0].strip()):
             raise RuntimeError("The active chat changed; no further input")
         if self.drawer is not None and self.drawer.is_visible():
             text=self.drawer.inner_text()
@@ -197,6 +286,7 @@ class WebChat:
 def dispatch_chat(chat,number,body,cancelled,progress):
     _check(cancelled)
     chat.open(number,cancelled)
+    number=phone_number(chat.number)
     chat.verify_recipient()
     original=chat.body()
     if original and original!=body:
@@ -236,12 +326,12 @@ def dispatch_chat(chat,number,body,cancelled,progress):
 
 
 class PersonalSender:
-    def __init__(self,session_factory=browser_session):
-        self.session_factory=session_factory
+    def __init__(self,session_factory=None):
+        self.session_factory=session_factory or (lambda: browser_session(visible=True))
         self.last_attempt=0.0
 
     def send(self,number,body,cancelled,progress):
-        number=phone_number(number)
+        number=phone_number(number) if number.startswith("+") else contact_name(number)
         body=message_text(body)
         _check(cancelled)
         if self.last_attempt and time.monotonic()-self.last_attempt<15:

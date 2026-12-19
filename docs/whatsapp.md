@@ -1,4 +1,4 @@
-# WhatsApp and automatic plans (v2.2)
+# WhatsApp and automatic plans (v2.5)
 
 ## Run routine task plans automatically
 
@@ -13,7 +13,7 @@ search-result navigation, arithmetic, and new local documents, without a
 second approval. Remove `--auto-plan` to review generated plans first.
 This does not enable unrestricted shell/GUI control.
 
-## Personal WhatsApp: exact automatic single-message sends (v2.2)
+## Personal WhatsApp: natural spoken single-message sends (v2.5)
 
 The optional personal sender operates the WhatsApp Web interface in a dedicated
 local Chrome profile. It does not require a Business API account or token.
@@ -36,24 +36,38 @@ Run the dashboard with the personal send capability enabled:
 python -m neuroos dashboard --mode desktop --model qwen2.5:3b --port 8767 --auto-plan --personal-whatsapp
 ```
 
-Save a contact with its full international number, then give one explicit
-verbatim command (replace the name and number with your intended recipient):
+Give an explicit command containing an exact contact name and dictated text.
+You can use an explicit international number, save a local alias, or let
+NeuroOS search your linked WhatsApp Web contact/chat list for an exact name.
+Replace the example name and illustrative number below with your recipient:
 
 ```text
 Save WhatsApp contact Riya: +12025550123
 Send WhatsApp to Riya: Hey, how are you?
+Open WhatsApp and send a message to Riya saying I will call you later
+Tell Riya on WhatsApp that I will be late
+Send "Hello" to Riya on WhatsApp
 ```
 
 Start (or an automatically submitted voice command) authorizes one exact
-message. The sender opens the public web chat UI using the specified number,
-checks the number in one-to-one Contact info, verifies the exact message in
-the empty composer, and clicks the visible Send control once. It checks whether
+message. The sender opens the public web chat UI using the specified number or searches
+for an exact visible name. It checks the one-to-one Contact info panel and full
+phone number, verifies the exact message in the empty composer, and clicks the
+visible Send control once. It checks whether
 a matching new outgoing message appears, not whether it was delivered or read.
 It never presses Enter blindly, overwrites an existing unmatched draft, sends
-a batch, guesses a recipient or retries an uncertain click. User-defined
-contact aliases are resolved locally. Only exact commands beginning with
-Send (or Open WhatsApp and send...) enter this route; generated message
-content is not automatically sent.
+a batch, guesses a recipient or retries an uncertain click. User-defined contact aliases are resolved locally first. Exact name lookup is
+best-effort and intentionally fails on duplicate/unclear visible results,
+group info or a missing verified number. Use the full number to disambiguate.
+Dictated Send/Message/Text/Tell commands naming WhatsApp enter the sender
+without a second approval; Write/Draft commands remain draft-only.
+
+For AI-written content, say `Send a birthday message to Riya on WhatsApp`.
+The local model drafts the text, the dashboard shows the exact message and
+recipient for one review, and approval runs the same verified sender. This
+avoids having to press Send manually in WhatsApp. If a spoken message is
+missing its recipient or text, provide the exact command with "saying" or a
+colon; NeuroOS does not invent a person or send a vague request.
 
 This is UI automation, not an official WhatsApp personal messaging API.
 WhatsApp Web may change, require a fresh QR link, restrict automated access,
@@ -65,8 +79,9 @@ repeating the command.
 
 ## Personal WhatsApp: draft mode
 
-Without `--personal-whatsapp`, or when you explicitly say Write/Draft,
-the default click-to-chat workflow still applies.
+Explicit Write/Draft commands use the click-to-chat workflow, with or
+without `--personal-whatsapp`. Explicit Send without the flag now shows setup
+instructions rather than silently creating a draft.
 
 Save one contact by its verified international number. Here, replace the
 example name and number with your intended recipient's actual details:
@@ -74,7 +89,7 @@ example name and number with your intended recipient's actual details:
 ```text
 Save WhatsApp contact Riya: +12025550123
 List WhatsApp contacts
-Send WhatsApp to Riya: Hey, how are you?
+Write WhatsApp message to Riya: Hey, how are you?
 Open WhatsApp and write a message to Riya saying See you tomorrow!
 Write a birthday wish to Riya on WhatsApp
 ```

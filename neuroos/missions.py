@@ -43,6 +43,8 @@ APPS = {
     "reminders": ("Reminders", "com.apple.reminders"),
     "spotify": ("Spotify", "com.spotify.client"),
     "whatsapp": ("WhatsApp", "net.whatsapp.WhatsApp"),
+    "whats app": ("WhatsApp", "net.whatsapp.WhatsApp"),
+    "what's app": ("WhatsApp", "net.whatsapp.WhatsApp"),
 }
 
 # Explicit navigation only; the website content never becomes an agent instruction.
@@ -477,9 +479,10 @@ class MissionExecutor:
             "For example, 'Give my sister best wishes' means write a warm message addressed to the sister, "
             "such as 'Wishing you happiness, success and a beautiful day, dear sister!'. "
             "The user can ask follow-up questions; use the recent conversation when relevant. "
-            "You cannot browse live websites, read personal files, send messages, or perform computer actions "
-            "from this conversational mode. If the user asks for an unsupported action, briefly explain "
-            "what you can do instead; never claim to have carried it out. If a question requires current "
+            "NeuroOS is a desktop agent with separate app, web and messaging action routes. This reply alone "
+            "does not execute actions. Never say the entire application is text-only. If a task was misrouted "
+            "to conversation, tell the user the supported command format, e.g. Send WhatsApp to a contact "
+            "saying exact text, rather than claiming it was performed. Never claim unverified execution. If a question requires current "
             "information, say that you cannot verify current facts. Never make up personal facts. "
             "Be concise unless the user requests detail."
         )

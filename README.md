@@ -59,6 +59,30 @@ flowchart LR
 | Dashboard | Responsive loopback-only web interface; simulator by default, optional supervised desktop mode |
 | Evaluation | Headless unit/integration tests, deterministic workload benchmark and multi-version CI |
 
+## NeuroOS v2.5 — natural spoken WhatsApp sends
+
+With `--personal-whatsapp` and a linked personal account, commands such as
+`Open WhatsApp and send a message to Riya saying I will call you later`,
+`Tell Riya on WhatsApp that I will be late`, and
+`Send WhatsApp to Riya: Hello` route straight to the messaging adapter, not
+the conversation model. A saved local alias or explicit international number
+is preferred; otherwise the linked web client searches for an exact displayed
+contact name. The adapter requires one unique visible matching title, matching
+chat identity and a one-to-one Contact info panel containing one phone number
+before dispatch. This search is best-effort and not a complete contact audit;
+use a verified number if names are ambiguous. Dictated messages need no
+second approval. If the user explicitly asks for an AI-written birthday or
+similar message, NeuroOS composes it and asks for one review before sending
+the approved text automatically. Missing details or authentication now produce
+actionable errors instead of a conversational answer that cannot send.
+
+The dedicated Chrome profile opens WhatsApp Web using the user's own linked
+account; it is not automation of the native WhatsApp desktop window. Unverified
+recipient, duplicate name, group results, a changed chat, existing different
+draft, missing login, or uncertain send stop without an automatic retry. Other
+messaging apps are not yet connected to the personal sender. See
+[WhatsApp setup](docs/whatsapp.md).
+
 ## NeuroOS v2.4 — longer in-app workflows and app handoffs
 
 With the existing `--auto-plan --native-agent` launch flags, speak or type an

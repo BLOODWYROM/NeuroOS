@@ -99,7 +99,7 @@ function configure(state) {
     });
     Array.from(examples).slice(3).forEach(b=>b.hidden=b.classList.contains("native-control")&&!state.live.native_agent);
     $("liveInstructions").hidden=false;
-    $("liveInstructions").replaceChildren(item("strong","","One mission, one authorization"),item("p","","Start authorizes supported tasks, including several queued destinations and app actions. Routine AI plans "+(state.live?.auto_plan?"run automatically":"require one review")+". "+(state.live.native_agent?"Longer in-app workflows can switch and return to named apps using Accessibility. ":"")+(state.live.personal_whatsapp?"Exact Send WhatsApp commands send through the linked personal account. ":"Personal WhatsApp opens drafts. ")+"Generated message drafts require review."));
+    $("liveInstructions").replaceChildren(item("strong","","One mission, one authorization"),item("p","","Start authorizes supported tasks, including several queued destinations and app actions. Routine AI plans "+(state.live?.auto_plan?"run automatically":"require one review")+". "+(state.live.native_agent?"Longer in-app workflows can switch and return to named apps using Accessibility. ":"")+(state.live.personal_whatsapp?"Dictated WhatsApp sends act through the linked personal account. ":"Enable --personal-whatsapp for actual sends. ")+"AI-composed messages require one review."));
     $("step").hidden=true;$("auto").hidden=true;
     $("stop").parentElement.classList.add("live-controls");
     $("safetyCopy").textContent="Scoped workflows only. Exact personal WhatsApp sends require the enabled linked session; verify recipient and message before commanding Send. Stop prevents further actions, not effects already dispatched.";

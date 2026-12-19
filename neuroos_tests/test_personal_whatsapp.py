@@ -142,6 +142,41 @@ class WebFixtureTests(unittest.TestCase):
         page.route("**/*",lambda route:route.fulfill(status=200,content_type="text/html",body=html))
         return page
 
+    def named_page(self,*,duplicate=False,heading="Contact info"):
+        page=self.browser.new_page()
+        self.addCleanup(page.close)
+        second='<span title="Riya">Riya</span>' if duplicate else ""
+        html=f"""<!doctype html><html><body>
+<div id="side"><div contenteditable="true" role="textbox"></div><div id="pane-side">
+<span title="Riya Patel">Riya Patel</span>
+<span title="Riya" onclick="document.querySelector('#main').hidden=false">Riya</span>{second}
+</div></div>
+<div id="main" hidden><header onclick="document.querySelector('aside').hidden=false">Riya</header>
+<div id="chat"></div><footer><div contenteditable="true" role="textbox"></div>
+<button aria-label="Send" onclick="const field=document.querySelector('#main footer [contenteditable]'); const msg=document.createElement('div'); msg.className='message-out'; msg.textContent=field.innerText; document.getElementById('chat').appendChild(msg); field.innerText='';">Send</button></footer></div>
+<aside hidden data-testid="contact-info-drawer"><header>{heading}</header><p>{NUMBER}</p></aside></body></html>"""
+        page.route("**/*",lambda route:route.fulfill(status=200,content_type="text/html",body=html))
+        return page
+
+    def test_dom_fixture_name_search_then_verified_send(self):
+        page=self.named_page()
+        result=dispatch_chat(WebChat(page),"Riya","Hello from name search",lambda:False,lambda *a:None)
+        self.assertEqual(result["status"],"completed")
+        self.assertIn(NUMBER,result["text"])
+        self.assertEqual(page.locator(".message-out").count(),1)
+
+    def test_dom_fixture_duplicate_names_never_send(self):
+        page=self.named_page(duplicate=True)
+        with self.assertRaisesRegex(RuntimeError,"More than one exact"):
+            dispatch_chat(WebChat(page),"Riya","Hello",lambda:False,lambda *a:None)
+        self.assertEqual(page.locator(".message-out").count(),0)
+
+    def test_dom_fixture_group_name_never_send(self):
+        page=self.named_page(heading="Group info")
+        with self.assertRaises(RuntimeError):
+            dispatch_chat(WebChat(page),"Riya","Hello",lambda:False,lambda *a:None)
+        self.assertEqual(page.locator(".message-out").count(),0)
+
     def test_dom_fixture_send_and_exact_text(self):
         page=self.page()
         result=dispatch_chat(WebChat(page),NUMBER,"Hi & welcome! 🎉",lambda:False,lambda *a:None)

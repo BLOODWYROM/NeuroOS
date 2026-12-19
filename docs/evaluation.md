@@ -115,3 +115,14 @@ unexpected app changes and modal windows; menu policy; selection and navigation
 capability checks; verified text with mission-owned appends; and failed readback
 without duplicate writes. Live app layouts, focus behavior and on-device model
 quality still require macOS testing.
+
+
+## v2.5 Personal messaging intent routing
+
+Regressions cover natural spoken send formats, local alias vs exact name
+lookup intent, explicit phone formatting, incomplete or disabled sending
+guidance, generated-content review/decline and exact-message dispatch.
+Browser fixtures additionally cover visible name search, duplicate matches,
+one-to-one Contact info and single-send verification. Real account access and
+the current WhatsApp interface require local validation; no messages were
+sent to real people during development.

@@ -5,6 +5,7 @@ review by default; optional app-scoped Accessibility and exact personal sends us
 """
 from __future__ import annotations
 import io
+import re
 from copy import deepcopy
 from pathlib import Path
 from dataclasses import replace
@@ -14,7 +15,7 @@ import uuid
 from .memory import Memory
 from .missions import Cancelled, Mission, MissionExecutor, MacTools
 from .agent_plan import MESSAGE_TOOLS, plan_request, execute_plan
-from .whatsapp import parse_command
+from .whatsapp import parse_command, message_task_hint, generated_send_request, message_text
 from .native_agent import execute_native, MAX_NATIVE_STEPS
 from .personal_whatsapp import explicit_send, PersonalSender
 from .multi_agent import route_request, execute_tasks
@@ -133,6 +134,31 @@ class AutomaticController:
                     self.busy=False
                     self.revision+=1
 
+    def _prepare_personal_message(self,mission):
+        try:
+            self._event("message","running","Writing the requested WhatsApp message")
+            if self.cancel.is_set():
+                raise Cancelled("Stopped before composing")
+            body=message_text(self.executor.generate("Write a concise personal WhatsApp message addressed to "+mission.app+" about: "+mission.content+". Return only the message, without a subject or explanatory commentary. Do not invent facts."))
+            with self.lock:
+                if self.cancel.is_set():
+                    raise Cancelled("Stopped before review")
+                self.pending_plan={"id":self.run_id,"purpose":"personal_send","plan":{
+                    "summary":"Review this AI-composed message once before sending",
+                    "steps":[{"tool":"personal_send","target":mission.app,"content":body}],"remaining":[]}}
+                self.status="awaiting_approval"
+                self._event("message","started","Approve the exact generated text to send automatically")
+        except Exception as exc:
+            with self.lock:
+                self.status="stopped" if isinstance(exc,Cancelled) else "failed"
+                self.result={"summary":"Could not compose WhatsApp message","detail":str(exc)[:500],"app":None,"status":self.status,"intent":"task"}
+                self._event("run",self.status,self.result["detail"])
+                self.memory.end(self.run_id,self.status)
+        finally:
+            with self.lock:
+                self.busy=False
+                self.revision+=1
+
     def _discard_plan(self):
         self.pending_plan=None
         self.status="stopped"
@@ -148,6 +174,8 @@ class AutomaticController:
                 result=execute_native(self.executor,mission.app,mission.content,self.cancel.is_set,self._event)
             elif mission.kind=="multi_task":
                 result=execute_tasks(self.executor,mission,self.local_model,self.cancel.is_set,self._event,execute_native,native_agent=self.native_agent)
+            elif mission.kind=="message_help":
+                result={"summary":"WhatsApp request needs more information","detail":mission.content,"status":"failed","app":None,"intent":"task"}
             elif mission.kind=="personal_send":
                 result=self.personal_sender.send(mission.app,mission.content,self.cancel.is_set,self._event)
             else:
@@ -217,10 +245,16 @@ class AutomaticController:
                     self._discard_plan()
                     return self.state()
                 plan=self.pending_plan["plan"]
+                purpose=self.pending_plan.get("purpose")
                 self.pending_plan=None
                 self.status,self.busy="running",True
                 self._event("plan","success","User approved this exact full plan")
-                self.worker=threading.Thread(target=self._do,args=(Mission("agent_plan",self.goal),plan),daemon=True,name="neuroos-plan-run")
+                if purpose=="personal_send":
+                    step=plan["steps"][0]
+                    args=(Mission("personal_send",step["content"],app=step["target"]),)
+                else:
+                    args=(Mission("agent_plan",self.goal),plan)
+                self.worker=threading.Thread(target=self._do,args=args,daemon=True,name="neuroos-plan-run")
                 self.worker.start()
                 return self.state()
             if self.pending_plan:
@@ -241,13 +275,28 @@ class AutomaticController:
                 direct = parse_command(goal)
                 if direct:
                     kind,target,content=direct
-                    if kind=="whatsapp_draft" and self.personal_whatsapp and explicit_send(goal):
-                        number=self.executor.messaging.resolve(target)
-                        mission=Mission("personal_send",content,app=number)
+                    if kind=="whatsapp_draft" and explicit_send(goal):
+                        if self.personal_whatsapp:
+                            recipient=self.executor.messaging.resolve_personal(target)
+                            mission=Mission("personal_send",content,app=recipient)
+                        else:
+                            mission=Mission("message_help","Personal sending is disabled. Run python -m neuroos whatsapp-login once, then restart the dashboard with --personal-whatsapp. Say Write WhatsApp message to create a draft instead.")
                     else:
                         mission=Mission("agent_plan",goal) if kind=="whatsapp_business_send" else Mission(kind,content,app=target)
                 else:
-                    mission=route_request(goal,native_agent=self.native_agent,auto_plan=self.auto_plan)
+                    generated=generated_send_request(goal) if self.personal_whatsapp else None
+                    if generated:
+                        recipient=self.executor.messaging.resolve_personal(generated[0])
+                        mission=Mission("compose_personal_send",generated[1],app=recipient)
+                    elif message_task_hint(goal):
+                        # Generative draft/wish requests retain the reviewed
+                        # planner route; missing exact send text is clarified.
+                        if re.match(r"^(?:write|draft|wish)\b",goal,re.I):
+                            mission=Mission("agent_plan",goal)
+                        else:
+                            mission=Mission("message_help","Say the contact name and exact text, e.g. Open WhatsApp and send a message to Riya saying I will call you later. For AI-written text, say Send a birthday message to Riya on WhatsApp. "+("" if self.personal_whatsapp else "Enable --personal-whatsapp for actual sends."))
+                    else:
+                        mission=route_request(goal,native_agent=self.native_agent,auto_plan=self.auto_plan)
                 if mission.kind == "answer":
                     mission = replace(mission, history=tuple((x["question"],x["reply"]) for x in self.conversation))
                 self.intent = "answer" if mission.kind == "answer" else "task"
@@ -258,7 +307,8 @@ class AutomaticController:
                 self.timeline,self.result,self.notice,self.observation,self.preview = [],None,"",None,b""
                 self.memory.begin(self.run_id,"desktop")
                 self._event("run","started","Start authorized this bounded mission")
-                self.worker = threading.Thread(target=self._prepare_plan if mission.kind=="agent_plan" else self._do,
+                worker_target=self._prepare_plan if mission.kind=="agent_plan" else self._prepare_personal_message if mission.kind=="compose_personal_send" else self._do
+                self.worker = threading.Thread(target=worker_target,
                                                args=(mission,),daemon=True,name="neuroos-auto")
                 self.worker.start()
             elif path == "/api/reset":
