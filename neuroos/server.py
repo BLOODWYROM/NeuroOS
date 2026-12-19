@@ -1,4 +1,4 @@
-"""A local-only simulator control center using the standard library."""
+"""A loopback-only simulator and opt-in real desktop control center."""
 from __future__ import annotations
 import io
 import json
@@ -7,7 +7,7 @@ import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, parse_qs
 
 from .backends import DemoBackend
 from .memory import Memory
@@ -34,6 +34,11 @@ class Controller:
             self.agent.observation.image.save(buffer, format="PNG")
             return buffer.getvalue()
 
+    def close(self):
+        with self.lock:
+            self.agent.stop()
+            self.memory.close()
+
     def command(self, path: str, data: dict):
         with self.lock:
             if path == "/api/start":
@@ -59,24 +64,28 @@ class Controller:
             return self.state()
 
 
-def make_server(port: int, memory_path: str):
+def make_server(port: int, memory_path: str, *, controller=None):
     if not 0 <= port <= 65535:
         raise ValueError("Invalid port")
-    controller = Controller(memory_path)
+    controller = controller or Controller(memory_path)
     token = secrets.token_urlsafe(32)
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):
             pass  # Do not log requests or query parameters.
 
-        def send(self, data: bytes, status=200, content_type="application/json; charset=utf-8"):
+        def send(self, data: bytes, status=200, content_type="application/json; charset=utf-8", attachment=None):
             self.send_response(status)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(data)))
+            if attachment:
+                self.send_header("Content-Disposition",'attachment; filename="'+attachment+'"')
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Permissions-Policy", "microphone=(self), camera=()")
+            self.send_header("Cross-Origin-Resource-Policy", "same-origin")
             self.send_header("Content-Security-Policy",
                              "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'")
             self.end_headers()
@@ -98,13 +107,23 @@ def make_server(port: int, memory_path: str):
             if path == "/":
                 data = (WEB / "index.html").read_text().replace("__SESSION_TOKEN__", token)
                 return self.send(data.encode(), content_type="text/html; charset=utf-8")
-            if path in ("/style.css", "/app.js"):
-                types = {"/style.css": "text/css", "/app.js": "text/javascript"}
+            if path in ("/style.css", "/app.js", "/voice.js"):
+                types = {"/style.css": "text/css", "/app.js": "text/javascript", "/voice.js": "text/javascript"}
                 return self.send((WEB / path[1:]).read_bytes(), content_type=types[path])
+            if path == "/api/artifact" and hasattr(controller,"artifact"):
+                try:
+                    query=parse_qs(urlsplit(self.path).query)
+                    name,content=controller.artifact(query["id"][0],int(query["index"][0]))
+                    return self.send(content,content_type="application/octet-stream",attachment=name)
+                except (ValueError,KeyError,IndexError,OSError):
+                    return self.json_response({"error":"Generated file unavailable"},404)
             if path == "/api/state":
                 return self.json_response(controller.state())
             if path == "/api/screen":
-                return self.send(controller.screen(), content_type="image/png")
+                image = controller.screen()
+                if not image:
+                    return self.json_response({"error": "No captured preview"}, 404)
+                return self.send(image, content_type="image/png")
             self.json_response({"error": "Not found"}, 404)
 
         def do_POST(self):
@@ -130,10 +149,51 @@ def make_server(port: int, memory_path: str):
     return server, controller
 
 
-def serve(port: int, memory_path: str, *, open_browser: bool = True):
-    server, controller = make_server(port, memory_path)
+def serve(port: int, memory_path: str, *, open_browser: bool = True,
+          mode: str = "demo", model: str | None = None, vision: bool = False,
+          max_steps: int = 15, delay: float = 5.0, supervised: bool = False, auto_plan: bool = False,
+          native_agent: bool = False, personal_whatsapp: bool = False, allow_preview: bool = True):
+    controller = None
+    if mode == "desktop":
+        from .backends import AutomaticBackend, NativeBackend
+        from .live import LiveController
+        from .planners import LocalModelPlanner, CommandPlanner
+        planner = LocalModelPlanner(model, vision=vision) if model else CommandPlanner()
+        if model:
+            planner.check_installed()
+        import sys
+        if native_agent and (sys.platform!="darwin" or not model or supervised):
+            raise ValueError("Native autonomous app control requires automatic macOS desktop mode and a local model")
+        if supervised:
+            backend=NativeBackend()
+        elif sys.platform=="darwin":
+            backend=AutomaticBackend()
+        else:
+            from .portable import PortableBackend
+            backend=PortableBackend()
+        if supervised:
+            controller = LiveController(memory_path, backend, planner, delay=delay, max_steps=max_steps)
+        else:
+            from .automatic import AutomaticController
+            controller = AutomaticController(memory_path, backend, planner if model else None, auto_plan=auto_plan,
+                                             native_agent=native_agent, personal_whatsapp=personal_whatsapp, allow_preview=allow_preview)
+    server, controller = make_server(port, memory_path, controller=controller)
     url = f"http://127.0.0.1:{server.server_port}"
-    print(f"NeuroOS control center: {url}\nSimulator only. Press Ctrl+C to stop.")
+    print(f"NeuroOS control center: {url}")
+    if mode == "desktop":
+        print("SUPERVISED DESKTOP: per-action approval." if supervised else
+              "AUTOMATIC DESKTOP: Start authorizes one supported local mission. No per-action prompts.")
+        if not supervised:
+            print("Native companion:",getattr(backend,"platform_label","macOS"))
+            print("Screen previews require platform support and permission.")
+            if native_agent: print("Native Accessibility missions enabled; Start authorizes one app-scoped task.")
+            if personal_whatsapp: print("Personal WhatsApp exact sends enabled for the local linked Chrome profile.")
+            print("Routine AI plans:", "auto-run" if auto_plan else "review once", "· generated messaging drafts require review.")
+            print("Accessibility is needed only for synthetic input. Answers and app launches still work.")
+        print("Close sensitive windows. Press Stop or Ctrl+C to prevent new actions.")
+    else:
+        print("Simulator only.")
+    print("Press Ctrl+C to stop.")
     if open_browser:
         webbrowser.open(url)
     try:
@@ -141,6 +201,5 @@ def serve(port: int, memory_path: str, *, open_browser: bool = True):
     except KeyboardInterrupt:
         pass
     finally:
-        controller.agent.stop()
         server.server_close()
-        controller.memory.close()
+        controller.close()
