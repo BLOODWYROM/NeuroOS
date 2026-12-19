@@ -12,7 +12,7 @@
 <body>
 <header class="topbar">
   <div class="brand"><div class="logo" aria-hidden="true"><span></span><span></span><span></span></div><div><strong>Neuro<span>OS</span></strong><small>Agent control center</small></div></div>
-  <div class="head-right"><span class="pill" id="modePill"><i></i> Local sandbox</span><span class="version">v1.5</span></div>
+  <div class="head-right"><span class="pill" id="modePill"><i></i> Local sandbox</span><span class="version">v2.0</span></div>
 </header>
 <main>
   <section class="intro">
@@ -60,6 +60,9 @@
           <button class="sample" data-goal="Give my sister best wishes" hidden>Ask a question</button>
           <button class="sample" data-goal="Open YouTube, GitHub and LinkedIn in Chrome" hidden>Open 3 tabs</button>
           <button class="sample" data-goal="Open Amazon" hidden>Open Amazon</button>
+          <button class="sample" data-goal="List installed apps" hidden>Installed apps</button>
+          <button class="sample" data-goal="Prepare a presentation about the history of computer science" hidden>Make presentation</button>
+          <button class="sample" data-goal="Create a to-do list for tomorrow and open Calendar" hidden>Plan a task</button>
         </div>
         <div id="liveInstructions" class="live-instructions" hidden>
           <strong>Focus a harmless target app</strong>
@@ -71,11 +74,19 @@
         <div class="countdown" id="countdown" role="status" aria-live="polite" hidden><strong id="countdownNumber"></strong><span id="countdownText"></span></div>
         <div class="notice" id="notice" role="status" hidden></div>
       </section>
+      <section class="card approval" id="planCard" hidden>
+        <div class="card-heading"><div><h2>Review task plan</h2><p>Authorize the entire plan once. No additional per-step prompts.</p></div></div>
+        <p id="planSummary" class="plan-summary"></p>
+        <div id="planSteps" class="plan-steps"></div>
+        <div id="planRemaining" class="plan-remaining" hidden></div>
+        <div class="approval-buttons"><button id="planRun" class="primary">Run approved plan</button><button id="planDecline" class="danger">Decline</button></div>
+      </section>
       <section class="card result" id="missionResult" hidden>
         <div class="card-heading"><div><h2 id="resultHeading">Mission result</h2><p id="resultSummary"></p></div><button id="readAloud" class="subtle" hidden>Read aloud</button></div>
         <pre id="resultText" hidden></pre><p id="resultPath" class="result-path" hidden></p>
         <p id="resultDetail" class="result-detail" hidden></p>
         <div id="launchOutcomes" class="launch-outcomes" hidden></div>
+        <div id="artifactList" class="launch-outcomes" hidden></div>
         <p id="speechNotice" class="muted speech-notice" role="status" hidden></p>
       </section>
       <section class="card" id="conversationCard" hidden>
@@ -100,6 +111,6 @@
     <section class="card"><div class="card-heading"><div><h2>Session memory</h2><p>Local SQLite audit history</p></div></div><div id="history" class="history"><p class="muted empty">No sessions yet.</p></div></section>
   </div>
 </main>
-<footer>NeuroOS v1.5 <span>Local-first AI agent research project</span></footer>
+<footer>NeuroOS v2.0 <span>Local-first AI agent research project</span></footer>
 </body>
 </html>

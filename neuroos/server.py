@@ -7,7 +7,7 @@ import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, parse_qs
 
 from .backends import DemoBackend
 from .memory import Memory
@@ -74,10 +74,12 @@ def make_server(port: int, memory_path: str, *, controller=None):
         def log_message(self, fmt, *args):
             pass  # Do not log requests or query parameters.
 
-        def send(self, data: bytes, status=200, content_type="application/json; charset=utf-8"):
+        def send(self, data: bytes, status=200, content_type="application/json; charset=utf-8", attachment=None):
             self.send_response(status)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(data)))
+            if attachment:
+                self.send_header("Content-Disposition",'attachment; filename="'+attachment+'"')
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")
@@ -108,6 +110,13 @@ def make_server(port: int, memory_path: str, *, controller=None):
             if path in ("/style.css", "/app.js", "/voice.js"):
                 types = {"/style.css": "text/css", "/app.js": "text/javascript", "/voice.js": "text/javascript"}
                 return self.send((WEB / path[1:]).read_bytes(), content_type=types[path])
+            if path == "/api/artifact" and hasattr(controller,"artifact"):
+                try:
+                    query=parse_qs(urlsplit(self.path).query)
+                    name,content=controller.artifact(query["id"][0],int(query["index"][0]))
+                    return self.send(content,content_type="application/octet-stream",attachment=name)
+                except (ValueError,KeyError,IndexError,OSError):
+                    return self.json_response({"error":"Generated file unavailable"},404)
             if path == "/api/state":
                 return self.json_response(controller.state())
             if path == "/api/screen":
@@ -151,7 +160,14 @@ def serve(port: int, memory_path: str, *, open_browser: bool = True,
         planner = LocalModelPlanner(model, vision=vision) if model else CommandPlanner()
         if model:
             planner.check_installed()
-        backend = NativeBackend() if supervised else AutomaticBackend()
+        import sys
+        if supervised:
+            backend=NativeBackend()
+        elif sys.platform=="darwin":
+            backend=AutomaticBackend()
+        else:
+            from .portable import PortableBackend
+            backend=PortableBackend()
         if supervised:
             controller = LiveController(memory_path, backend, planner, delay=delay, max_steps=max_steps)
         else:
@@ -164,7 +180,8 @@ def serve(port: int, memory_path: str, *, open_browser: bool = True,
         print("SUPERVISED DESKTOP: per-action approval." if supervised else
               "AUTOMATIC DESKTOP: Start authorizes one supported local mission. No per-action prompts.")
         if not supervised:
-            print("Screen Recording is optional for automatic mode; previews require permission.")
+            print("Native companion:",getattr(backend,"platform_label","macOS"))
+            print("Screen previews require platform support and permission.")
             print("Accessibility is needed only for synthetic input. Answers and app launches still work.")
         print("Close sensitive windows. Press Stop or Ctrl+C to prevent new actions.")
     else:

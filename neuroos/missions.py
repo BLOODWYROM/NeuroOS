@@ -227,6 +227,8 @@ def parse_mission(goal: str) -> Mission:
     goal = goal.strip()
     if not 1 <= len(goal) <= 1100:
         raise ValueError("Enter a goal of 1–1100 characters")
+    if re.fullmatch(r"(?:list|show|find)(?: me)?(?: all)?(?: my| the)?(?: installed)? (?:apps|applications)[.!?]?",goal,re.I):
+        return Mission("list_apps")
     # Natural spoken courtesy words are stripped only from command prefixes.
     goal = re.sub(r"^(?:(?:hey neuro\s*os|hey neuro|neuro\s*os)[, ]+)?(?:(?:please|can you|could you|would you|i want you to|i would like you to|i[’']d like you to)\s+)*", "", goal, flags=re.I)
     goal = re.sub(r"^(?:open up|go to|take me to)\s+", "open ", goal, flags=re.I)
@@ -315,6 +317,24 @@ class MacTools:
                 return front
             time.sleep(.15)
         raise NotForeground(f"{name} was launched but did not become foreground; inspect your Mac")
+
+    def list_apps(self):
+        roots=(Path("/Applications"),Path("/System/Applications"),Path.home()/"Applications",
+               Path("/Applications/Utilities"),Path("/System/Applications/Utilities"))
+        names=set()
+        for root in roots:
+            try:
+                names.update(p.stem for p in root.glob("*.app") if p.is_dir())
+            except OSError:
+                pass
+        return sorted(names,key=str.casefold)
+
+    def open_artifact(self,path,cancelled):
+        self._check(cancelled)
+        path=Path(path).resolve()
+        if path.suffix not in {".txt",".md",".html"} or not path.is_file():
+            raise ValueError("Expected a newly generated document")
+        subprocess.run(["/usr/bin/open",str(path)],check=True,timeout=12,capture_output=True)
 
     def installed_app(self, name: str) -> bool | None:
         """Best-effort, read-only macOS name lookup. None means unknown."""
@@ -568,11 +588,12 @@ class MissionExecutor:
             name = APPS[action.app][0] if action.kind == "open" else action.app
             try:
                 if action.kind == "open":
-                    self.tools.open_app(action.app, cancelled)
+                    front=self.tools.open_app(action.app, cancelled)
                 else:
-                    self.tools.open_named(action.app, cancelled)
-                outcomes.append({"target":name,"status":"opened"})
-                progress("open","success",f"Opened {name}")
+                    front=self.tools.open_named(action.app, cancelled)
+                dispatched=bool(front.get("dispatched"))
+                outcomes.append({"target":name,"status":"dispatched" if dispatched else "opened"})
+                progress("open","success",f"Launch requested: {name}" if dispatched else f"Opened {name}")
             except AppLaunchRejected:
                 if action.source == "fallback":
                     try:
@@ -614,6 +635,11 @@ class MissionExecutor:
             return {"summary":"NeuroOS replied", "intent":"answer", "app":None,
                     "text":reply,"status":"completed"}
         progress("plan", "success", f"Intent: desktop task · {mission.kind}")
+        if mission.kind == "list_apps":
+            apps=self.tools.list_apps()
+            return {"summary":f"{len(apps)} discoverable installed applications","text":"\n".join(apps[:300]),
+                    "status":"completed","app":None,
+                    "detail":"The app catalog lists discoverable installed applications, not private files. Some apps may not be registered with the OS."}
         if mission.kind == "launch_batch":
             return self.launch_batch(mission, cancelled, progress)
         mission=self.resolve_launch(mission,cancelled,progress)
@@ -623,9 +649,12 @@ class MissionExecutor:
             except NotForeground as exc:
                 progress("open", "reported_done", str(exc))
                 return {"summary":str(exc),"app":None,"status":"reported_done"}
-            progress("open", "success", f"Opened {APPS[mission.app][0]}")
-            return {"summary": f"Opened {APPS[mission.app][0]}", "app": front["name"],
-                    "bundle":front["bundle"],"status":"completed"}
+            dispatched=bool(front.get("dispatched"))
+            label=front["name"]
+            summary=f"Launch requested: {label}" if dispatched else f"Opened {label}"
+            progress("open","success",summary)
+            return {"summary":summary,"app":label,"bundle":front["bundle"],
+                    "status":"reported_done" if dispatched else "completed"}
         if mission.kind == "open_named":
             try:
                 front = self.tools.open_named(mission.app, cancelled)
@@ -637,9 +666,11 @@ class MissionExecutor:
             except NotForeground as exc:
                 progress("open", "reported_done", str(exc))
                 return {"summary":str(exc),"app":None,"status":"reported_done"}
-            progress("open", "success", f"Opened {front['name']}")
-            return {"summary":f"Opened {front['name']}", "app":front["name"],
-                    "bundle":front["bundle"], "status":"completed"}
+            dispatched=bool(front.get("dispatched"))
+            summary=f"Launch requested: {front['name']}" if dispatched else f"Opened {front['name']}"
+            progress("open","success",summary)
+            return {"summary":summary,"app":front["name"],"bundle":front["bundle"],
+                    "status":"reported_done" if dispatched else "completed"}
         if mission.kind == "website":
             self.tools.open_website(mission.content, cancelled, mission.app)
             progress("open", "reported_done", "Handed the website to the browser")
@@ -649,7 +680,7 @@ class MissionExecutor:
                      else "Website handed to the browser")
             detail=("No unique directory website was found. Choose the correct result rather than trusting a guessed address." if source=="search"
                     else "Public directory link; confirm the domain before signing in or entering payment details." if source=="wikidata"
-                    else "macOS accepted the launch; page load is not verified.")
+                    else "The OS accepted the launch request; page load is not verified.")
             return {"summary":summary,"app":None,"url":mission.content,"status":"reported_done",
                     "detail":f"{detail} · Requested: {mission.content}"}
         if mission.kind in ("draft", "generate_draft"):
@@ -667,9 +698,11 @@ class MissionExecutor:
                 return {"summary":"Draft created and verified; open the file manually if needed",
                         "app":None,"path":str(path),"text":text,"status":"reported_done",
                         "detail":"No duplicate draft was created. The existing file is unchanged."}
-            progress("open", "success", "Opened the new file in TextEdit")
-            return {"summary":"Created a new TextEdit draft (existing documents unchanged)",
-                    "app":front["name"], "bundle":front["bundle"],"path":str(path), "text":text, "status":"completed"}
+            dispatched=bool(front.get("dispatched"))
+            progress("open","success","Requested opening the new draft" if dispatched else "Opened the new file in TextEdit")
+            return {"summary":"Created a new draft (existing documents unchanged)",
+                    "app":front["name"],"bundle":front["bundle"],"path":str(path),"text":text,
+                    "status":"reported_done" if dispatched else "completed"}
         if mission.kind == "calculate":
             answer, front = self.tools.calculate(mission.content, cancelled)
             if front is None:

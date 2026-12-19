@@ -56,3 +56,14 @@ Mocked macOS tests verify automatic startup with denied or unknown permissions, 
 ## v1.5 website discovery
 
 Tests cover exact directory label and official-site extraction, rank selection, unsafe/malformed/ambiguous URLs, timeouts, cancellation, fixed HTTPS endpoint, search fallback, native installed-app priority, explicit browser selection, and grouping dynamically resolved sites. Directory responses and native launches are mocked; live lookups and browser behavior require Mac validation.
+
+## v2.0 local companion and multi-tool planning
+
+106 Python tests and 10 JavaScript tests pass in the development workspace.
+New coverage includes structured tool validation, invented URL rejection,
+intent selection, escaped and verified generated files, multi-step execution,
+one-time plan authorization, artifact retrieval, failure stopping, mocked
+Windows installed-app enumeration/dispatch, Linux desktop-entry parsing and
+dispatch, and the absence of synthetic input on portable platforms.
+Actual launches and live local model planning still need physical-device
+validation. The test count is not a general task success rate.

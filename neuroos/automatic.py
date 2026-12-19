@@ -1,16 +1,19 @@
 """Single-consent automatic desktop controller.
 
-Start authorizes one parsed, explicitly bounded mission. No approval endpoint,
-arbitrary model-controlled GUI actions, or external side effects are exposed.
+Start authorizes deterministic missions. Generated multi-tool plans require one
+review before execution; arbitrary model-controlled GUI input is not exposed.
 """
 from __future__ import annotations
 import io
+from copy import deepcopy
+from pathlib import Path
 from dataclasses import replace
 import threading
 import time
 import uuid
 from .memory import Memory
-from .missions import Cancelled, MissionExecutor, MacTools, parse_mission
+from .missions import Cancelled, Mission, MissionExecutor, MacTools, parse_mission
+from .agent_plan import should_plan, plan_request, execute_plan
 
 
 class AutomaticController:
@@ -19,7 +22,16 @@ class AutomaticController:
         self.cancel = threading.Event()
         self.memory = Memory(memory_path)
         self.backend = backend
-        self.executor = executor or MissionExecutor(MacTools(backend), planner)
+        if executor is None:
+            if getattr(backend,"platform_label","macOS")!="macOS":
+                from .portable import PortableTools
+                tools=PortableTools(backend)
+            else:
+                tools=MacTools(backend)
+            executor=MissionExecutor(tools,planner)
+        self.executor=executor
+        self.local_model=planner
+        self.pending_plan=None
         self.planner_name = "Automatic workflows + local model" if planner else "Automatic native workflows"
         self.worker = None
         self.preview = b""
@@ -55,21 +67,64 @@ class AutomaticController:
                     "timeline":list(self.timeline), "memory":{**self.memory.summary(),"desktop_statuses":self.memory.recall("desktop")},
                     "foreground_app":result.get("app") if result else None,
                     "mission_result":result,"intent":self.intent,"conversation":list(self.conversation),
+                    "pending_plan":deepcopy(self.pending_plan),
                     "live":{"automatic":True,"busy":self.busy,"phase":"execute" if self.busy else "",
                             "countdown":0,"approval_id":None,"preview_revision":self.revision,
                             "preview_available":bool(self.preview),"notice":self.notice,
                             "permissions":getattr(self.backend,"permission_status",None),
+                            "platform":getattr(self.backend,"platform_label","macOS"),
                             "cancel_requested":self.cancel.is_set() and self.busy}}
+
+    def artifact(self,run_id,index):
+        with self.lock:
+            files=(self.result or {}).get("artifacts",[])
+            if run_id!=self.run_id or not 0<=index<len(files):
+                raise ValueError("Generated file not found in the current mission")
+            path=Path(files[index]["path"]).resolve()
+            root=Path("memory/artifacts").resolve()
+            if root not in path.parents or path.suffix not in {".md",".html"} or not path.is_file() or path.stat().st_size>1_000_000:
+                raise ValueError("Generated file is unavailable")
+            return path.name,path.read_bytes()
 
     def screen(self):
         with self.lock:
             return self.preview
 
-    def _do(self, mission):
+    def _prepare_plan(self,mission):
+        try:
+            plan=plan_request(self.local_model,mission.content,self.cancel.is_set,self._event)
+            with self.lock:
+                if self.cancel.is_set():
+                    raise Cancelled("Stopped before plan review")
+                self.pending_plan={"id":self.run_id,"plan":plan}
+                self.status="awaiting_approval"
+                self.max_steps=4*len(plan["steps"])+3
+                self._event("plan","started","Review the whole plan once before dispatching its tools")
+        except Exception as exc:
+            with self.lock:
+                self.status="stopped" if isinstance(exc,Cancelled) else "failed"
+                self.result={"summary":"Could not prepare a plan","detail":str(exc)[:500],
+                             "app":None,"status":self.status,"intent":"task"}
+                self._event("run",self.status,self.result["detail"])
+                self.memory.end(self.run_id,self.status)
+        finally:
+            with self.lock:
+                self.busy=False
+                self.revision+=1
+
+    def _discard_plan(self):
+        self.pending_plan=None
+        self.status="stopped"
+        self._event("run","stopped","Plan declined before any tool was dispatched")
+        self.memory.end(self.run_id,"stopped")
+        self.revision+=1
+
+    def _do(self, mission, plan=None):
         status = "failed"
         message = "Mission failed"
         try:
-            result = self.executor.execute(mission, self.cancel.is_set, self._event)
+            result = (execute_plan(self.executor,plan,mission.content,self.cancel.is_set,self._event)
+                      if plan is not None else self.executor.execute(mission,self.cancel.is_set,self._event))
             with self.lock:
                 result.setdefault("intent", self.intent)
                 self.result = result
@@ -124,14 +179,38 @@ class AutomaticController:
             if path == "/api/stop":
                 if data: raise ValueError("No arguments expected")
                 if self.busy: self.cancel.set()
+                elif self.pending_plan: self._discard_plan()
                 return self.state()
             if self.busy: raise RuntimeError("Wait for the current mission or press Stop")
+            if path=="/api/approve_plan":
+                if not self.pending_plan or set(data)!={"id","allowed"} or data["id"]!=self.pending_plan["id"] or type(data["allowed"]) is not bool:
+                    raise ValueError("No matching pending plan authorization")
+                if not data["allowed"]:
+                    self._discard_plan()
+                    return self.state()
+                plan=self.pending_plan["plan"]
+                self.pending_plan=None
+                self.status,self.busy="running",True
+                self._event("plan","success","User approved this exact full plan")
+                self.worker=threading.Thread(target=self._do,args=(Mission("agent_plan",self.goal),plan),daemon=True,name="neuroos-plan-run")
+                self.worker.start()
+                return self.state()
+            if self.pending_plan:
+                if path=="/api/reset":
+                    if data: raise ValueError("No arguments expected")
+                    self._discard_plan()
+                else:
+                    raise RuntimeError("Approve or decline the current plan first")
             if path == "/api/start":
                 if set(data) != {"goal"} or not isinstance(data["goal"],str):
                     raise ValueError("A text goal is required")
                 goal = data["goal"].strip()
                 # Reject unsupported missions before making any OS changes.
-                mission = parse_mission(goal)
+                if not 1<=len(goal)<=1100:
+                    raise ValueError("Enter a goal of 1–1100 characters")
+                # Keep deterministic fast paths for simple tasks. Complex
+                # artifact and multi-tool goals are planned and reviewed once.
+                mission = Mission("agent_plan",goal) if should_plan(goal) else parse_mission(goal)
                 if mission.kind == "answer":
                     mission = replace(mission, history=tuple((x["question"],x["reply"]) for x in self.conversation))
                 self.intent = "answer" if mission.kind == "answer" else "task"
@@ -142,12 +221,14 @@ class AutomaticController:
                 self.timeline,self.result,self.notice,self.observation,self.preview = [],None,"",None,b""
                 self.memory.begin(self.run_id,"desktop")
                 self._event("run","started","Start authorized this bounded mission")
-                self.worker = threading.Thread(target=self._do,args=(mission,),daemon=True,name="neuroos-auto")
+                self.worker = threading.Thread(target=self._prepare_plan if mission.kind=="agent_plan" else self._do,
+                                               args=(mission,),daemon=True,name="neuroos-auto")
                 self.worker.start()
             elif path == "/api/reset":
                 if data: raise ValueError("No arguments expected")
                 self.run_id,self.goal,self.status = None,"","idle"
                 self.conversation,self.intent,self.max_steps = [],None,5
+                self.pending_plan=None
                 self.timeline,self.result,self.notice,self.observation,self.preview = [],None,"",None,b""
                 self.revision += 1
             else:
@@ -156,6 +237,8 @@ class AutomaticController:
 
     def close(self):
         self.cancel.set()
+        with self.lock:
+            if self.pending_plan: self._discard_plan()
         worker=self.worker
         if worker: worker.join(timeout=70)
         with self.lock:

@@ -59,9 +59,28 @@ flowchart LR
 | Dashboard | Responsive loopback-only web interface; simulator by default, optional supervised desktop mode |
 | Evaluation | Headless unit/integration tests, deterministic workload benchmark and multi-version CI |
 
-## Real macOS dashboard: automatic mode (v1.5)
+## NeuroOS v2.0 — local desktop companion
 
-Read [macOS setup and safety](docs/macos.md). Native mode requires the appropriate macOS Screen Recording and Accessibility permissions, Tesseract and the optional desktop dependencies.
+The same automatic dashboard now adapts to macOS, Windows and Linux. It discovers
+installed application names, opens apps and websites, answers questions, and can
+turn a complex goal into a validated multi-tool plan. See the
+[cross-platform setup and capabilities](docs/cross-platform.md).
+
+Try: `List installed apps`, `Prepare a presentation on computer science history`,
+`Create a to-do list for today and tomorrow`, or
+`Agent: open Calendar, prepare a study plan and search YouTube for neural networks`.
+Complex plans require one review of the entire proposed plan before execution,
+not repeated action approvals. Generated Markdown documents, checklists and HTML
+slide decks are real files under `memory/artifacts/` and can be downloaded from the
+mission result. Search opens results; it does not read those pages.
+
+Each device must run its own local companion. A hosted webpage cannot by itself
+control a visitor's installed apps. This is a local desktop prototype, not yet a
+public hosted service, mobile app or unrestricted computer-use agent.
+
+## Real macOS dashboard: automatic mode
+
+Read [macOS setup and safety](docs/macos.md). Automatic launches and planning require the Mac application bridge but not Screen Recording or Accessibility. The full visual adapter requires the optional desktop dependencies, Tesseract and appropriate permissions.
 
 ```bash
 brew install tesseract
@@ -70,7 +89,7 @@ python -m neuroos doctor
 python -m neuroos dashboard --mode desktop --port 8767
 ```
 
-**Start authorizes the entire supported mission.** There are no per-action approval prompts, focus switching countdowns or model-generated screen clicks in this mode. The dashboard launches the applicable app automatically.
+**Start authorizes a deterministic supported mission.** AI-generated multi-tool plans require one full-plan review. There are no per-action approval prompts, focus switching countdowns or model-generated screen clicks in automatic mode. The dashboard launches the applicable app automatically.
 
 | Goal examples | Native behavior |
 |---|---|
@@ -134,7 +153,7 @@ python -m neuroos doctor --model qwen2.5:3b
 python -m neuroos dashboard --mode desktop --model qwen2.5:3b --port 8767
 ```
 
-Automatic exact-text, app-launch, web navigation and arithmetic missions **do not depend on LLM output**. The model generates conversational replies and draft text only, never executable actions. Screen content is not sent to the model in automatic mode.
+Automatic exact-text, app-launch, web navigation and arithmetic missions **do not depend on LLM output**. The model generates conversational replies, draft text and structured multi-tool proposals. Only validated catalog tools can run after the user reviews the proposed plan; no arbitrary model-generated commands are executed. Screen content is not sent to the model in automatic mode.
 
 ### Supervised general GUI mode
 
@@ -146,7 +165,7 @@ python -m neuroos dashboard --mode desktop --supervised --model qwen2.5:3b --por
 
 This uses vision/OCR target selection, a focus-switch countdown, freshness checks and per-action human approval. The terminal command interface (`python -m neuroos run ... --mode desktop`) also remains supervised. Add `--vision` only with `--supervised` and a local image-capable model. Native results remain experimental and must be tested on your Mac.
 
-Automatic mode is deliberately limited to the supported application workflows. It does not execute arbitrary commands, modify preexisting documents, delete files, send messages, transact online or change security settings. Unsupported goals are rejected before any OS change.
+Automatic mode is deliberately limited to the supported application workflows. It does not execute arbitrary commands, modify preexisting documents, delete files, send messages, transact online or change security settings. Unsupported direct operations are rejected; generated plans explicitly list unfulfilled parts of a request.
 
 ## Evaluation
 

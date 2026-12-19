@@ -76,7 +76,7 @@ class PermissionAwareTests(unittest.TestCase):
         backend=mock_backend()
         server=Mock(server_port=8767)
         ctrl=Mock()
-        with patch("neuroos.backends.AutomaticBackend",return_value=backend) as auto, patch("neuroos.backends.NativeBackend") as strict, patch("neuroos.server.make_server",return_value=(server,ctrl)):
+        with patch("sys.platform","darwin"), patch("neuroos.backends.AutomaticBackend",return_value=backend) as auto, patch("neuroos.backends.NativeBackend") as strict, patch("neuroos.server.make_server",return_value=(server,ctrl)):
             serve(8767,":memory:",mode="desktop",open_browser=False)
         auto.assert_called_once()
         strict.assert_not_called()

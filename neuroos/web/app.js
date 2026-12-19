@@ -75,9 +75,10 @@ function configure(state) {
   configured=true;
   if(!state.live)return;
   if(state.live.automatic){
-    $("modePill").textContent="● Automatic macOS";
+    const platform=state.live.platform||"macOS";
+    $("modePill").textContent="● "+platform+" companion";
     $("modePill").classList.add("mode-live");
-    $("introDescription").textContent="Ask NeuroOS a question or tell it what to do. It replies using your local model or runs supported Mac tasks.";
+    $("introDescription").textContent="Ask NeuroOS a question or tell it what to do. It replies using your local model or runs supported tasks on your device.";
     $("missionHeading").textContent="Ask or command";
     $("missionSubtitle").textContent="NeuroOS distinguishes questions from desktop actions.";
     $("goalLabel").textContent="What can I help you with?";
@@ -88,7 +89,7 @@ function configure(state) {
       ?"Screen Recording not confirmed. Questions, app launches and drafts still work; screen preview is disabled."
       :"Captured desktop after supported draft/calculator missions; no continuous recording";
     $("emptyPreview").replaceChildren(item("strong","","No captured preview"),item("span","","Open-app missions do not capture private app contents."));
-    $("displayMode").textContent="Real macOS · automatic mission";
+    $("displayMode").textContent="Real "+platform+" · local companion";
     $("completedLabel").textContent="Completed requests";
     $("goal").value="";
     $("goal").placeholder="Ask a question or say what to open…";
@@ -96,9 +97,9 @@ function configure(state) {
     [["Write note","Write a note: Hello, I am NeuroOS"],["Calculate","Calculate 12 * 8 + 5"],["Open Finder","Open Finder"]].forEach(([label,goal],i)=>{
       examples[i].textContent=label;examples[i].dataset.goal=goal;
     });
-    examples[3].hidden=false;examples[4].hidden=false;examples[5].hidden=false;examples[6].hidden=false;examples[7].hidden=false;
+    Array.from(examples).slice(3).forEach(b=>b.hidden=false);
     $("liveInstructions").hidden=false;
-    $("liveInstructions").replaceChildren(item("strong","","One mission, one authorization"),item("p","","Questions receive AI replies. Open named websites or installed apps, including multiple targets. Unknown sites use a public directory or search-result fallback."));
+    $("liveInstructions").replaceChildren(item("strong","","One mission, one authorization"),item("p","","Simple commands run immediately. Complex requests are planned by your local model; review the whole plan once to run its tools."));
     $("step").hidden=true;$("auto").hidden=true;
     $("stop").parentElement.classList.add("live-controls");
     $("safetyCopy").textContent="Approved local workflows only. No command execution, file deletion, external send or account actions. Stop prevents further input; already-completed effects remain.";
@@ -135,6 +136,8 @@ function controls() {
   $("reset").disabled=busy||Boolean(live?.busy)||voice.active;
   $("approve").disabled=busy||Boolean(live?.busy)||!live?.approval_id;
   $("deny").disabled=$("approve").disabled;
+  $("planRun").disabled=busy||Boolean(live?.busy)||!current?.pending_plan;
+  $("planDecline").disabled=$("planRun").disabled;
   document.querySelectorAll(".sample").forEach(b=>b.disabled=active||busy||voice.active);
 }
 function drawBoxes() {
@@ -159,6 +162,23 @@ function renderLive(state) {
     $("intentBadge").textContent=state.intent==="answer"?"Conversation":"Desktop task";
     $("intentBadge").classList.toggle("answer",state.intent==="answer");
     $("approval").hidden=true;
+    const pending=state.pending_plan;
+    $("planCard").hidden=!pending;
+    if(pending){
+      $("planSummary").textContent=pending.plan.summary;
+      if($("planSteps").dataset.planId!==pending.id){
+        $("planSteps").dataset.planId=pending.id;
+        $("planSteps").replaceChildren(...pending.plan.steps.map((step,i)=>{
+          const block=item("div","plan-step");
+          block.append(item("strong","",(i+1)+". "+step.tool.replaceAll("_"," ")),
+                       item("p","",step.target));
+          if(step.content)block.append(item("pre","",step.content));
+          return block;
+        }));
+      }
+      $("planRemaining").hidden=!pending.plan.remaining.length;
+      $("planRemaining").textContent=pending.plan.remaining.length?"Not included: "+pending.plan.remaining.join(" · "):"";
+    }
     const result=state.mission_result;
     $("missionResult").hidden=!result;
     if(result){
@@ -166,6 +186,17 @@ function renderLive(state) {
       $("resultSummary").textContent=result.summary;
       $("resultText").classList.toggle("answer-text",result.intent==="answer");
       $("readAloud").hidden=!canSpeak||!responseSpeech(result);
+      const files=$("artifactList");
+      files.hidden=!result.artifacts?.length;
+      files.replaceChildren(...(result.artifacts||[]).map((artifact,i)=>{
+        const line=item("div","launch-outcome");
+        const label=item("span","",artifact.name);
+        const link=item("a","artifact-download","Download");
+        link.href="/api/artifact?id="+encodeURIComponent(state.id)+"&index="+i;
+        link.download=artifact.name;
+        line.append(label,link);
+        return line;
+      }));
       const list=$("launchOutcomes");
       list.hidden=!result.outcomes?.length;
       list.replaceChildren(...(result.outcomes||[]).map(outcome=>{
@@ -314,6 +345,8 @@ $("step").addEventListener("click",()=>command("step"));
 $("auto").addEventListener("click",()=>{runningAuto=!runningAuto;generation++;controls();if(runningAuto)autoLoop(generation);});
 $("stop").addEventListener("click",async()=>{runningAuto=false;generation++;controls();while(busy)await new Promise(r=>setTimeout(r,30));await command("stop");});
 $("reset").addEventListener("click",()=>{runningAuto=false;generation++;lastDictatedText="";command("reset");});
+$("planRun").addEventListener("click",()=>{if(current?.pending_plan)command("approve_plan",{id:current.pending_plan.id,allowed:true});});
+$("planDecline").addEventListener("click",()=>{if(current?.pending_plan)command("approve_plan",{id:current.pending_plan.id,allowed:false});});
 $("approve").addEventListener("click",()=>command("approve",{approval_id:current.live.approval_id,allowed:true}));
 $("deny").addEventListener("click",()=>command("approve",{approval_id:current.live.approval_id,allowed:false}));
 $("overlay").addEventListener("change",drawBoxes);
