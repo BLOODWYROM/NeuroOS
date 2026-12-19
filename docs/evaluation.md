@@ -1,0 +1,34 @@
+# Validation and benchmark
+
+The v1 runtime has a deterministic headless test suite, separate from the repository's earlier interactive examples.
+
+## Validated in the development workspace
+
+- End-to-end virtual tasks: note editing and saving, calculator results, focus mode changes.
+- Runtime: step/recovery budgets, stopping, replanning, already-active session guard.
+- Policy: malformed action fields, unknown targets, disallowed keyboard keys, non-finite waits, input limits, no live input before per-action approval.
+- Recovery: re-approval after stale-screen refusal; no retry of potentially dispatched input.
+- Perception adapter: Retina mapping, screenshot difference and ambiguous target rejection.
+- SQLite: no persistent user goal or typed content.
+- Model adapter: JSON schema and optional image payload with a mocked local model.
+- HTTP integration: simulator workflow, PNG output, host/origin/token validation, malformed requests.
+
+Run `python -m unittest discover -s neuroos_tests -v`.
+
+## Simulator benchmark
+
+Run `python -m neuroos.benchmark --repetitions 10`.
+
+One development-workspace run, Python 3.12, no native desktop input or model inference:
+
+| Goal | Verified trials | Median total runtime | P95 total runtime | Mean steps |
+|---|---:|---:|---:|---:|
+| Create a note | 10/10 | 133.09 ms | 139.41 ms | 5 |
+| Calculate | 10/10 | 143.56 ms | 155.03 ms | 5 |
+| Enable focus mode | 10/10 | 83.74 ms | 90.62 ms | 3 |
+
+Total: 30/30 verified simulated missions. This is a synthetic workload with a rule-based planner, not a general AI success rate or a measurement of real-world performance. Results vary by machine; rerun locally to report your own results.
+
+## Unverified
+
+Real Mac desktop permissions, native screenshot and click behavior, live Ollama model quality, latency and memory use require validation on target hardware. The HTTP API is tested end-to-end and frontend JavaScript syntax is checked. A browser-rendering smoke test could not run in the development environment because its Chromium binary was unavailable.
