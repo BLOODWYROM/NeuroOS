@@ -66,6 +66,49 @@ class MenuBarTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 menubar.create_app(home, workspace, python, 8767)
 
+    def test_terminal_host_checks_access_then_opens_panel_after_bind(self):
+        from neuroos.cli import main
+        from unittest.mock import Mock
+        server = Mock(server_port=8767)
+        bundle = Path("/tmp/NeuroOS Menu Bar.app")
+        config = {"native_agent":True, "model":"test", "personal_whatsapp":False,
+                  "screen_preview":False, "auto_plan":False}
+        events=[]
+        def make_server(*args,**kwargs):
+            events.append("bound")
+            return server,kwargs["controller"]
+        server.serve_forever.side_effect=lambda:events.append("serving")
+        with (patch("sys.platform","darwin"),patch("neuroos.menubar.dashboard_running",return_value=False),
+              patch("neuroos.onboarding.settings",return_value=config), patch("builtins.print"),
+              patch("neuroos.diagnostics.check_access",return_value=0) as check,
+              patch("neuroos.diagnostics.accessibility_report",return_value={"accessibility":True}),
+              patch("neuroos.menubar.create_app",return_value=bundle),
+              patch("neuroos.onboarding.local_service"), patch("neuroos.onboarding.ensure_model"),
+              patch("neuroos.planners.LocalModelPlanner"), patch("neuroos.backends.AutomaticBackend"),
+              patch("neuroos.automatic.AutomaticController"),patch("neuroos.server.make_server",side_effect=make_server),
+              patch("neuroos.server.webbrowser.open") as browser,
+              patch("neuroos.menubar.subprocess.run",side_effect=lambda *a,**kw:events.append("panel")) as opened):
+            self.assertEqual(main(["menubar","--terminal"]),0)
+            check.assert_called_once_with(request=True)
+            self.assertEqual(events,["bound","panel","serving"])
+            opened.assert_called_once_with(["/usr/bin/open",str(bundle)],check=True)
+            browser.assert_not_called()
+            server.server_close.assert_called_once()
+
+    def test_terminal_host_stops_on_denial_or_old_runtime(self):
+        with (patch("sys.platform","darwin"),patch("neuroos.menubar.dashboard_running",return_value=True) as running,
+              patch("neuroos.onboarding.settings",return_value={"native_agent":True}),
+              patch("neuroos.diagnostics.check_access",return_value=1) as check,
+              patch("neuroos.onboarding.launch") as launch,patch("neuroos.menubar.create_app") as build):
+            with self.assertRaisesRegex(RuntimeError,"already running"):
+                menubar.run_from_terminal(8767)
+            check.assert_not_called()
+            running.return_value=False
+            with self.assertRaisesRegex(PermissionError,"Python process"):
+                menubar.run_from_terminal(8767)
+            launch.assert_not_called()
+            build.assert_not_called()
+
     def test_matching_dashboard_opens_existing_without_launching(self):
         server, controller = make_server(0, ":memory:", launcher_id=menubar.workspace_id())
         thread = threading.Thread(target=server.serve_forever, daemon=True)

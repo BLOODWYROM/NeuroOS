@@ -91,6 +91,7 @@ def main(argv=None) -> int:
     menubar=sub.add_parser("menubar",help="Install and open the macOS menu bar companion")
     menubar.add_argument("--port",type=int,default=8767)
     menubar_mode=menubar.add_mutually_exclusive_group()
+    menubar_mode.add_argument("--terminal",action="store_true",help="Check in-app access and run the native panel from this Terminal without a browser")
     menubar_mode.add_argument("--run",action="store_true",help=argparse.SUPPRESS)
     menubar_mode.add_argument("--open-dashboard",action="store_true",help=argparse.SUPPRESS)
     menubar_mode.add_argument("--serve",action="store_true",help=argparse.SUPPRESS)
@@ -132,7 +133,9 @@ def main(argv=None) -> int:
         if args.command == "menubar":
             from pathlib import Path
             from . import menubar
-            if args.run:
+            if args.terminal:
+                menubar.run_from_terminal(args.port)
+            elif args.run:
                 if not args.launcher:
                     raise ValueError("Menu bar launcher path required")
                 menubar.run_menu(args.port,Path(args.launcher))

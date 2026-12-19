@@ -40,6 +40,18 @@ If the runtime lacks Accessibility access, it can ask macOS once per session whe
 
 Right-click the menu bar waveform and select **Check app access**. This reports live permission for the running Python service and the native panel separately, plus whether native control is enabled. The runtime, not the panel, sends the actual Accessibility actions. A locally ad-hoc-signed update may also require reauthorization. Do not reset the entire macOS privacy database.
 
+**One-command recovery for an existing installation**
+
+Quit NeuroOS Menu Bar from the waveform menu. Stop any old runtime you started manually with Ctrl+C. In Apple's Terminal run
+
+```bash
+cd ~/NeuroOS && ./venv/bin/python -m neuroos menubar --terminal
+```
+
+This checks Accessibility in the same Python process that will serve requests, binds the local port and opens the matching voice panel without a browser. Keep Terminal open. The command reports missing permissions or an occupied port before opening the panel. It cannot grant permission on your behalf. Right-click the waveform and select **Check app access**. Look for **Runtime host: Terminal / external** and **Runtime Accessibility: GRANTED**. The panel and the runtime can have different access. Try a song with its exact title and artist. A missing library track still requires a playable catalog result.
+
+**Manual recovery**
+
 If the menu bar runtime remains denied, use a Terminal-hosted runtime with the same panel. Quit the menu bar app first, and end any previous NeuroOS runtime you started. Use Apple's Terminal app, with Accessibility enabled in System Settings. In the same Terminal, run:
 
 \`\`\`bash

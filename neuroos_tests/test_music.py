@@ -149,6 +149,10 @@ class MusicTests(unittest.TestCase):
                 summary=ctrl.state()["mission_result"]["summary"]
                 self.assertIn("Check app access",summary)
                 self.assertNotIn("VS Code",summary)
+                detail=ctrl.state()["mission_result"]["detail"]
+                self.assertIn("menubar --terminal",detail)
+                self.assertIn("PID",detail)
+                self.assertNotIn(summary,detail)
             ax.AXIsProcessTrustedWithOptions.assert_called_once_with({"prompt":True})
             self.assertFalse(ax.calls)
             ax.trusted=True

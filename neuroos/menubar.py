@@ -219,6 +219,31 @@ def create_app(home: Path, workspace: Path, python: Path, port: int, *, compiler
     return destination
 
 
+def run_from_terminal(port: int) -> None:
+    """Check AX and serve in the same process. Reuse the installed native panel."""
+    if sys.platform != "darwin":
+        raise ValueError("The Terminal-hosted panel requires macOS.")
+    from .diagnostics import check_access
+    from .onboarding import settings, launch
+    if dashboard_running(port):
+        raise RuntimeError(f"NeuroOS is already running on port {port}. Quit NeuroOS Menu Bar and stop the old runtime with Ctrl+C in its Terminal, then retry.")
+    config = settings()
+    if not config or not config.get("native_agent"):
+        raise ValueError("Run ./venv/bin/python -m neuroos setup and enable in-app control first.")
+    if check_access(request=True):
+        raise PermissionError("This Python process could not confirm access. Resolve the check above, then rerun the same command in Apple Terminal.")
+    bundle = create_app(Path.home(), Path.cwd(), Path(sys.executable), port)
+    def open_panel():
+        # The socket is already bound, so notification polling cannot start
+        # a competing child runtime before this one starts accepting requests.
+        try:
+            subprocess.run(["/usr/bin/open", str(bundle)], check=True)
+        except subprocess.CalledProcessError as exc:
+            raise RuntimeError("Could not open the installed NeuroOS panel.") from exc
+        print("Keep this Terminal open while using the waveform. Ctrl+C stops this runtime.", flush=True)
+    launch(port, open_browser=False, on_ready=open_panel)
+
+
 def install(port: int) -> None:
     if sys.platform != "darwin":
         raise ValueError("The menu bar companion is available on macOS only.")

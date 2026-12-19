@@ -278,9 +278,13 @@ class AutomaticController:
         except Exception as exc:
             message = f"{type(exc).__name__}: {str(exc)[:240]}"
             with self.lock:
-                summary = str(exc)[:240] if mission.kind in {"web_media", "music_control"} | COMPANION_KINDS | HOME_KINDS else "Could not complete the request"
+                detail = str(exc)[:500]
+                specific = mission.kind in {"web_media", "music_control"} | COMPANION_KINDS | HOME_KINDS
+                summary = detail if specific and len(detail) <= 240 else "Could not complete the request"
+                if mission.kind == "music_control" and isinstance(exc, PermissionError) and "Accessibility" in detail:
+                    summary = "Apple Music catalog search needs access. Use Check app access."
                 self.result = {"summary":summary,"intent":self.intent,
-                               "detail":str(exc)[:500],"status":"failed","app":None}
+                               "detail":detail,"status":"failed","app":None}
         finally:
             with self.lock:
                 self.status = status

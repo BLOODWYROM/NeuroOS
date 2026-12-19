@@ -106,14 +106,15 @@ def _require_accessibility(api):
                 api.AXIsProcessTrustedWithOptions({api.kAXTrustedCheckOptionPrompt: True})
             except (AttributeError, OSError, TypeError):
                 pass  # macOS settings remain available without a prompt.
+    if api.AXIsProcessTrusted():
+        return
     if os.environ.get("NEUROOS_LAUNCHER") == "menubar":
-        tip = ("Right-click the waveform → Check app access. If the runtime stays denied, "
-               "quit the menu bar app and start NeuroOS in an authorized Terminal using "
-               "launch --no-browser, then reopen the menu bar app.")
+        tip = ("Use Check app access. Quit NeuroOS Menu Bar, then run "
+               "./venv/bin/python -m neuroos menubar --terminal in your project in Apple Terminal.")
     else:
-        tip = ("In System Settings → Privacy & Security → Accessibility, enable the app "
-               "that started NeuroOS (such as Terminal or VS Code), then relaunch it.")
-    raise PermissionError("Accessibility access is off. " + tip)
+        tip = ("Check the launcher identified in the macOS prompt, quit and reopen it, "
+               "then run ./venv/bin/python -m neuroos menubar --terminal from your project.")
+    raise PermissionError(f"macOS denied Accessibility for the NeuroOS runtime (PID {os.getpid()}). " + tip)
 
 
 class MacAX:

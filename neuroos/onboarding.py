@@ -148,7 +148,7 @@ def configure():
     return config
 
 
-def launch(port=8767, *, open_browser=True, interactive=True):
+def launch(port=8767, *, open_browser=True, interactive=True, on_ready=None):
     config=settings()
     if not config:
         if not interactive: raise ValueError("Run python -m neuroos setup in Terminal first.")
@@ -159,4 +159,4 @@ def launch(port=8767, *, open_browser=True, interactive=True):
         from .menubar import workspace_id
         # Optional permission is checked at actual dispatch by the native adapter.
         serve(port,"memory/neuroos.sqlite3",open_browser=open_browser,mode="desktop",model=config["model"],auto_plan=config["auto_plan"],
-              native_agent=config["native_agent"] and sys.platform=="darwin",personal_whatsapp=config["personal_whatsapp"],allow_preview=config["screen_preview"],launcher_id=workspace_id())
+              native_agent=config["native_agent"] and sys.platform=="darwin",personal_whatsapp=config["personal_whatsapp"],allow_preview=config["screen_preview"],launcher_id=workspace_id(), **({"on_ready":on_ready} if on_ready else {}))

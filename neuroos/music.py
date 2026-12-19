@@ -321,7 +321,8 @@ def _catalog_fallback(executor,mission,cancelled,progress):
             driver=MacAX(executor.tools.backend,front,cancelled)
         except PermissionError as exc:
             # No catalog input has been sent. Report the actual prerequisite immediately.
-            raise PermissionError(f"{exc} Retry the catalog search, or add the song to your Music library.") from exc
+            reason = ("No exact library match." if mission.source == "track" else "Music reported an empty library.")
+            raise PermissionError(f"{reason} Catalog search needs runtime access. {exc}") from exc
         if mission.source=="track":
             query=mission.content+(f" {mission.label}" if mission.label else "")
             if _seed_catalog_search(driver,query,cancelled,progress):

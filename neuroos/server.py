@@ -169,7 +169,7 @@ def serve(port: int, memory_path: str, *, open_browser: bool = True,
           mode: str = "demo", model: str | None = None, vision: bool = False,
           max_steps: int = 15, delay: float = 5.0, supervised: bool = False, auto_plan: bool = False,
           native_agent: bool = False, personal_whatsapp: bool = False, allow_preview: bool = True,
-          launcher_id: str | None = None):
+          launcher_id: str | None = None, on_ready=None):
     controller = None
     if mode == "desktop":
         from .backends import AutomaticBackend, NativeBackend
@@ -217,9 +217,11 @@ def serve(port: int, memory_path: str, *, open_browser: bool = True,
     else:
         print("Simulator only.")
     print("Press Ctrl+C to stop.")
-    if open_browser:
-        webbrowser.open(url)
     try:
+        if on_ready is not None:
+            on_ready()
+        if open_browser:
+            webbrowser.open(url)
         server.serve_forever()
     except KeyboardInterrupt:
         pass
