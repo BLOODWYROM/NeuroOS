@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "neuroos-agent"
-version = "2.9.0"
+version = "2.10.0"
 description = "Local-first bounded desktop agent with a simulation environment"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -14,6 +14,7 @@ dependencies = ["Pillow>=10.4,<13"]
 desktop = ["numpy>=1.26,<3", "opencv-python>=4.9,<5", "mss>=9,<11", "pytesseract>=0.3.10,<1", "PyAutoGUI>=0.9.54,<1", "pyobjc-framework-Cocoa>=10; sys_platform == 'darwin'", "pyobjc-framework-Quartz>=10; sys_platform == 'darwin'"]
 
 native = ["pyobjc-framework-ApplicationServices>=10; sys_platform == 'darwin'"]
+media = ["playwright>=1.48,<2"]
 personal-whatsapp = ["playwright>=1.48,<2"]
 documents = ["pypdf>=5,<7"]
 

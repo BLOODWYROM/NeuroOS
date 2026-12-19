@@ -12,6 +12,7 @@ from .missions import APPS, BROWSERS, MAX_LAUNCHES, Cancelled, Mission, WEBSITES
 from .agent_plan import MESSAGE_TOOLS, should_plan, plan_request, execute_plan
 from .native_agent import parse_native
 from .music import parse_music
+from .web_media import parse_media
 from .whatsapp import parse_command
 
 SITE_SEARCH = {
@@ -20,6 +21,9 @@ SITE_SEARCH = {
     "amazon usa": ("https://www.amazon.com/s?k=", "Amazon USA"),
     "flipkart": ("https://www.flipkart.com/search?q=", "Flipkart"),
     "youtube": ("https://www.youtube.com/results?search_query=", "YouTube"),
+    "prime video": ("https://www.primevideo.com/search/?phrase=", "Prime Video"),
+    "amazon prime": ("https://www.primevideo.com/search/?phrase=", "Prime Video"),
+    "netflix": ("https://www.netflix.com/search?q=", "Netflix"),
     "you tube": ("https://www.youtube.com/results?search_query=", "YouTube"),
     "google": ("https://www.google.com/search?q=", "Google"),
     "github": ("https://github.com/search?q=", "GitHub"),
@@ -77,7 +81,7 @@ def parse_site_search(goal: str) -> Mission | None:
 # Only split explicit task boundaries, never a list of product keywords or a
 # quoted message. Unquoted literal notes and message commands are opaque.
 BOUNDARY = re.compile(
-    r"\s*;\s*|\n+|(?:\s*,\s*(?:(?:and then|then|and)\s+)?|\s+(?:and then|then|and)\s+)(?=(?:in\s+[^,;:\n]{1,80}(?=:)|open(?: up)?|go to|go back to|return to|switch to|take me to|launch|start|control|use|search|find|show|browse|shop|buy|calculate|compute|create|write|type|prepare|make|draft|send|delete|run|execute|install|purchase|close|add|set|select|edit|view|scroll|navigate|expand|sort|filter|play|pause)\b)",
+    r"\s*;\s*|\n+|(?:\s*,\s*(?:(?:and then|then|and)\s+)?|\s+(?:and then|then|and)\s+)(?=(?:in\s+[^,;:\n]{1,80}(?=:)|open(?: up)?|go to|go back to|return to|switch to|take me to|launch|start|control|use|search|find|show|browse|shop|buy|calculate|compute|create|write|type|prepare|make|draft|send|delete|run|execute|install|purchase|close|add|set|select|edit|view|scroll|navigate|expand|sort|filter|play|pause|resume|watch|stream)\b)",
     re.I,
 )
 LITERAL = re.compile(r"^(?:(?:create|write|save)\s+(?:a\s+)?(?:note|draft|document)\s*(?::|that says\b|saying\b|with the text\b)|(?:type|enter)\b)", re.I)
@@ -106,6 +110,17 @@ def split_tasks(goal: str) -> list[str]:
             continue
         if opaque_literal(prefix) or parse_command(prefix):
             break
+        if (re.match(r"^(?:open(?: up)?|go to|switch to|launch|take me to|use)\b",prefix,re.I)
+                and re.match(r"^(?:play|watch|stream|start playing)\b",tail,re.I)
+                and not re.search(r"\b(?:and|then|play|watch|stream)\b",prefix,re.I)
+                and parse_media(prefix+" and "+tail)):
+            continue
+        if re.fullmatch("go", prefix, re.I) and re.match(r"^play\b",tail,re.I):
+            continue
+        if parse_media(tail) and not parse_media(prefix):
+            parts.append(prefix.rstrip(","))
+            start = match.end()
+            continue
         # Keep successive in-app instructions together until an explicit
         # destination changes. "Create, then type" isn't a new worker.
         handoff = re.match(r"^(?:in\s+[^,;:\n]{1,80}(?=:)|open(?: up)?|switch to|go back to|return to|go to|take me to|launch|start|control|use)\b",tail,re.I)
@@ -135,8 +150,13 @@ def split_tasks(goal: str) -> list[str]:
 
 def route_single(goal: str, *, native_agent: bool) -> Mission:
     goal=re.sub(r"^(?:switch to|return to|go back to)\s+","open ",goal.strip(),flags=re.I)
+    if media := parse_media(goal):
+        return media
     if music := parse_music(goal):
         return music
+    if re.fullmatch(r"(?:play|watch|stream|start playing)\s+.+?\s+(?:on|using|via)\s+[\w -]{1,60}[.!?]?",
+                    re.sub(COURTESY, "", goal.strip(), flags=re.I), re.I):
+        raise ValueError("For a different site, say its web address, like Play Demo on example dot com.")
     if site := parse_site_search(goal):
         # Known native apps such as Spotify also have a website alias.
         if not (native_agent and any(re.match(r"^(?:open|launch)\s+"+re.escape(name)+r"\s+and\b",goal,re.I) for name in APPS)):
@@ -179,7 +199,7 @@ def route_request(goal: str, *, native_agent: bool, auto_plan: bool) -> Mission:
         return route_single(goal, native_agent=native_agent)
     try:
         launch = parse_mission(goal)
-        if launch.kind == "launch_batch" and all(p.kind in LAUNCH_KINDS for p in launch.actions) and not any(parse_native(p) or parse_site_search(p) for p in parts):
+        if launch.kind == "launch_batch" and all(p.kind in LAUNCH_KINDS for p in launch.actions) and not any(parse_media(p) or parse_native(p) or parse_site_search(p) for p in parts):
             return launch
     except ValueError:
         pass
@@ -215,7 +235,7 @@ def execute_tasks(executor, mission, model, cancelled, progress, run_native, *, 
             break
         attempted=idx
         is_send = action.kind in {"personal_send","social_send"}
-        worker = {"app_shortcut":"Mac Shortcut", "social_send":action.label, "personal_send":action.label, "native_gui":"App controller", "agent_plan":"AI task planner", "answer":"Conversation",
+        worker = {"web_media":"Media player", "app_shortcut":"Mac Shortcut", "social_send":action.label, "personal_send":action.label, "native_gui":"App controller", "agent_plan":"AI task planner", "answer":"Conversation",
                   "website":"Web navigator", "resolve_website":"Web navigator"}.get(action.kind, "Desktop worker")
         label = action.label or action.app or action.content or action.kind
         progress("task","running",f"Task {idx}/{count} · {worker}")

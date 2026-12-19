@@ -241,7 +241,8 @@ class AutomaticController:
         except Exception as exc:
             message = f"{type(exc).__name__}: {str(exc)[:240]}"
             with self.lock:
-                self.result = {"summary":"Could not complete the request","intent":self.intent,
+                summary = str(exc)[:240] if mission.kind == "web_media" else "Could not complete the request"
+                self.result = {"summary":summary,"intent":self.intent,
                                "detail":str(exc)[:500],"status":"failed","app":None}
         finally:
             with self.lock:
@@ -360,5 +361,7 @@ class AutomaticController:
             if self.pending_plan: self._discard_plan()
         worker=self.worker
         if worker: worker.join(timeout=70)
+        media = getattr(self.executor, "media_browser", None)
+        if media is not None: media.close()
         with self.lock:
             if not self.busy: self.memory.close()

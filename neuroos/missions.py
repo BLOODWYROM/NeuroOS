@@ -51,6 +51,12 @@ APPS = {
 # Explicit navigation only; the website content never becomes an agent instruction.
 WEBSITES = {
     "youtube": "https://www.youtube.com/",
+    "hotstar": "https://www.hotstar.com/in/",
+    "jio hotstar": "https://www.hotstar.com/in/",
+    "jiohotstar": "https://www.hotstar.com/in/",
+    "amazon prime video": "https://www.primevideo.com/",
+    "amazon prime": "https://www.primevideo.com/",
+    "prime video": "https://www.primevideo.com/",
     "you tube": "https://www.youtube.com/",
     "google": "https://www.google.com/",
     "gmail": "https://mail.google.com/",
@@ -690,6 +696,11 @@ class MissionExecutor:
             return {"summary":"NeuroOS replied", "intent":"answer", "app":None,
                     "text":reply,"status":"completed"}
         progress("plan", "success", f"Intent: desktop task · {mission.kind}")
+        if mission.kind == "web_media":
+            from .web_media import MediaBrowser
+            if getattr(self, "media_browser", None) is None:
+                self.media_browser = MediaBrowser()
+            return self.media_browser.execute(mission, cancelled, progress)
         if mission.kind == "music_control":
             from .music import execute_music
             return execute_music(self,mission,cancelled,progress)

@@ -21,6 +21,12 @@ npx vercel deploy --prod
 
 See [Vercel deployment instructions](docs/vercel.md) for more detail.
 
+## NeuroOS v2.10 — voice playback in Chrome
+
+Say **Play Tere Te on YouTube**, **Pause YouTube**, or **Open Prime Video and play The Boys** in the Mac panel. NeuroOS now routes web playback directly to a separate Chrome profile and checks for an advancing player. JioHotstar and other compatible sites are supported experimentally. Sign-in, subscriptions and player prompts may require manual steps.
+
+[Upgrade instructions, examples and playback limits](docs/web-media.md)
+
 ## NeuroOS v2.9 — speak directly from your Mac desktop
 
 Quit the old menu bar icon and dashboard. From your configured checkout and

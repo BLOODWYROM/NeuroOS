@@ -153,7 +153,7 @@ final class VoiceCapture {
         }
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
-        request.contextualStrings = ["NeuroOS", "WhatsApp", "YouTube", "TextEdit", "Finder", "Apple Music", "Calendar", "Notes"]
+        request.contextualStrings = ["NeuroOS", "WhatsApp", "YouTube", "JioHotstar", "Prime Video", "Netflix", "TextEdit", "Finder", "Apple Music", "Calendar", "Notes"]
         request.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition
         self.engine = engine
         self.request = request
