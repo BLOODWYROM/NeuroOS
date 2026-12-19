@@ -1,3 +1,4 @@
+from contextlib import nullcontext
 import importlib.util
 import os
 from pathlib import Path
@@ -6,7 +7,8 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from neuroos.personal_whatsapp import dispatch_chat, explicit_send, WebChat, _same_phone
+from neuroos.cli import main
+from neuroos.personal_whatsapp import BeforeSendError, WEB, _wait_for_search, dispatch_chat, explicit_send, WebChat, _same_phone
 from neuroos.whatsapp import WhatsApp
 from neuroos.social import dispatch
 
@@ -100,6 +102,21 @@ class PersonalTests(unittest.TestCase):
             sender.send.assert_not_called()
             tools.open_website.assert_called_once()
 
+    def test_controller_search_failure_is_before_send(self):
+        sender=Mock()
+        sender.send.side_effect=BeforeSendError("Chat search unavailable")
+        with tempfile.TemporaryDirectory() as folder:
+            executor=MissionExecutor(Mock(spec=MacTools),messaging=WhatsApp(Path(folder)/"contacts"))
+            ctrl=AutomaticController(":memory:",PortableBackend("linux"),executor=executor,
+                                     personal_whatsapp=True,personal_sender=sender)
+            self.addCleanup(ctrl.close)
+            ctrl.command("/api/start",{"goal":"say hi to riya on whatsapp"})
+            ctrl.worker.join(5)
+            self.assertEqual(ctrl.state()["status"],"failed")
+            self.assertIn("No message sent",ctrl.state()["mission_result"]["summary"])
+            self.assertEqual(ctrl.state()["mission_result"]["detail"],"Chat search unavailable")
+            sender.send.assert_called_once()
+
     def test_controller_routes_native_task_without_approval(self):
         model=Mock()
         executor=MissionExecutor(Mock(spec=MacTools),model)
@@ -146,12 +163,12 @@ class WebFixtureTests(unittest.TestCase):
         page.route("**/*",lambda route:route.fulfill(status=200,content_type="text/html",body=html))
         return page
 
-    def named_page(self,*,duplicate=False,heading="Contact info"):
+    def named_page(self,*,duplicate=False,heading="Contact info",search='<div contenteditable="true" role="textbox"></div>'):
         page=self.browser.new_page()
         self.addCleanup(page.close)
         second='<span title="Riya">Riya</span>' if duplicate else ""
         html=f"""<!doctype html><html><body>
-<div id="side"><div contenteditable="true" role="textbox"></div><div id="pane-side">
+<div id="side">{search}<div id="pane-side">
 <span title="Riya Patel">Riya Patel</span>
 <span title="Riya" onclick="document.querySelector('#main').hidden=false">Riya</span>{second}
 </div></div>
@@ -161,6 +178,67 @@ class WebFixtureTests(unittest.TestCase):
 <aside hidden data-testid="contact-info-drawer"><header>{heading}</header><p>{NUMBER}</p></aside></body></html>"""
         page.route("**/*",lambda route:route.fulfill(status=200,content_type="text/html",body=html))
         return page
+
+    def test_alternate_search_layout_check_does_not_send(self):
+        page=self.named_page(search='<input type="text" placeholder="Search or start a new chat">')
+        with patch("neuroos.personal_whatsapp.browser_session",return_value=nullcontext(page)), \
+                patch.object(WhatsApp,"resolve_personal",return_value="Riya"), patch("builtins.print") as info:
+            self.assertEqual(main(["whatsapp-check","Riya"]),0)
+        self.assertIn(NUMBER[-4:],info.call_args.args[0])
+        self.assertNotIn(NUMBER,info.call_args.args[0])
+        self.assertEqual(page.locator("#side input").input_value(),"Riya")
+        self.assertEqual(page.locator("#main footer [contenteditable]").inner_text(),"")
+        self.assertEqual(page.locator(".message-out").count(),0)
+
+    def test_check_saved_alias_skips_search(self):
+        page=self.page()
+        with tempfile.TemporaryDirectory() as folder:
+            book=WhatsApp(Path(folder)/"contacts")
+            book.save("Riya",NUMBER)
+            with patch("neuroos.personal_whatsapp.browser_session",return_value=nullcontext(page)), \
+                    patch("neuroos.whatsapp.WhatsApp",return_value=book), patch("builtins.print"), \
+                    patch.object(WebChat,"_search_name") as search:
+                self.assertEqual(main(["whatsapp-check","riya"]),0)
+                search.assert_not_called()
+        self.assertIn("phone="+NUMBER[1:],page.url)
+        self.assertEqual(page.locator(".message-out").count(),0)
+        self.assertEqual(page.locator("footer [contenteditable]").inner_text(),"")
+
+    def test_legacy_search_and_visible_composer(self):
+        page=self.named_page(search='<div data-tab="3" contenteditable="true"></div>')
+        page.goto(WEB)
+        page.locator("#main").evaluate("el => el.hidden=false")
+        field=_wait_for_search(page,lambda:False,timeout=0)
+        self.assertEqual(field.get_attribute("data-tab"),"3")
+        self.assertEqual(page.locator("footer [contenteditable]").inner_text(),"")
+
+    def test_collapsed_search(self):
+        page=self.named_page(search='<button aria-label="Search" onclick="this.nextElementSibling.hidden=false">Search</button>'
+                                   '<input aria-label="Search chats" hidden>')
+        with patch("neuroos.personal_whatsapp.browser_session",return_value=nullcontext(page)), patch("builtins.print"):
+            self.assertEqual(main(["whatsapp-check"]),0)
+        self.assertTrue(page.locator("#side input").is_visible())
+        self.assertEqual(page.locator("#side input").input_value(),"")
+        self.assertFalse(page.locator("#main").is_visible())
+
+    def test_distinguish_login_loading_missing_and_ambiguous_search(self):
+        page=self.named_page()
+        page.goto(WEB)
+        cases=[
+            ('<canvas aria-label="Scan QR code"></canvas>',"shows a login code"),
+            ('<div>loading</div>',"did not finish loading"),
+            ('<div id="side">Chats<input aria-label="Search messages"></div>'
+             '<div id="main"><input type="search" aria-label="Search chats"></div>'
+             '<footer><div contenteditable="true" aria-label="Search or start a new chat"></div></footer>',"search field was unavailable"),
+            ('<div id="side"><input type="search"><input type="search"></div>',"Multiple chat search"),
+        ]
+        for markup,expected in cases:
+            with self.subTest(expected=expected):
+                page.set_content(markup)
+                with self.assertRaisesRegex(BeforeSendError,expected):
+                    _wait_for_search(page,lambda:False,timeout=0)
+        with self.assertRaises(Cancelled):
+            _wait_for_search(page,lambda:True,timeout=0)
 
     def test_dom_fixture_name_search_then_verified_send(self):
         page=self.named_page()

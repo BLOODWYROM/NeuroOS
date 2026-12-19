@@ -15,6 +15,23 @@ With the personal sender enabled, **Say hi to Riya on WhatsApp** requests an imm
 The same greeting format works with linked Instagram and Snapchat aliases. See the [chat linking and multi-task guide](app-actions.md).
 
 
+## Troubleshoot without sending
+
+Run these from the project folder while no other task is using the dedicated WhatsApp profile.
+
+```sh
+./venv/bin/python -m neuroos whatsapp-check
+./venv/bin/python -m neuroos whatsapp-check "Riya"
+```
+
+The first command checks chat search. The second opens one chat and checks the phone number in Contact info. Opening a chat may mark it read. Neither command touches the message composer or clicks Send. Compare the last four digits with your intended recipient.
+
+- If a login code appears, run `./venv/bin/python -m neuroos link-chat whatsapp`, finish linking, then check again.
+- If the chat list appears but search fails, or several people share a name, enter `Save WhatsApp contact Riya: +12025550123` in the panel with your own contact’s name and real international number. Repeat the **named** check. Saved names open by number and skip search.
+- If the chat list never loads, inspect the dedicated Chrome window during the check and verify the connection.
+
+A failure before Send means NeuroOS did not click Send on that attempt. If the outcome is unconfirmed, inspect the chat before repeating the command. NeuroOS never retries a click automatically.
+
 ## Run routine task plans automatically
 
 From an existing working environment, keep Ollama running and restart NeuroOS:

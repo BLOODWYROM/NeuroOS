@@ -17,7 +17,7 @@ from .missions import Cancelled, Mission, MissionExecutor, MacTools
 from .agent_plan import MESSAGE_TOOLS, plan_request, execute_plan
 from .whatsapp import parse_command, message_task_hint, generated_send_request, message_text
 from .native_agent import execute_native, MAX_NATIVE_STEPS
-from .personal_whatsapp import explicit_send, PersonalSender
+from .personal_whatsapp import BeforeSendError, explicit_send, PersonalSender
 from .message_queue import route_messages
 from .social import SocialSender
 from .app_actions import AppActions
@@ -288,7 +288,8 @@ class AutomaticController:
                 specific = mission.kind in {"web_media", "music_control"} | COMPANION_KINDS | HOME_KINDS
                 summary = detail if specific and len(detail) <= 240 else "Could not complete the request"
                 if mission.kind == "personal_send":
-                    summary = "WhatsApp send unconfirmed. Check the chat before retrying."
+                    summary = ("WhatsApp stopped before Send. No message sent." if isinstance(exc, BeforeSendError)
+                               else "WhatsApp send unconfirmed. Check the chat before retrying.")
                 if mission.kind == "music_control" and isinstance(exc, PermissionError) and "Accessibility" in detail:
                     summary = "Apple Music catalog search needs access. Use Check app access."
                 self.result = {"summary":summary,"intent":self.intent,

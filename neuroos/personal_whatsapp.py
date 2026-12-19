@@ -68,13 +68,125 @@ def browser_session(*,visible=False,profile=PROFILE):
                 str(profile.resolve()),channel="chrome",headless=not visible,
                 accept_downloads=False,chromium_sandbox=True,viewport={"width":1440,"height":960})
         except Exception as exc:
-            raise RuntimeError("Could not open the dedicated Chrome profile. Install Google Chrome and close any other NeuroOS session for this app.") from exc
+            error=BeforeSendError if profile==PROFILE else RuntimeError
+            raise error("Could not open the dedicated Chrome profile. Install Google Chrome and close any other NeuroOS session for this app.") from exc
         try:
-            page=context.new_page()
+            restored=[p for p in context.pages if _on_whatsapp(p.url)] if profile==PROFILE else []
+            if len(restored)>1:
+                raise BeforeSendError("Multiple WhatsApp tabs in the dedicated profile. Close extra tabs before retrying.")
+            page=restored[0] if restored else context.new_page()
+            if visible and restored:
+                page.bring_to_front()
             page.set_default_timeout(3500)
             yield page
         finally:
             context.close()
+
+
+class BeforeSendError(RuntimeError):
+    """An issue detected before a WhatsApp Send click was attempted."""
+
+
+CHAT_LIST = '#side, #pane-side, [aria-label="Chat list" i], [data-testid="chat-list"]'
+LOGIN_CODE = ('[data-testid="qrcode"], [data-testid="qr-code"], '
+              'canvas[aria-label*="scan" i], canvas[aria-label*="qr code" i], [data-ref] canvas')
+SEARCH_FIELDS = ':is(input[type="text"], input:not([type]), input[type="search"], [contenteditable="true"], [contenteditable="plaintext-only"])'
+SEARCH_LABELS = (':is([aria-label*="search" i], [aria-placeholder*="search" i], '
+                 '[placeholder*="search" i], [title*="search" i], [role="searchbox"], [type="search"])')
+# Pin the actual visible field. A changing layout must never redirect fill()
+# to a composer, contact editor, or search inside an open conversation.
+SEARCH_AREA = ':is(#side, [data-testid="chat-list-search"], [aria-label="Chats" i], [data-testid="chat-list-header"])'
+EXCLUDED = ':not(#main *, main *, footer *, [role="dialog"] *, #pane-side *, [role="row"] *)'
+CHAT_SPECIFIC = ':is([aria-label*="search chats" i], [placeholder*="search chats" i], [aria-label*="search or start" i], [placeholder*="search or start" i], [aria-label*="search input textbox" i])'
+SEARCH_CONTROL = (f'{SEARCH_AREA} {SEARCH_FIELDS}{EXCLUDED}, '
+                  f'{SEARCH_FIELDS}{CHAT_SPECIFIC}{EXCLUDED}, '
+                  f':is(div,section):has(> #pane-side) {SEARCH_FIELDS}{SEARCH_LABELS}{EXCLUDED}')
+SEARCH_BUTTON = (f'{SEARCH_AREA} :is(button,[role="button"])'
+                 ':is([aria-label="Search" i],[aria-label="Search chats" i],[title="Search" i])' + EXCLUDED)
+
+
+def _visible(page, selector):
+    return page.locator(f":is({selector}):visible").count() > 0
+
+
+def _check_session(page):
+    if not _on_whatsapp(page.url):
+        raise BeforeSendError("WhatsApp navigation left the expected website.")
+    if not _visible(page, CHAT_LIST) and _visible(page, LOGIN_CODE):
+        raise BeforeSendError("WhatsApp Web shows a login code. Run ./venv/bin/python -m neuroos link-chat whatsapp and finish linking.")
+
+
+def _search_fields(page):
+    labelled, legacy = [], []
+    for field in page.locator(SEARCH_CONTROL).element_handles():
+        if not field.is_visible() or not field.is_editable():
+            continue
+        kind = field.evaluate("""(el, labels) => {
+            const label = ['aria-label','title','placeholder','aria-placeholder']
+                .map(k => el.getAttribute(k) || '').join(' ').trim().toLowerCase();
+            if (/search (messages|in (this )?chat)|message composer|type a message/.test(label)) return '';
+            if (el.matches(labels)) return 'labelled';
+            if (!label && el.closest('#side') && el.isContentEditable
+                && el.matches('[role="textbox"], [data-tab="3"]')) return 'legacy';
+            return '';
+        }""", SEARCH_LABELS)
+        if kind == "labelled":
+            labelled.append(field)
+        elif kind == "legacy":
+            legacy.append(field)
+    return labelled or legacy
+
+
+def _wait_for_search(page, cancelled, timeout=40):
+    deadline = time.monotonic() + timeout
+    expanded = False
+    while True:
+        _check(cancelled)
+        _check_session(page)
+        boxes = _search_fields(page)
+        if len(boxes) == 1:
+            return boxes[0]
+        if not boxes and not expanded:
+            buttons = [e for e in page.locator(SEARCH_BUTTON).element_handles()
+                       if e.is_visible() and e.is_enabled()]
+            if len(buttons) == 1:
+                _check(cancelled)
+                _check_session(page)
+                buttons[0].click(timeout=2000)
+                expanded = True
+                continue
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(.35)
+    if len(boxes) > 1:
+        raise BeforeSendError("Multiple chat search controls were visible. Close extra search panels and run ./venv/bin/python -m neuroos whatsapp-check.")
+    if _visible(page, CHAT_LIST):
+        raise BeforeSendError("The WhatsApp chat list loaded, but its search field was unavailable. "
+                              "In NeuroOS, use Save WhatsApp contact Name: +CountryCodeNumber to skip name search.")
+    raise BeforeSendError("WhatsApp Web did not finish loading its chat list. Run ./venv/bin/python -m neuroos whatsapp-check and inspect the dedicated Chrome window.")
+
+
+def check_connection(target=None):
+    """Inspect the dedicated profile and optionally one chat. Never touch its composer."""
+    from .whatsapp import WhatsApp
+    resolved = WhatsApp().resolve_personal(target) if target else None
+    try:
+        with browser_session(visible=True) as page:
+            if resolved:
+                chat = WebChat(page)
+                chat.open(resolved, lambda: False)
+                chat.verify_recipient()
+                print("One-to-one chat verified. Number ends in " + chat.number[-4:] + ". No message sent.")
+            else:
+                page.goto(WEB, wait_until="domcontentloaded", timeout=45_000)
+                _wait_for_search(page, lambda: False)
+                print("WhatsApp Web chat search is available. No message sent.")
+    except (ValueError, RuntimeError):
+        raise
+    except Exception:
+        raise RuntimeError("WhatsApp Web did not complete the connection check. No message sent.") from None
+    return 0
+
 
 
 def login():
@@ -83,9 +195,9 @@ def login():
         print("Link your own WhatsApp account using the QR code in this dedicated Chrome window.")
         print("Wait until your chats appear, then return to this Terminal.")
         input("Press Enter to save the local linked-device session and close the window: ")
-        if not _on_whatsapp(page.url) or not page.locator("#pane-side, #side").first.is_visible():
+        if not _on_whatsapp(page.url) or not _visible(page, CHAT_LIST):
             raise RuntimeError("WhatsApp chat list was not detected. Complete the QR link and wait for chats before pressing Enter.")
-        print("Session closed. Start NeuroOS with --personal-whatsapp to use it.")
+        print('Chat list detected. Check a contact without sending with ./venv/bin/python -m neuroos whatsapp-check "Contact Name".')
     return 0
 
 
@@ -110,8 +222,7 @@ class WebChat:
         deadline=time.monotonic()+30
         while time.monotonic()<deadline:
             _check(cancelled)
-            if not _on_whatsapp(self.page.url):
-                raise RuntimeError("WhatsApp navigation left the expected website")
+            _check_session(self.page)
             if self.page.locator("#main header").count() and self.page.locator("#main footer").count():
                 self.header=_one(self.page.locator("#main header"),"chat header")
                 self.header_text=self.header.inner_text().strip()
@@ -120,23 +231,13 @@ class WebChat:
                     if self.header_handle is not None:
                         return
             time.sleep(.35)
-        raise RuntimeError("No active chat. Run python -m neuroos whatsapp-login to link your account, then try again.")
+        raise RuntimeError("No active chat opened. Verify the number and run ./venv/bin/python -m neuroos whatsapp-check.")
 
     def _search_name(self,name,cancelled):
         self.page.goto(WEB,wait_until="domcontentloaded",timeout=45_000)
-        deadline=time.monotonic()+30
-        while time.monotonic()<deadline:
-            _check(cancelled)
-            if not _on_whatsapp(self.page.url):
-                raise RuntimeError("WhatsApp navigation left the expected website")
-            boxes=[e for e in self.page.locator('#side [contenteditable="true"][role="textbox"], #side input[type="search"]').all() if e.is_visible()]
-            if len(boxes)==1:
-                search=boxes[0]
-                break
-            time.sleep(.35)
-        else:
-            raise RuntimeError("WhatsApp is not linked or its chat search is unavailable. Run python -m neuroos whatsapp-login.")
+        search=_wait_for_search(self.page,cancelled)
         _check(cancelled)
+        _check_session(self.page)
         search.fill(name,timeout=3500)
         # Official visible chat/contact search. Match a displayed contact-title
         # attribute exactly, not text from a message preview or partial name.
@@ -149,7 +250,7 @@ class WebChat:
             _check(cancelled)
             if not _on_whatsapp(self.page.url):
                 raise RuntimeError("WhatsApp navigation left the expected website")
-            titles=self.page.locator('#side [title], #pane-side [title]')
+            titles=self.page.locator(f':is({CHAT_LIST}) [title]')
             matches=[e for e in titles.all() if e.is_visible() and (e.get_attribute("title") or "").strip().casefold()==name.casefold() and e.inner_text().strip().casefold()==name.casefold()]
             if len(matches)>1:
                 raise RuntimeError("More than one exact WhatsApp name matches. Supply the full international phone number.")
@@ -284,24 +385,31 @@ class WebChat:
 
 
 def dispatch_chat(chat,number,body,cancelled,progress):
-    _check(cancelled)
-    chat.open(number,cancelled)
-    number=phone_number(chat.number)
-    chat.verify_recipient()
-    original=chat.body()
-    if original and original!=body:
-        raise RuntimeError("An existing WhatsApp draft is present; not overwriting it")
-    if not original:
+    try:
         _check(cancelled)
-        chat.fill(body)
-    if chat.body()!=body:
-        raise RuntimeError("The entered message does not exactly match the request")
-    progress("message","success","Recipient and exact message verified in the linked chat")
-    before=chat.outgoing_count(body)
-    _check(cancelled)
-    chat.verify_recipient()
-    if chat.body()!=body:
-        raise RuntimeError("The composer changed; no message sent")
+        chat.open(number,cancelled)
+        number=phone_number(chat.number)
+        chat.verify_recipient()
+        original=chat.body()
+        if original and original!=body:
+            raise RuntimeError("An existing WhatsApp draft is present; not overwriting it")
+        if not original:
+            _check(cancelled)
+            chat.fill(body)
+        if chat.body()!=body:
+            raise RuntimeError("The entered message does not exactly match the request")
+        progress("message","success","Recipient and exact message verified in the linked chat")
+        before=chat.outgoing_count(body)
+        _check(cancelled)
+        chat.verify_recipient()
+        if chat.body()!=body:
+            raise RuntimeError("The composer changed; no message sent")
+    except (Cancelled, BeforeSendError):
+        raise
+    except (RuntimeError, ValueError) as exc:
+        raise BeforeSendError(str(exc)) from exc
+    except Exception:
+        raise BeforeSendError("WhatsApp Web did not finish preparing the chat. Run ./venv/bin/python -m neuroos whatsapp-check.") from None
     try:
         chat.send_once(body,cancelled)
     except Cancelled:

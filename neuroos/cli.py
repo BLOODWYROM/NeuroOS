@@ -96,6 +96,8 @@ def main(argv=None) -> int:
     menubar_mode.add_argument("--open-dashboard",action="store_true",help=argparse.SUPPRESS)
     menubar_mode.add_argument("--serve",action="store_true",help=argparse.SUPPRESS)
     menubar.add_argument("--launcher",help=argparse.SUPPRESS)
+    check = sub.add_parser("whatsapp-check", help="Check WhatsApp Web search or verify one contact without sending")
+    check.add_argument("contact", nargs="?", help="Exact chat name, saved alias or international phone number")
     sub.add_parser("whatsapp-login",help="Link your own WhatsApp account in a dedicated Chrome profile")
     for name in ("link-chat","unlink-chat"):
         chat=sub.add_parser(name,help="Set up or remove a local messaging shortcut")
@@ -179,6 +181,9 @@ def main(argv=None) -> int:
                 from .social import SocialSender
                 SocialSender().link(args.service,args.alias,remove=remove)
             return 0
+        if args.command == "whatsapp-check":
+            from .personal_whatsapp import check_connection
+            return check_connection(args.contact)
         if args.command == "whatsapp-login":
             from .personal_whatsapp import login
             return login()
