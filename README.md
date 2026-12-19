@@ -59,6 +59,16 @@ flowchart LR
 | Dashboard | Responsive loopback-only web interface; simulator by default, optional supervised desktop mode |
 | Evaluation | Headless unit/integration tests, deterministic workload benchmark and multi-version CI |
 
+## NeuroOS v2.1 — automatic task plans and WhatsApp
+
+Launch the desktop dashboard with `--auto-plan` to run supported routine AI
+plans without a second approval. Save WhatsApp contact aliases locally, then
+open a pre-filled chat for an exact recipient or ask the AI to compose a draft.
+Personal WhatsApp still requires the user to press Send. An optional official
+Business Cloud API integration supports actual single-message sends from a
+configured business number to authorized recipients, with review by default
+or explicit opt-in for exact commands. See [WhatsApp setup and examples](docs/whatsapp.md).
+
 ## NeuroOS v2.0 — local desktop companion
 
 The same automatic dashboard now adapts to macOS, Windows and Linux. It discovers
@@ -69,8 +79,7 @@ turn a complex goal into a validated multi-tool plan. See the
 Try: `List installed apps`, `Prepare a presentation on computer science history`,
 `Create a to-do list for today and tomorrow`, or
 `Agent: open Calendar, prepare a study plan and search YouTube for neural networks`.
-Complex plans require one review of the entire proposed plan before execution,
-not repeated action approvals. Generated Markdown documents, checklists and HTML
+Complex plans require one review by default; optional `--auto-plan` skips review for validated routine non-message plans. Generated Markdown documents, checklists and HTML
 slide decks are real files under `memory/artifacts/` and can be downloaded from the
 mission result. Search opens results; it does not read those pages.
 
@@ -165,7 +174,7 @@ python -m neuroos dashboard --mode desktop --supervised --model qwen2.5:3b --por
 
 This uses vision/OCR target selection, a focus-switch countdown, freshness checks and per-action human approval. The terminal command interface (`python -m neuroos run ... --mode desktop`) also remains supervised. Add `--vision` only with `--supervised` and a local image-capable model. Native results remain experimental and must be tested on your Mac.
 
-Automatic mode is deliberately limited to the supported application workflows. It does not execute arbitrary commands, modify preexisting documents, delete files, send messages, transact online or change security settings. Unsupported direct operations are rejected; generated plans explicitly list unfulfilled parts of a request.
+Automatic mode is deliberately limited to the supported application workflows. It does not execute arbitrary commands, modify preexisting documents, delete files, transact online or change security settings. Messaging is limited to personal WhatsApp drafts and the explicitly configured Business integration described above. Unsupported direct operations are rejected; generated plans explicitly list unfulfilled parts of a request.
 
 ## Evaluation
 

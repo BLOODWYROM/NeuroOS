@@ -79,8 +79,7 @@ forwarding is required.
 | To-do list for today and tomorrow | Plans and generates a Markdown checklist |
 | Agent: open Calendar, make a study plan, and search YouTube for neural networks | Proposes a multi-tool plan; review once, then execute |
 
-Direct supported commands run on Start; generated plans require one explicit
-review. The tool set includes app/site opens, searches, calculations, answers,
+Direct supported commands run on Start. Generated plans require one explicit review by default; with v2.1 `--auto-plan`, routine non-message plans run automatically. See [WhatsApp integration](whatsapp.md). The tool set includes app/site opens, searches, calculations, answers,
 new Markdown documents, checklists and HTML presentations. Each plan contains
 at most eight actions and stops after an execution error. Files are created in
 unique local folders with no overwrite, and provided via the current mission's
@@ -99,7 +98,7 @@ not prove that an app actually became visible or a site loaded.
 - Windows/Linux do not yet implement screen perception or general synthetic
   mouse/keyboard input. Arithmetic and writing work without those permissions.
 - Physical chores, arbitrary in-app interactions, arbitrary shell commands,
-  reading existing private files, deletion, messaging, purchases and uploads
+  reading existing private files, deletion, unrestricted messaging, purchases and uploads
   are not implemented as automatic tools. A model cannot grant itself new tools.
 - Voice input still depends on browser Web Speech recognition availability,
   a microphone grant and potentially an online recognition service.

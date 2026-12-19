@@ -99,10 +99,10 @@ function configure(state) {
     });
     Array.from(examples).slice(3).forEach(b=>b.hidden=false);
     $("liveInstructions").hidden=false;
-    $("liveInstructions").replaceChildren(item("strong","","One mission, one authorization"),item("p","","Simple commands run immediately. Complex requests are planned by your local model; review the whole plan once to run its tools."));
+    $("liveInstructions").replaceChildren(item("strong","","One mission, one authorization"),item("p","","Start runs supported commands. Routine AI plans "+(state.live?.auto_plan?"run automatically":"require one review")+"; generated message drafts require review. Personal WhatsApp opens a draft; optional Business sends use your configured authorization."));
     $("step").hidden=true;$("auto").hidden=true;
     $("stop").parentElement.classList.add("live-controls");
-    $("safetyCopy").textContent="Approved local workflows only. No command execution, file deletion, external send or account actions. Stop prevents further input; already-completed effects remain.";
+    $("safetyCopy").textContent="Scoped local workflows. Personal WhatsApp drafts require Send in WhatsApp; optional Business API sends use scoped recipient authorization. Stop prevents further actions; completed effects remain.";
     $("reset").textContent="Clear session & chat";
     return;
   }

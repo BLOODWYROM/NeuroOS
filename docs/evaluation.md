@@ -67,3 +67,14 @@ Windows installed-app enumeration/dispatch, Linux desktop-entry parsing and
 dispatch, and the absence of synthetic input on portable platforms.
 Actual launches and live local model planning still need physical-device
 validation. The test count is not a general task success rate.
+
+## v2.1 WhatsApp and opt-in automatic plans
+
+11 new headless tests cover explicit message-command parsing, persistent local
+contact aliases, exact recipient matching, encoded draft links, prevention of
+model-generated Business sends, allowlist/config checks, mocked API dispatch,
+unknown send outcomes and cancellation, one-review Business sending,
+declining generated messages, opt-in exact-command sending and automatic
+routine plans. Total: 117 Python tests plus 10 JavaScript tests. No real account
+or recipient was contacted in testing; device/browser UX and live Business
+credentials still require local validation.

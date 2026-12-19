@@ -77,6 +77,7 @@ def main(argv=None) -> int:
     dashboard.add_argument("--no-browser", action="store_true")
     dashboard.add_argument("--mode", choices=["demo", "desktop"], default="demo")
     dashboard.add_argument("--supervised", action="store_true", help="Use per-action review for open-ended GUI tasks; desktop otherwise uses automatic missions")
+    dashboard.add_argument("--auto-plan", action="store_true", help="Run validated routine AI plans without extra review; message plans still require review")
     dashboard.add_argument("--model", help="Installed local Ollama model for desktop planning")
     dashboard.add_argument("--vision", action="store_true", help="Include screen JPEG for a local vision model")
     dashboard.add_argument("--max-steps", type=int, default=15)
@@ -91,8 +92,10 @@ def main(argv=None) -> int:
         if args.command == "doctor":
             from .diagnostics import run as diagnose
             return diagnose(args.model, args.capture)
-        if args.mode == "demo" and (args.model or args.vision or args.supervised):
+        if args.mode == "demo" and (args.model or args.vision or args.supervised or args.auto_plan):
             raise ValueError("Use --mode desktop for the local model")
+        if args.auto_plan and args.supervised:
+            raise ValueError("--auto-plan is only for automatic desktop mode")
         if args.vision and not args.model:
             raise ValueError("--vision requires --model")
         if args.vision and not args.supervised:
@@ -102,7 +105,7 @@ def main(argv=None) -> int:
         from .server import serve
         serve(args.port, args.memory, open_browser=not args.no_browser,
               mode=args.mode, model=args.model, vision=args.vision,
-              max_steps=args.max_steps, delay=args.switch_delay, supervised=args.supervised)
+              max_steps=args.max_steps, delay=args.switch_delay, supervised=args.supervised, auto_plan=args.auto_plan)
         return 0
     except (ValueError, RuntimeError, OSError) as exc:
         print(f"NeuroOS: {exc}", file=sys.stderr)

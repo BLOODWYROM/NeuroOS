@@ -151,7 +151,7 @@ def make_server(port: int, memory_path: str, *, controller=None):
 
 def serve(port: int, memory_path: str, *, open_browser: bool = True,
           mode: str = "demo", model: str | None = None, vision: bool = False,
-          max_steps: int = 15, delay: float = 5.0, supervised: bool = False):
+          max_steps: int = 15, delay: float = 5.0, supervised: bool = False, auto_plan: bool = False):
     controller = None
     if mode == "desktop":
         from .backends import AutomaticBackend, NativeBackend
@@ -172,7 +172,7 @@ def serve(port: int, memory_path: str, *, open_browser: bool = True,
             controller = LiveController(memory_path, backend, planner, delay=delay, max_steps=max_steps)
         else:
             from .automatic import AutomaticController
-            controller = AutomaticController(memory_path, backend, planner if model else None)
+            controller = AutomaticController(memory_path, backend, planner if model else None, auto_plan=auto_plan)
     server, controller = make_server(port, memory_path, controller=controller)
     url = f"http://127.0.0.1:{server.server_port}"
     print(f"NeuroOS control center: {url}")
@@ -182,6 +182,7 @@ def serve(port: int, memory_path: str, *, open_browser: bool = True,
         if not supervised:
             print("Native companion:",getattr(backend,"platform_label","macOS"))
             print("Screen previews require platform support and permission.")
+            print("Routine AI plans:", "auto-run" if auto_plan else "review once", "· generated messaging drafts require review.")
             print("Accessibility is needed only for synthetic input. Answers and app launches still work.")
         print("Close sensitive windows. Press Stop or Ctrl+C to prevent new actions.")
     else:

@@ -18,8 +18,10 @@ TOOLS={
     "make_presentation":"Create a new HTML slide deck and open it in the default browser",
     "make_todo":"Create a new Markdown checklist in the assistant's private workspace",
     "calculate":"Evaluate bounded numerical arithmetic and return the result",
+    "whatsapp_draft":"Open a personal WhatsApp chat with a pre-filled message for a named saved contact or exact international number; does not send",
     "answer":"Provide a response or ask for needed information, with no desktop action",
 }
+MESSAGE_TOOLS={"whatsapp_draft","whatsapp_business_send"}
 ARTIFACT_TOOLS={"write_document","make_presentation","make_todo"}
 OPEN_TOOLS={"open_app","open_website","web_search","youtube_search"}
 SCHEMA={"type":"object","properties":{
@@ -39,9 +41,10 @@ def _text(value,max_len,empty=False):
     return value.strip()
 
 
-def validate_plan(plan,requested_goal=""):
+def validate_plan(plan,requested_goal="",messaging=None):
     from .missions import WEBSITES, app_name, website_url
     from .backends import evaluate
+    from .whatsapp import WhatsApp, message_text, parse_command
     if not isinstance(plan,dict) or set(plan)!={"summary","steps","remaining"}:
         raise ValueError("Invalid plan structure")
     summary=_text(plan["summary"],400)
@@ -54,11 +57,11 @@ def validate_plan(plan,requested_goal=""):
     remaining=[_text(t,300) for t in remaining]
     validated=[]
     for item in steps:
-        if not isinstance(item,dict) or set(item)!={"tool","target","content"} or item["tool"] not in TOOLS:
+        if not isinstance(item,dict) or set(item)!={"tool","target","content"} or item["tool"] not in set(TOOLS)|{"whatsapp_business_send"}:
             raise ValueError("Unknown or malformed tool")
         tool=item["tool"]
         target=_text(item["target"],1000,empty=tool=="answer")
-        content=_text(item["content"],8000,empty=tool not in ARTIFACT_TOOLS|{"answer"})
+        content=_text(item["content"],8000,empty=tool not in ARTIFACT_TOOLS|MESSAGE_TOOLS|{"answer"})
         if tool=="open_app":
             app_name(target)
         elif tool=="open_website":
@@ -68,6 +71,17 @@ def validate_plan(plan,requested_goal=""):
             # explicitly supplied by the user (known aliases remain supported).
             elif target.casefold() not in WEBSITES and target.casefold() not in requested_goal.casefold():
                 raise ValueError("Use the website name rather than inventing an address")
+        elif tool in MESSAGE_TOOLS:
+            if sum(s["tool"] in MESSAGE_TOOLS for s in validated):
+                raise ValueError("Only one WhatsApp recipient per mission")
+            service=messaging or WhatsApp()
+            target=service.resolve_requested(target,requested_goal)
+            content=message_text(content)
+            if tool=="whatsapp_business_send":
+                direct=parse_command(requested_goal)
+                if not direct or direct[0]!="whatsapp_business_send" or service.resolve(direct[1])!=target or direct[2]!=content or len(steps)!=1:
+                    raise ValueError("Business messages require one explicit send command with exact recipient and text")
+                service.business_target(target)
         elif tool=="calculate":
             evaluate(target)
         elif tool in {"web_search","youtube_search"} and not target.strip():
@@ -75,7 +89,7 @@ def validate_plan(plan,requested_goal=""):
         elif tool in ARTIFACT_TOOLS:
             _text(target,120)
             if tool=="make_presentation": parse_slides(content)
-        if tool not in ARTIFACT_TOOLS|{"answer"} and content:
+        if tool not in ARTIFACT_TOOLS|MESSAGE_TOOLS|{"answer"} and content:
             raise ValueError("This action does not accept content")
         validated.append({"tool":tool,"target":target,"content":content})
     if sum(len(s["content"])+len(s["target"]) for s in validated)>24000:
@@ -91,14 +105,22 @@ def should_plan(goal):
         return False
     if re.match(r"^(?:create|write|save)\s+(?:a\s+)?(?:note|draft|document)\s*(?::|that says|saying|with the text)",lower):
         return False
+    if re.search(r"\bwhatsapp\b",lower) and re.search(r"\b(?:message|send|draft|write|text|wish|reply)\b",lower):
+        return True
     return bool(re.match(r"^(?:to-do list\b|todo list\b|checklist\b|agent:|plan and perform:|perform (?:this |the )?task|complete (?:this |the )?task)",lower)
         or re.search(r"\b(?:create|prepare|make|build|generate|organize|plan|write|draft)\b.{0,100}\b(?:presentation|slide deck|slides|to-do list|todo list|checklist|report|study plan|document|schedule)\b",lower)
         or re.search(r"\b(?:and then|then|and)\s+(?:create|prepare|make|write|draft|calculate|search|open)\b",lower)
         and re.search(r"\b(?:create|prepare|make|write|draft|calculate|search)\b",lower))
 
 
-def plan_request(model,goal,cancelled,progress):
+def plan_request(model,goal,cancelled,progress,messaging=None):
     from .missions import Cancelled
+    from .whatsapp import parse_command
+    direct=parse_command(goal)
+    if direct and direct[0]=="whatsapp_business_send":
+        plan={"summary":"Send one WhatsApp Business message from the configured business account",
+              "steps":[{"tool":direct[0],"target":direct[1],"content":direct[2]}],"remaining":[]}
+        return validate_plan(plan,goal,messaging)
     if not model:
         raise ValueError("AI planning requires a local Ollama model; launch with --model qwen2.5:3b")
     system=(
@@ -108,9 +130,10 @@ def plan_request(model,goal,cancelled,progress):
         "Use website names rather than invented URLs. Use search tools only if the user wants to open search results; "
         "they do not read or analyze search results. For write_document and make_todo use a short title and full Markdown content; use - [ ] for each checklist item. "
         "For make_presentation use a title and 3–12 slide sections: each starts with '# Slide title' on its own line, then bullet points. "
+        "For whatsapp_draft use exactly one contact name or full international phone number explicitly stated by the user, with the full message in content. Never invent a number. The user must press Send in personal WhatsApp. "
         "For answer use empty target and actual plain text content. Do not echo the user. "
         "If part of the goal is impossible, insufficiently specified, physical, requires reading a personal file, live research, "
-        "sending a message, purchase, deleting files, shell commands, or arbitrary interactions within apps, "
+        "actually sending a personal WhatsApp message, purchases, deleting files, shell commands, or arbitrary interactions within apps, "
         "list it honestly in remaining; do not claim completion or invent missing facts. Ask for needed information with answer. "
         "Do not add actions unrelated to the request. No code or arbitrary file paths. All steps will be reviewed by the user once."
     )
@@ -121,7 +144,7 @@ def plan_request(model,goal,cancelled,progress):
         "options":{"temperature":.1,"num_ctx":4096,"num_predict":1700},"keep_alive":"2m"})
     if cancelled():raise Cancelled("Stopped before plan review")
     try:
-        plan=validate_plan(json.loads(response["message"]["content"]),goal)
+        plan=validate_plan(json.loads(response["message"]["content"]),goal,messaging)
     except (ValueError,TypeError,KeyError,SyntaxError,ArithmeticError) as exc:
         raise ValueError("The local model did not produce a valid supported plan. Try a more specific task.") from exc
     progress("plan","success",f"Prepared {len(plan['steps'])} tool actions for review")
@@ -184,7 +207,7 @@ class Artifacts:
 def execute_plan(executor,plan,goal,cancelled,progress,artifacts=None):
     from .missions import Cancelled, Mission, single_launch
     from .backends import evaluate
-    plan=validate_plan(plan,goal)
+    plan=validate_plan(plan,goal,executor.messaging)
     artifacts=artifacts or Artifacts()
     outcomes=[]
     files=[]
@@ -208,6 +231,11 @@ def execute_plan(executor,plan,goal,cancelled,progress,artifacts=None):
                 base="https://www.google.com/search?q=" if tool=="web_search" else "https://www.youtube.com/results?search_query="
                 executor.tools.open_website(base+quote_plus(target),cancelled)
                 detail=f"Search page dispatched: {target}"
+            elif tool in MESSAGE_TOOLS:
+                result=(executor.messaging.draft(executor.tools,target,content,cancelled) if tool=="whatsapp_draft"
+                        else executor.messaging.send_business(target,content,cancelled))
+                detail=result["summary"]
+                answers.append(result["text"]+"\n\n"+result["detail"])
             elif tool in ARTIFACT_TOOLS:
                 path=artifacts.create(tool,target,content)
                 files.append({"name":path.name,"path":str(path)})

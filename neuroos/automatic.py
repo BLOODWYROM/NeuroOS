@@ -13,11 +13,12 @@ import time
 import uuid
 from .memory import Memory
 from .missions import Cancelled, Mission, MissionExecutor, MacTools, parse_mission
-from .agent_plan import should_plan, plan_request, execute_plan
+from .agent_plan import MESSAGE_TOOLS, should_plan, plan_request, execute_plan
+from .whatsapp import parse_command
 
 
 class AutomaticController:
-    def __init__(self, memory_path, backend, planner=None, *, executor=None):
+    def __init__(self, memory_path, backend, planner=None, *, executor=None, auto_plan=False):
         self.lock = threading.RLock()
         self.cancel = threading.Event()
         self.memory = Memory(memory_path)
@@ -31,6 +32,7 @@ class AutomaticController:
             executor=MissionExecutor(tools,planner)
         self.executor=executor
         self.local_model=planner
+        self.auto_plan=auto_plan
         self.pending_plan=None
         self.planner_name = "Automatic workflows + local model" if planner else "Automatic native workflows"
         self.worker = None
@@ -73,6 +75,7 @@ class AutomaticController:
                             "preview_available":bool(self.preview),"notice":self.notice,
                             "permissions":getattr(self.backend,"permission_status",None),
                             "platform":getattr(self.backend,"platform_label","macOS"),
+                            "auto_plan":self.auto_plan,
                             "cancel_requested":self.cancel.is_set() and self.busy}}
 
     def artifact(self,run_id,index):
@@ -91,15 +94,26 @@ class AutomaticController:
             return self.preview
 
     def _prepare_plan(self,mission):
+        auto=False
         try:
-            plan=plan_request(self.local_model,mission.content,self.cancel.is_set,self._event)
+            plan=plan_request(self.local_model,mission.content,self.cancel.is_set,self._event,self.executor.messaging)
             with self.lock:
                 if self.cancel.is_set():
                     raise Cancelled("Stopped before plan review")
-                self.pending_plan={"id":self.run_id,"plan":plan}
-                self.status="awaiting_approval"
-                self.max_steps=4*len(plan["steps"])+3
-                self._event("plan","started","Review the whole plan once before dispatching its tools")
+                exact_business=(len(plan["steps"])==1 and plan["steps"][0]["tool"]=="whatsapp_business_send"
+                                and self.executor.messaging.auto_send_enabled)
+                if exact_business or (self.auto_plan and not any(step["tool"] in MESSAGE_TOOLS for step in plan["steps"])):
+                    self.max_steps=4*len(plan["steps"])+3
+                    self._event("plan","success","Exact Business send authorized by the configured allowlist and explicit command" if exact_business else "Routine plan authorized by Start and the automatic-plan setting")
+                    auto=True
+                else:
+                    auto=False
+                    self.pending_plan={"id":self.run_id,"plan":plan}
+                    self.status="awaiting_approval"
+                    self.max_steps=4*len(plan["steps"])+3
+                    self._event("plan","started","Review the whole plan once before dispatching its tools")
+            if auto:
+                self._do(mission,plan)
         except Exception as exc:
             with self.lock:
                 self.status="stopped" if isinstance(exc,Cancelled) else "failed"
@@ -108,9 +122,10 @@ class AutomaticController:
                 self._event("run",self.status,self.result["detail"])
                 self.memory.end(self.run_id,self.status)
         finally:
-            with self.lock:
-                self.busy=False
-                self.revision+=1
+            if not auto:
+                with self.lock:
+                    self.busy=False
+                    self.revision+=1
 
     def _discard_plan(self):
         self.pending_plan=None
@@ -210,7 +225,12 @@ class AutomaticController:
                     raise ValueError("Enter a goal of 1–1100 characters")
                 # Keep deterministic fast paths for simple tasks. Complex
                 # artifact and multi-tool goals are planned and reviewed once.
-                mission = Mission("agent_plan",goal) if should_plan(goal) else parse_mission(goal)
+                direct = parse_command(goal)
+                if direct:
+                    kind,target,content=direct
+                    mission=Mission("agent_plan",goal) if kind=="whatsapp_business_send" else Mission(kind,content,app=target)
+                else:
+                    mission = Mission("agent_plan",goal) if should_plan(goal) else parse_mission(goal)
                 if mission.kind == "answer":
                     mission = replace(mission, history=tuple((x["question"],x["reply"]) for x in self.conversation))
                 self.intent = "answer" if mission.kind == "answer" else "task"

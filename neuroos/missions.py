@@ -1,7 +1,7 @@
 """Bounded automatic missions: user-authorized, native macOS actions.
 
 These workflows avoid unconstrained model-directed clicks and never overwrite a
-user document, execute arbitrary code, or send messages or submit applications to external services.
+user document or execute arbitrary code. Optional messaging uses a scoped integration.
 """
 from __future__ import annotations
 from dataclasses import dataclass
@@ -428,9 +428,11 @@ class MacTools:
 
 
 class MissionExecutor:
-    def __init__(self, tools: MacTools, planner: LocalModelPlanner | None = None):
+    def __init__(self, tools: MacTools, planner: LocalModelPlanner | None = None, *, messaging=None):
+        from .whatsapp import WhatsApp
         self.tools = tools
         self.planner = planner
+        self.messaging = messaging or WhatsApp()
 
     def generate(self, goal: str) -> str:
         if not self.planner:
@@ -635,6 +637,16 @@ class MissionExecutor:
             return {"summary":"NeuroOS replied", "intent":"answer", "app":None,
                     "text":reply,"status":"completed"}
         progress("plan", "success", f"Intent: desktop task · {mission.kind}")
+        if mission.kind == "contact_save":
+            return {"summary":self.messaging.save(mission.app,mission.content),"status":"completed","app":None}
+        if mission.kind == "contact_forget":
+            return {"summary":self.messaging.forget(mission.app),"status":"completed","app":None}
+        if mission.kind == "contact_list":
+            contacts=self.messaging.contacts()
+            return {"summary":f"{len(contacts)} saved WhatsApp contacts","status":"completed","app":None,
+                    "text":"\n".join(f"{name}: {number}" for name,number in contacts.items()) or "Save a WhatsApp contact with its international phone number first."}
+        if mission.kind == "whatsapp_draft":
+            return self.messaging.draft(self.tools,mission.app,mission.content,cancelled)
         if mission.kind == "list_apps":
             apps=self.tools.list_apps()
             return {"summary":f"{len(apps)} discoverable installed applications","text":"\n".join(apps[:300]),
