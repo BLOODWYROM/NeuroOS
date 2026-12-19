@@ -15,6 +15,10 @@ The v1 runtime has a deterministic headless test suite, separate from the reposi
 
 Run `python -m unittest discover -s neuroos_tests -v`.
 
+## v1.1 supervised desktop controller checks
+
+The desktop dashboard is tested with a simulated physical-input adapter. Checks cover no capture on initial load/poll, distinct approvals for multiple model actions, rejecting expired approvals, cancellation during capture/dispatch countdowns, reset, rejection of unapproved Step requests, foreground-app mismatch, changed-target rejection, cloud-tagged model rejection, and an end-to-end HTTP approval flow (including CSRF rejection). These are not physical Mac tests.
+
 ## Simulator benchmark
 
 Run `python -m neuroos.benchmark --repetitions 10`.

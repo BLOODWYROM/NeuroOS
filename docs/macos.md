@@ -10,11 +10,30 @@ source .venv/bin/activate
 python -m pip install -r requirements-desktop.txt
 brew install tesseract
 tesseract --version
+python -m neuroos doctor
 ```
 
 Grant **only your terminal application** the macOS permissions needed for Screen Recording and Accessibility, under System Settings → Privacy & Security. Restart the terminal if required. Avoid granting permissions to unrelated applications.
 
-## First live test
+## First live dashboard test
+
+```bash
+python -m neuroos dashboard --mode desktop --port 8766
+```
+
+1. Open a **new blank TextEdit document**. Do not open personal documents or signed-in sensitive services.
+2. On the dashboard enter `type Hello NeuroOS`, then click **Start mission**.
+3. During the five-second countdown, switch to TextEdit and focus the blank document. Keep it visible until the capture and planning complete (several seconds).
+4. Return to the dashboard. It shows a saved-in-memory preview of the captured display, recognized targets, app name and proposed action. Review them; decline if anything is unexpected.
+5. Click **Approve and switch app**, and return to the **same** TextEdit document before the countdown ends.
+6. Inspect the document: the text should appear. Native results are reported, not semantically verified by the agent.
+7. To cancel, click **Stop** before dispatch or use the PyAutoGUI corner failsafe; already-sent input cannot be undone. **Clear preview / reset** clears the screenshot from dashboard memory.
+
+The dashboard uses a fixed loopback URL, not a public service. Use it only on a trusted local machine. Screenshot previews and OCR text remain in local process/browser memory until cleared or the server closes (other local processes could read the loopback dashboard). Do not capture confidential screens. The real-mode control loop stops if the foreground application mismatches the approved preview. The stale-screen guard is conservative but imperfect.
+
+Run `python -m neuroos doctor --capture` for a read-only capture diagnostic. Add `--switch-delay 8` to the dashboard command if you need more time to switch apps.
+
+## Alternative terminal test
 
 1. Close confidential applications and open a scratch test app with an obvious visible text label.
 2. Run `python -m neuroos run "move to LABEL" --mode desktop`, replacing LABEL with that visible label.
@@ -28,7 +47,13 @@ Native screen guards are conservative but imperfect. Avoid layout changes, anima
 
 ## Optional local model
 
-Install and start Ollama separately, and confirm you have an installed image-capable model if using `--vision`. Use a local model, not a cloud-tagged model or a proxy. NeuroOS POSTs to the fixed loopback address `127.0.0.1:11434/api/chat`; the user controls the local server and it may have its own behavior or logging. The model receives user goals, element labels, recent in-memory trace, and aggregate previous outcomes. Never expose secrets in the task or screen.
+Install Ollama separately. Disable cloud functionality according to [the Ollama FAQ](https://docs.ollama.com/faq): quit an already-running Ollama server, then start `OLLAMA_NO_CLOUD=1 ollama serve` in a separate terminal (or configure local-only mode permanently). Download a local model with `ollama pull qwen2.5:3b`. Confirm the installed model with `python -m neuroos doctor --model qwen2.5:3b`. Use an installed local model, not a cloud-tagged model or proxy.
+
+```bash
+python -m neuroos dashboard --mode desktop --model qwen2.5:3b --port 8766
+```
+
+Confirm you have an installed image-capable model if using `--vision`. NeuroOS POSTs to the fixed loopback address `127.0.0.1:11434/api/chat`; the user controls the local server and it may have its own behavior or logging. The model receives user goals, element labels, recent in-memory trace, and aggregate previous outcomes. Never expose secrets in the task or screen.
 
 ```bash
 python -m neuroos run "Open the visible note editor and type Hello NeuroOS" \
@@ -50,4 +75,4 @@ Use `--vision` only if your local model supports images. Without a model, native
 | Local model unavailable | Check the local server/model name; try the deterministic baseline first |
 | Native input dispatched | Verify in the app yourself; only the sandbox gives independently verified goal completion |
 
-Resetting the simulated desktop clears the virtual state, not the audit history. The audit database defaults to `memory/neuroos.sqlite3`. To use temporary memory, provide `--memory :memory:`. Delete the database manually only if you want to clear your own local history.
+Resetting the simulated desktop clears the virtual state, not the audit history. Resetting native mode clears the in-memory preview, not actual desktop state. The audit database defaults to `memory/neuroos.sqlite3`. To use temporary memory, provide `--memory :memory:`. Delete the database manually only if you want to clear your own local history.

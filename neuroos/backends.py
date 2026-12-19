@@ -179,32 +179,58 @@ class NativeBackend:
             import sys
             if sys.platform != "darwin":
                 raise RuntimeError("Native backend is currently supported on macOS only")
+            from .diagnostics import require_permissions
+            require_permissions()
             import pyautogui
+            from AppKit import NSWorkspace
             from perception.perception_fusion import PerceptionFusion
             import numpy
             self.pg, self.np = pyautogui, numpy
+            self.workspace = NSWorkspace.sharedWorkspace()
             self.fusion = PerceptionFusion()
         except (ImportError, OSError) as exc:
             raise RuntimeError("Install requirements-desktop.txt and Tesseract; grant macOS permissions") from exc
         self.pg.FAILSAFE = True
         self.pg.PAUSE = .2
+        self.cancel_check = lambda: False
+
+    def frontmost(self) -> dict:
+        app = self.workspace.frontmostApplication()
+        if app is None:
+            raise RuntimeError("No active macOS app")
+        return {"name": str(app.localizedName() or "Unknown"),
+                "bundle": str(app.bundleIdentifier() or ""),
+                "pid": int(app.processIdentifier())}
 
     def observe(self) -> Observation:
         start = time.perf_counter()
+        front = self.frontmost()
         image = self.pg.screenshot().convert("RGB")
         # Legacy fusion takes OpenCV BGR arrays. Screenshot and pointer share primary display.
         bgr = self.np.ascontiguousarray(self.np.asarray(image)[:, :, ::-1])
         state = self.fusion.analyze(bgr)
-        return Observation(image, from_legacy(state), {}, (time.perf_counter()-start)*1000)
+        if self.frontmost() != front:
+            raise RuntimeError("Foreground app changed during perception; capture again")
+        return Observation(image, from_legacy(state), {"frontmost": front}, (time.perf_counter()-start)*1000)
 
     def execute(self, action: Action, before: Observation) -> Result:
         if action.kind == ActionKind.WAIT:
             time.sleep(action.seconds)
             return Result(True, "Wait completed", True)
         # Capture again just before dispatch; do not blindly act on stale screen state.
+        if self.cancel_check():
+            return Result(False, "Input cancelled before dispatch")
+        if before.metadata.get("frontmost") != self.frontmost():
+            return Result(False, "Foreground app differs from approved preview; no input sent")
         fresh = self.observe()
+        if before.metadata.get("frontmost") != fresh.metadata.get("frontmost"):
+            return Result(False, "Foreground app changed; no input sent")
         if screenshot_difference(before.image, fresh.image) > .006:
             return Result(False, "Desktop changed before dispatch; no input sent", retryable=True)
+        if self.cancel_check():
+            return Result(False, "Input cancelled before dispatch")
+        if self.frontmost() != before.metadata.get("frontmost"):
+            return Result(False, "Foreground app changed; no input sent")
         if action.kind in {ActionKind.MOVE, ActionKind.CLICK}:
             try:
                 old, new = before.target(action.target), fresh.target(action.target)
@@ -217,6 +243,10 @@ class NativeBackend:
             if screenshot_difference(before.image.crop(region), fresh.image.crop(region)) > .012:
                 return Result(False, "Target appearance changed; no input sent", retryable=True)
             x, y = screen_point(new, fresh.image.size, tuple(self.pg.size()))
+            if self.cancel_check():
+                return Result(False, "Input cancelled before dispatch")
+            if self.frontmost() != before.metadata.get("frontmost"):
+                return Result(False, "Foreground app changed; no input sent")
             if action.kind == ActionKind.MOVE:
                 self.pg.moveTo(x, y, duration=.3)
                 actual = self.pg.position()
@@ -227,7 +257,11 @@ class NativeBackend:
         if action.kind == ActionKind.TYPE:
             if not action.text.isascii():
                 return Result(False, "Native typing currently supports ASCII only")
-            self.pg.write(action.text, interval=.02)
+            # Recheck between short chunks so a stop/foreground switch limits partial input.
+            for i in range(0, len(action.text), 20):
+                if self.cancel_check() or self.frontmost() != before.metadata.get("frontmost"):
+                    return Result(False, "Typing interrupted; inspect the app for partial text")
+                self.pg.write(action.text[i:i+20], interval=.02)
             return Result(True, "Text dispatched; effect not independently verified")
         if action.kind == ActionKind.PRESS:
             self.pg.press(action.key)

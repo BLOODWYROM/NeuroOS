@@ -1,4 +1,4 @@
-"""A local-only simulator control center using the standard library."""
+"""A loopback-only simulator and opt-in real desktop control center."""
 from __future__ import annotations
 import io
 import json
@@ -34,6 +34,11 @@ class Controller:
             self.agent.observation.image.save(buffer, format="PNG")
             return buffer.getvalue()
 
+    def close(self):
+        with self.lock:
+            self.agent.stop()
+            self.memory.close()
+
     def command(self, path: str, data: dict):
         with self.lock:
             if path == "/api/start":
@@ -59,10 +64,10 @@ class Controller:
             return self.state()
 
 
-def make_server(port: int, memory_path: str):
+def make_server(port: int, memory_path: str, *, controller=None):
     if not 0 <= port <= 65535:
         raise ValueError("Invalid port")
-    controller = Controller(memory_path)
+    controller = controller or Controller(memory_path)
     token = secrets.token_urlsafe(32)
 
     class Handler(BaseHTTPRequestHandler):
@@ -77,6 +82,7 @@ def make_server(port: int, memory_path: str):
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Cross-Origin-Resource-Policy", "same-origin")
             self.send_header("Content-Security-Policy",
                              "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'")
             self.end_headers()
@@ -104,7 +110,10 @@ def make_server(port: int, memory_path: str):
             if path == "/api/state":
                 return self.json_response(controller.state())
             if path == "/api/screen":
-                return self.send(controller.screen(), content_type="image/png")
+                image = controller.screen()
+                if not image:
+                    return self.json_response({"error": "No captured preview"}, 404)
+                return self.send(image, content_type="image/png")
             self.json_response({"error": "Not found"}, 404)
 
         def do_POST(self):
@@ -130,10 +139,23 @@ def make_server(port: int, memory_path: str):
     return server, controller
 
 
-def serve(port: int, memory_path: str, *, open_browser: bool = True):
-    server, controller = make_server(port, memory_path)
+def serve(port: int, memory_path: str, *, open_browser: bool = True,
+          mode: str = "demo", model: str | None = None, vision: bool = False,
+          max_steps: int = 15, delay: float = 5.0):
+    controller = None
+    if mode == "desktop":
+        from .backends import NativeBackend
+        from .live import LiveController
+        from .planners import LocalModelPlanner, CommandPlanner
+        planner = LocalModelPlanner(model, vision=vision) if model else CommandPlanner()
+        if model:
+            planner.check_installed()
+        controller = LiveController(memory_path, NativeBackend(), planner, delay=delay, max_steps=max_steps)
+    server, controller = make_server(port, memory_path, controller=controller)
     url = f"http://127.0.0.1:{server.server_port}"
-    print(f"NeuroOS control center: {url}\nSimulator only. Press Ctrl+C to stop.")
+    print(f"NeuroOS control center: {url}")
+    print("REAL DESKTOP MODE: per-action approval. Close sensitive windows." if mode == "desktop" else "Simulator only.")
+    print("Press Ctrl+C to stop.")
     if open_browser:
         webbrowser.open(url)
     try:
@@ -141,6 +163,5 @@ def serve(port: int, memory_path: str, *, open_browser: bool = True):
     except KeyboardInterrupt:
         pass
     finally:
-        controller.agent.stop()
         server.server_close()
-        controller.memory.close()
+        controller.close()

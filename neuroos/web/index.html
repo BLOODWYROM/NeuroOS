@@ -11,24 +11,24 @@
 <body>
 <header class="topbar">
   <div class="brand"><div class="logo" aria-hidden="true"><span></span><span></span><span></span></div><div><strong>Neuro<span>OS</span></strong><small>Agent control center</small></div></div>
-  <div class="head-right"><span class="pill"><i></i> Local sandbox</span><span class="version">v1.0</span></div>
+  <div class="head-right"><span class="pill" id="modePill"><i></i> Local sandbox</span><span class="version">v1.1</span></div>
 </header>
 <main>
   <section class="intro">
-    <div><p class="eyebrow">AUTONOMOUS DESKTOP AGENT</p><h1>From intent to action.</h1><p>Watch the agent observe, plan, execute, and verify a goal in a safe virtual workspace.</p></div>
+    <div><p class="eyebrow">AUTONOMOUS DESKTOP AGENT</p><h1>From intent to action.</h1><p id="introDescription">Watch the agent observe, plan, execute, and verify a goal in a safe virtual workspace.</p></div>
     <div class="status" id="status" role="status" aria-live="polite">Idle</div>
   </section>
   <section class="stats" aria-label="Runtime metrics">
     <article><span>Agent steps</span><strong id="steps">0 <small>/ 15</small></strong></article>
     <article><span>Visual targets</span><strong id="targets">—</strong></article>
     <article><span>Perception latency</span><strong id="latency">—</strong></article>
-    <article><span>Verified sessions</span><strong id="completed">0</strong></article>
+    <article><span id="completedLabel">Verified sessions</span><strong id="completed">0</strong></article>
   </section>
   <div class="workgrid">
     <section class="card viewport">
-      <div class="card-heading"><div><h2>Desktop perception</h2><p>Live view of the virtual environment</p></div><label class="checkbox"><input id="overlay" type="checkbox" checked> Target boxes</label></div>
-      <div class="screen"><img id="screen" src="/api/screen" alt="Virtual desktop"><div id="boxes" aria-hidden="true"></div></div>
-      <div class="screen-footer"><span><i class="dot"></i> Primary display</span><span id="resolution">1000 × 620</span><span>Simulated input · no real OS control</span></div>
+      <div class="card-heading"><div><h2>Desktop perception</h2><p id="previewDescription">Live view of the virtual environment</p></div><label class="checkbox"><input id="overlay" type="checkbox" checked> Target boxes</label></div>
+      <div class="screen" id="screenFrame"><img id="screen" alt="Desktop preview" hidden><div id="emptyPreview" class="preview-empty"><strong>No capture yet</strong><span>Start a mission to see the current desktop.</span></div><div id="boxes" aria-hidden="true"></div></div>
+      <div class="screen-footer"><span><i class="dot"></i> Primary display</span><span id="resolution">1000 × 620</span><span id="displayMode">Simulated input · no real OS control</span></div>
       <div class="card-heading elements-heading"><div><h2>Recognized elements</h2><p>Current action candidates</p></div><span id="elementCount" class="muted">0 detected</span></div>
       <div id="elements" class="element-list"></div>
     </section>
@@ -37,20 +37,32 @@
         <div class="card-heading"><div><h2>Mission</h2><p>Choose an objective to give the planner.</p></div></div>
         <label for="goal">Goal</label>
         <textarea id="goal" maxlength="1100" rows="3" placeholder="Create a note: Ship NeuroOS" spellcheck="false">Create a note: NeuroOS is online</textarea>
-        <div class="examples" aria-label="Example goals">
+        <div class="examples" id="examples" aria-label="Example goals">
           <button class="sample" data-goal="Create a note: NeuroOS is online">Write note</button>
           <button class="sample" data-goal="Calculate 12 * 8 + 5">Calculate</button>
           <button class="sample" data-goal="Enable focus mode">Focus mode</button>
         </div>
+        <div id="liveInstructions" class="live-instructions" hidden>
+          <strong>Focus a harmless target app</strong>
+          <p>Close sensitive windows. After starting or approving, switch to the same target app before the countdown ends. Return here to review proposals.</p>
+        </div>
         <button id="start" class="primary">Start mission <span>→</span></button>
         <div class="step-buttons"><button id="step" disabled>Single step</button><button id="auto" disabled>Auto-run</button><button id="stop" class="danger" disabled>Stop</button></div>
         <p id="error" role="alert" class="error" hidden></p>
+        <div class="countdown" id="countdown" role="status" aria-live="polite" hidden><strong id="countdownNumber"></strong><span id="countdownText"></span></div>
+        <div class="notice" id="notice" role="status" hidden></div>
+      </section>
+      <section class="card approval" id="approval" hidden>
+        <div class="card-heading"><div><h2>Review next action</h2><p>Only the exact approved input will be dispatched.</p></div></div>
+        <div class="approval-kind" id="approvalKind"></div>
+        <dl><dt>Target app</dt><dd id="approvalApp"></dd><dt>Action details</dt><dd id="approvalDetails"></dd><dt>Planner explanation</dt><dd id="approvalReason"></dd></dl>
+        <div class="approval-buttons"><button id="approve" class="primary">Approve and switch app</button><button id="deny" class="danger">Decline</button></div>
       </section>
       <section class="card pipeline">
         <div class="card-heading"><div><h2>Execution loop</h2><p id="planner">Deterministic baseline</p></div></div>
         <ol><li id="phase-observe"><b></b><span>Observe<small>Capture desktop and targets</small></span></li><li id="phase-plan"><b></b><span>Plan<small>Choose one action</small></span></li><li id="phase-act"><b></b><span>Act<small>Validate and dispatch</small></span></li><li id="phase-verify"><b></b><span>Verify<small>Check the resulting state</small></span></li></ol>
       </section>
-      <section class="card safety"><div><h2>Safety controls</h2><p>Sandbox execution only. No real desktop access, credentials, or external requests.</p></div><button id="reset" class="subtle">Reset sandbox</button></section>
+      <section class="card safety"><div><h2>Safety controls</h2><p id="safetyCopy">Sandbox execution only. No real desktop access, credentials, or external requests.</p></div><button id="reset" class="subtle">Reset sandbox</button></section>
     </aside>
   </div>
   <div class="bottomgrid">
@@ -58,6 +70,6 @@
     <section class="card"><div class="card-heading"><div><h2>Session memory</h2><p>Local SQLite audit history</p></div></div><div id="history" class="history"><p class="muted empty">No sessions yet.</p></div></section>
   </div>
 </main>
-<footer>NeuroOS v1.0 <span>Local-first AI agent research project</span></footer>
+<footer>NeuroOS v1.1 <span>Local-first AI agent research project</span></footer>
 </body>
 </html>

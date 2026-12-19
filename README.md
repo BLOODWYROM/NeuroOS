@@ -56,12 +56,26 @@ flowchart LR
 | Verification | Sandbox goal/state checks, native pointer checks, fresh observation, stale-target detection |
 | Safety | Strict schemas, action and recovery budgets, per-action approval for live input, PyAutoGUI failsafe, no shell execution tool |
 | Memory | Local SQLite outcomes, session trace metadata and prior-run statistics; no persisted screenshots, goals or typed content |
-| Dashboard | Responsive loopback-only web interface; no cloud services or real desktop access |
+| Dashboard | Responsive loopback-only web interface; simulator by default, optional supervised desktop mode |
 | Evaluation | Headless unit/integration tests, deterministic workload benchmark and multi-version CI |
 
-## Native macOS mode (experimental)
+## Real macOS dashboard (supervised, experimental)
 
-Read [macOS setup and safety](docs/macos.md) first. Native mode is opt-in; it requires Screen Recording and Accessibility permissions, Tesseract and the optional desktop dependencies. Native execution always asks you to approve each input action. Use a non-sensitive test window, not an account or terminal containing private information.
+Read [macOS setup and safety](docs/macos.md) first. Native mode is opt-in and requires Screen Recording and Accessibility permissions, Tesseract and optional desktop dependencies. It never captures merely because the dashboard opens or polls.
+
+```bash
+brew install tesseract
+python -m pip install -r requirements-desktop.txt
+python -m neuroos doctor
+python -m neuroos doctor --capture
+python -m neuroos dashboard --mode desktop --port 8766
+```
+
+Start with a blank TextEdit document. Enter `type Hello NeuroOS` as the dashboard goal, start the mission, switch to TextEdit within the countdown and focus the blank document. Wait for the approval proposal, return to the dashboard, review the exact text and target application, then approve and return to the same document. The app and visual state are rechecked before dispatch. Select **Clear preview / reset** to clear the in-memory screenshot. No screenshot or typed text is written to the audit database.
+
+Use a non-sensitive test window and confirm each action. The dashboard is loopback-only (any trusted local process on the same computer can access it), not intended for a public network. A stop prevents new input; it cannot undo already-dispatched actions.
+
+### Alternative terminal interface
 
 ```bash
 brew install tesseract
@@ -75,7 +89,16 @@ The visual command baseline recognizes `move to LABEL`, `click LABEL`, `type TEX
 
 ### Optional local AI reasoning
 
-Start a local Ollama server and download a model that fits your available RAM. Replace `YOUR_LOCAL_MODEL` with an installed model name.
+Start a local-only Ollama server and download a small model that fits your available RAM. Follow [Ollama's local-only configuration](https://docs.ollama.com/faq) and quit any other running Ollama server before starting `OLLAMA_NO_CLOUD=1 ollama serve`. Replace `YOUR_LOCAL_MODEL` with an installed local model name.
+
+```bash
+# In a separate terminal, after starting local-only Ollama:
+ollama pull qwen2.5:3b
+python -m neuroos doctor --model qwen2.5:3b
+python -m neuroos dashboard --mode desktop --model qwen2.5:3b --port 8766
+```
+
+The local model is optional; start with command mode to verify permissions and input first. On an 8 GB Mac, a compact text model using OCR is a more conservative starting point than a vision model.
 
 ```bash
 python -m neuroos run "Open the visible note editor and type Hello NeuroOS" \
@@ -97,7 +120,7 @@ See [validation and benchmark results](docs/evaluation.md) for the measured sand
 
 ```text
 neuroos/             # v1 agent runtime, schemas, policy, planners, backends
-  web/               # Local simulator dashboard (HTML/CSS/JS)
+  web/               # Local simulator and real desktop dashboard (HTML/CSS/JS)
   benchmark.py       # Repeatable performance evaluation
 neuroos_tests/        # Headless runtime and HTTP integration tests
 perception/          # Original Day 1–4 CV, OCR and GUI detection
@@ -112,7 +135,7 @@ The earlier Day 1–5 prototypes are retained for historical context. Use `pytho
 ## Limitations and next research milestones
 
 - Simulator signals are synthetic, not computer-vision inference. Real OCR and GUI fusion use the native adapter.
-- Native macOS input, Tesseract and Ollama need local hardware validation; no native/real-model benchmarks are claimed.
+- Native macOS input, screen permissions, Tesseract and Ollama need local hardware validation; no native/real-model benchmarks are claimed. Real-mode controller tests use a mocked Mac.
 - Visual target identification is heuristic; a screen change or ambiguous label may stop the agent. Native typing is ASCII-only and primary-display-only.
 - Live actions require human approval; there is no unattended agent, credential access, shell tool or file deletion tool. Visual guards are best-effort, not comprehensive security guarantees.
 - Memory is structured outcome retrieval, not semantic/vector RAG. A learned GUI detector, multimodal policy training and cross-application benchmark remain future research.

@@ -2,6 +2,7 @@
 const $ = id => document.getElementById(id);
 const token = document.querySelector('meta[name="neuroos-token"]').content;
 let current = null, runningAuto = false, busy = false, frame = 0, generation = 0;
+let configured = false, lastRevision = null, requestSeq = 0, polling = false;
 const statusLabels = {idle:"Idle",running:"Running",completed:"Verified complete",reported_done:"Reported done",failed:"Failed",stopped:"Stopped",awaiting_approval:"Approval needed"};
 function item(tag, className, value) {
   const node=document.createElement(tag);
@@ -10,40 +11,93 @@ function item(tag, className, value) {
   return node;
 }
 function showError(message) { $("error").hidden=!message; $("error").textContent=message||""; }
+function configure(state) {
+  if(configured)return;
+  configured=true;
+  if(!state.live)return;
+  $("modePill").textContent="● Real macOS";
+  $("modePill").classList.add("mode-live");
+  $("introDescription").textContent="Supervised real desktop control. Review each proposed physical input before it is sent.";
+  $("previewDescription").textContent="Most recent captured screen (not a continuously streaming feed)";
+  $("displayMode").textContent="Real input · explicit approval";
+  $("completedLabel").textContent="Reported desktop completions";
+  $("goal").value="move to Settings";
+  $("goal").placeholder="Enter a visual command or AI goal";
+  $("examples").hidden=true;
+  $("liveInstructions").hidden=false;
+  $("step").hidden=true;
+  $("auto").hidden=true;
+  $("stop").parentElement.classList.add("live-controls");
+  $("safetyCopy").textContent="Per-action approval, foreground-app checks and fresh screen validation. Close confidential windows. Stop prevents new input; already-dispatched input cannot be undone.";
+  $("reset").textContent="Clear preview / reset";
+}
 function controls() {
-  const active=current?.status==="running";
+  const live=current?.live;
+  const active=current?.status==="running"||current?.status==="awaiting_approval"||Boolean(live?.busy);
   $("start").disabled=busy||active;
   $("goal").disabled=active||busy;
   $("step").disabled=busy||!active||runningAuto;
   $("auto").disabled=busy||!active;
   $("auto").textContent=runningAuto?"Pause":"Auto-run";
-  $("stop").disabled=!active;
-  $("reset").disabled=busy;
+  $("stop").disabled=!active||Boolean(live?.cancel_requested);
+  $("reset").disabled=busy||Boolean(live?.busy);
+  $("approve").disabled=busy||Boolean(live?.busy)||!live?.approval_id;
+  $("deny").disabled=$("approve").disabled;
   document.querySelectorAll(".sample").forEach(b=>b.disabled=active||busy);
 }
 function drawBoxes() {
   $("boxes").replaceChildren();
-  if(!$("overlay").checked||!current?.image_size)return;
+  if(!$("overlay").checked||!current?.image_size||current.live&&!current.live.preview_available)return;
   const [w,h]=current.image_size;
   current.elements.forEach((element,index)=>{
+    const box=item("div","targetbox"+(element.id===current.pending?.target?" proposed":""));
     const [x,y,ew,eh]=element.bbox;
-    const box=item("div","targetbox");
     Object.assign(box.style,{left:x/w*100+"%",top:y/h*100+"%",width:ew/w*100+"%",height:eh/h*100+"%"});
     box.append(item("span","",index+1)); $("boxes").append(box);
   });
 }
+function renderLive(state) {
+  const live=state.live;
+  if(!live)return;
+  $("countdown").hidden=!live.busy;
+  if(live.busy){
+    $("countdownNumber").textContent=live.countdown>0?live.countdown+"s":"…";
+    $("countdownText").textContent=live.cancel_requested?"Stopping after any in-progress input.":live.countdown>0?
+      (live.phase==="capture"?"Switch to your target app now.":"Return to the exact approved app and screen now."):"Observing and processing. Wait for a new proposal.";
+  }
+  $("approval").hidden=state.status!=="awaiting_approval"||!state.pending;
+  if(state.pending){
+    $("approvalKind").textContent=state.pending.kind;
+    $("approvalApp").textContent=state.foreground_app||"Unknown";
+    $("approvalDetails").textContent=state.pending.visible_label||state.pending.text||state.pending.key||state.pending.target||"No input text";
+    $("approvalReason").textContent=state.pending.reason||"Inspect the proposed action";
+  }
+  $("notice").hidden=!live.notice;
+  $("notice").textContent=live.notice||"";
+}
 function render(state) {
-  current=state;
-  $("status").textContent=statusLabels[state.status]||state.status;
-  $("status").className="status "+state.status;
+  const unchanged=state.live && current?.live && state.live.preview_revision===lastRevision;
+  current=state; configure(state);
+  $("status").textContent=state.live?.busy?"Processing":statusLabels[state.status]||state.status;
+  $("status").className="status "+(state.live?.busy?"running":state.status);
+  if(unchanged){renderLive(state);controls();return;}
   $("steps").replaceChildren(document.createTextNode(state.steps+" "),item("small","", "/ "+state.max_steps));
   $("targets").textContent=state.elements.length;
   $("latency").textContent=state.perception_ms+" ms";
-  $("completed").textContent=state.memory.statuses.completed||0;
+  $("completed").textContent=state.memory.statuses[state.live?"reported_done":"completed"]||0;
   $("planner").textContent=state.planner;
   $("elementCount").textContent=state.elements.length+" detected";
   $("resolution").textContent=state.image_size?.join(" × ")||"—";
-  $("screen").src="/api/screen?frame="+(++frame);
+  const available=state.live?state.live.preview_available:Boolean(state.image_size);
+  $("emptyPreview").hidden=available;
+  $("screen").hidden=!available;
+  if(available && (!state.live||state.live.preview_revision!==lastRevision)){
+    $("screen").src="/api/screen?frame="+(++frame);
+    if(state.image_size)$("screenFrame").style.aspectRatio=state.image_size[0]+" / "+state.image_size[1];
+  }else if(!available){
+    $("screen").removeAttribute("src");
+  }
+  lastRevision=state.live?.preview_revision;
   drawBoxes();
   $("elements").replaceChildren(...state.elements.map((e,i)=>{
     const node=item("div","element");node.append(item("code","",String(i+1).padStart(2,"0")),item("span","",e.label),item("small","",e.kind));return node;
@@ -63,11 +117,11 @@ function render(state) {
   const active=state.status!=="idle";
   ["observe","plan","act","verify"].forEach((phase,i)=>$("phase-"+phase).classList.toggle("active", active&&[true,state.steps>0,state.timeline.some(e=>e.outcome==="success"),state.status==="completed"][i]));
   if(state.status!=="running")runningAuto=false;
-  controls();
+  renderLive(state);controls();
 }
 async function command(path,data={}) {
   if(busy)return;
-  busy=true; showError(""); controls();
+  busy=true; requestSeq++; showError(""); controls();
   try{
     const r=await fetch("/api/"+path,{method:"POST",headers:{"Content-Type":"application/json","X-NeuroOS-Token":token},body:JSON.stringify(data)});
     const answer=await r.json();
@@ -81,11 +135,24 @@ async function autoLoop(epoch){
   await command("step");
   if(epoch===generation&&runningAuto&&current?.status==="running")setTimeout(()=>autoLoop(epoch),550);
 }
+async function poll(){
+  if(polling||busy)return;
+  polling=true;const seq=requestSeq;
+  try{
+    const r=await fetch("/api/state",{cache:"no-store"});
+    if(!r.ok)throw Error("State request failed");
+    const state=await r.json();
+    if(seq===requestSeq&&!busy)render(state);
+  }catch(err){showError(err.message);}
+  finally{polling=false;}
+}
 $("start").addEventListener("click",()=>command("start",{goal:$("goal").value}));
 $("step").addEventListener("click",()=>command("step"));
 $("auto").addEventListener("click",()=>{runningAuto=!runningAuto;generation++;controls();if(runningAuto)autoLoop(generation);});
 $("stop").addEventListener("click",async()=>{runningAuto=false;generation++;controls();while(busy)await new Promise(r=>setTimeout(r,30));await command("stop");});
 $("reset").addEventListener("click",()=>{runningAuto=false;generation++;command("reset");});
+$("approve").addEventListener("click",()=>command("approve",{approval_id:current.live.approval_id,allowed:true}));
+$("deny").addEventListener("click",()=>command("approve",{approval_id:current.live.approval_id,allowed:false}));
 $("overlay").addEventListener("change",drawBoxes);
 document.querySelectorAll(".sample").forEach(b=>b.addEventListener("click",()=>{$("goal").value=b.dataset.goal;}));
-fetch("/api/state").then(r=>r.json()).then(render).catch(err=>showError(err.message));
+poll().then(()=>{if(current?.live)setInterval(poll,500);});
