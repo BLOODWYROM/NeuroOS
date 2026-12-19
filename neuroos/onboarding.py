@@ -152,6 +152,7 @@ def launch(port=8767):
     with local_service():
         ensure_model()
         from .server import serve
+        from .menubar import workspace_id
         # Optional permission is checked at actual dispatch by the native adapter.
         serve(port,"memory/neuroos.sqlite3",mode="desktop",model=config["model"],auto_plan=config["auto_plan"],
-              native_agent=config["native_agent"] and sys.platform=="darwin",personal_whatsapp=config["personal_whatsapp"],allow_preview=config["screen_preview"])
+              native_agent=config["native_agent"] and sys.platform=="darwin",personal_whatsapp=config["personal_whatsapp"],allow_preview=config["screen_preview"],launcher_id=workspace_id())

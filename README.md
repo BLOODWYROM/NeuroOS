@@ -21,6 +21,16 @@ npx vercel deploy --prod
 
 See [Vercel deployment instructions](docs/vercel.md) for more detail.
 
+## NeuroOS v2.8 — native macOS menu bar
+
+From your existing project directory and activated virtual environment, run
+`python -m pip install 'pyobjc-framework-Cocoa>=10'` and
+`python -m neuroos menubar`. A native waveform status item opens the assistant
+with one click, reusing its saved accounts and settings. Right-click to quit
+the icon; the dashboard remains a separate local process. See the
+[menu bar setup guide](docs/menu-bar.md) for optional login startup, placement
+and troubleshooting. The companion has no always-on microphone.
+
 ## NeuroOS v2.7 — one command across apps
 
 Try `In Notes: create a note and write Study AI then in Calendar: show this week`

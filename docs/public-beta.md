@@ -24,6 +24,12 @@ python -m neuroos launch
 
 Setup offers Accessibility (recommended for actual control inside supported apps), optional screen recording, optional personal WhatsApp linking, and automatic routine plans. macOS itself grants Accessibility and Screen & System Audio Recording: check **System Settings → Privacy & Security**, enable the Terminal/host running NeuroOS, and relaunch it if requested. Simply opening an app does not require Accessibility or screen recording. Microphone permission is handled by your browser when you enable voice. Run setup again to change choices; revoke macOS permissions in System Settings at any time. The launcher starts a loopback Ollama service only if one is not already running and stops only the service it started.
 
+## Optional menu bar launcher
+
+After setup, install the native status-bar companion with
+`python -m neuroos menubar` from the existing installation directory.
+See [menu bar setup](menu-bar.md).
+
 ## Native Mac applications
 
 Try these typed or spoken requests:

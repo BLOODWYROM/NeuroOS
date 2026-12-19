@@ -87,6 +87,12 @@ def main(argv=None) -> int:
     sub.add_parser("setup",help="Configure this device and request optional permissions")
     launch=sub.add_parser("launch",help="Launch using per-device settings; first run opens onboarding")
     launch.add_argument("--port",type=int,default=8767)
+    menubar=sub.add_parser("menubar",help="Install and open the macOS menu bar companion")
+    menubar.add_argument("--port",type=int,default=8767)
+    menubar_mode=menubar.add_mutually_exclusive_group()
+    menubar_mode.add_argument("--run",action="store_true",help=argparse.SUPPRESS)
+    menubar_mode.add_argument("--open-dashboard",action="store_true",help=argparse.SUPPRESS)
+    menubar.add_argument("--launcher",help=argparse.SUPPRESS)
     sub.add_parser("whatsapp-login",help="Link your own WhatsApp account in a dedicated Chrome profile")
     for name in ("link-chat","unlink-chat"):
         chat=sub.add_parser(name,help="Set up or remove a local messaging shortcut")
@@ -108,6 +114,18 @@ def main(argv=None) -> int:
         if args.command == "setup":
             from .onboarding import configure
             configure()
+            return 0
+        if args.command == "menubar":
+            from pathlib import Path
+            from . import menubar
+            if args.run:
+                if not args.launcher:
+                    raise ValueError("Menu bar launcher path required")
+                menubar.run_menu(args.port,Path(args.launcher))
+            elif args.open_dashboard:
+                menubar.open_dashboard(args.port)
+            else:
+                menubar.install(args.port)
             return 0
         if args.command == "launch":
             from .onboarding import launch
