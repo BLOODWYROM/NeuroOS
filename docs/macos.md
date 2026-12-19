@@ -15,7 +15,7 @@ python -m neuroos doctor
 
 Grant **only your terminal application** the macOS permissions needed for Screen Recording and Accessibility, under System Settings → Privacy & Security. Restart the terminal if required. Avoid granting permissions to unrelated applications.
 
-## Automatic missions (v1.4.1)
+## Automatic missions (v1.5)
 
 Running the desktop dashboard without `--supervised` enables automatic missions. Screen Recording and Accessibility are not required at startup in v1.4.1; missing access disables only the corresponding feature. Calculator returns an internally evaluated answer without keyboard input if Accessibility is unavailable. Visual previews are not captured without confirmed Screen Recording access. The supervised mode and its permission checks are unchanged:
 
@@ -45,6 +45,10 @@ Say "Open YouTube", "Open Spotify", "Open Xcode", "Go to example dot com", "Sear
 With the local Ollama model running, ask a normal question or request a greeting (e.g. "Give my sister best wishes"). NeuroOS answers in the result panel and, by default, reads responses to voice commands aloud using the browser's speech synthesizer. Uncheck **Speak replies to voice commands** to mute. Browser audio may be unavailable; use **Read aloud** or read the visible response. The last six exchanges are temporary conversation memory (the latest three are offered to the model, with bounded context). Clear session & chat resets that memory. Conversational replies cannot execute actions, access personal files, send messages or retrieve live facts.
 
 Say "Open YouTube, GitHub and LinkedIn in Chrome" to send up to eight websites/apps in one mission. Website URLs are validated and passed together to the browser; the browser decides whether to open them in tabs or windows, and the agent reports dispatch rather than page load. A compound command that mixes website launches with unsupported system actions is rejected before execution.
+
+## Website name discovery
+
+Say "Open Amazon", "Open website Khan Academy", "Open Stack Overflow in Chrome", or a full HTTPS address. NeuroOS resolves installed application names first for ambiguous requests and finds unfamiliar website names through Wikidata when a unique directory match exists. Only the site name is sent to the public directory. If a lookup fails or is ambiguous, it opens a search page instead of selecting a guessed destination. Confirm the domain before entering sensitive information. Amazon defaults to the India storefront; say "Open Amazon dot com" for the US site.
 
 ## Supervised GUI mode
 

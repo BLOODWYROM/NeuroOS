@@ -56,7 +56,7 @@ class MissionParsingTests(unittest.TestCase):
             ("Open https://example.org/docs?x=1", Mission("website", "https://example.org/docs?x=1")),
             ("Open Terminal", Mission("open", app="terminal")),
             ("Open app Xcode", Mission("open_named", app="Xcode")),
-            ("Open Notion", Mission("open_named", app="Notion")),
+            ("Open Notion", Mission("resolve_target", content="Notion")),
             ("Search YouTube for Python tutorials", Mission("website","https://www.youtube.com/results?search_query=Python+tutorials")),
             ("Search the web for AI internships in India.", Mission("website","https://www.google.com/search?q=AI+internships+in+India")),
             ("Calculate 12 times 8 plus 5.", Mission("calculate","12*8+5","calculator")),

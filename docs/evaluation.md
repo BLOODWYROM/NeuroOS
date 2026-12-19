@@ -52,3 +52,7 @@ Headless tests cover question/command routing, genuine reply generation with moc
 ## v1.4.1 permission-aware startup
 
 Mocked macOS tests verify automatic startup with denied or unknown permissions, question and website dispatch without screen capture, arithmetic without synthetic input, and unchanged supervised permission checks. The real macOS permission state must still be tested locally.
+
+## v1.5 website discovery
+
+Tests cover exact directory label and official-site extraction, rank selection, unsafe/malformed/ambiguous URLs, timeouts, cancellation, fixed HTTPS endpoint, search fallback, native installed-app priority, explicit browser selection, and grouping dynamically resolved sites. Directory responses and native launches are mocked; live lookups and browser behavior require Mac validation.

@@ -17,6 +17,7 @@ from urllib.parse import quote_plus, urlsplit, urlunsplit
 
 from .backends import evaluate
 from .planners import LocalModelPlanner
+from .sites import resolve_site
 
 
 # Common aliases use stable bundle identifiers; other installed apps use a validated name.
@@ -63,6 +64,11 @@ WEBSITES = {
     "reddit": "https://www.reddit.com/",
     "instagram": "https://www.instagram.com/",
     "wikipedia": "https://www.wikipedia.org/",
+    "amazon": "https://www.amazon.in/",
+    "amazon india": "https://www.amazon.in/",
+    "amazon usa": "https://www.amazon.com/",
+    "flipkart": "https://www.flipkart.com/",
+    "spotify": "https://open.spotify.com/",
 }
 
 
@@ -108,6 +114,11 @@ class Cancelled(RuntimeError):
     pass
 
 
+class AppLaunchRejected(ValueError):
+    """The native app-name launch was rejected before any confirmed foreground action."""
+    pass
+
+
 @dataclass(frozen=True)
 class Mission:
     kind: str
@@ -115,6 +126,8 @@ class Mission:
     app: str = ""
     actions: tuple[Mission, ...] = ()
     history: tuple[tuple[str, str], ...] = ()
+    source: str = ""
+    label: str = ""
 
 
 BROWSERS = {"chrome": "com.google.Chrome", "google chrome": "com.google.Chrome",
@@ -125,33 +138,45 @@ MAX_LAUNCHES = 8
 ACTION_PREFIX = re.compile(r"^(?:delete|remove|erase|run|execute|send|email|message|click|press|type|enter|change|disable|enable|install|uninstall|buy|purchase|download|upload|move|rename|edit|close|log in|sign in|tell|explain|write|create|calculate|search|play)\b", re.I)
 
 
-def single_launch(target: str) -> Mission:
+def single_launch(target: str, browser: str = "", force_web: bool = False) -> Mission:
     target = target.strip()
     if not target:
         raise ValueError("Name the app or website you want to open")
-    explicit_app = re.match(r"^(?:the )?app\s+(.+)$", target, re.I)
+    explicit_app = re.match(r"^(?:the )?(?:mac )?app\s+(.+)$", target, re.I)
+    explicit_website = re.match(r"^(?:the )?(?:official )?(?:website|site)\s+(?:(?:for|of)\s+)?(.+)$", target, re.I)
+    if not explicit_website:
+        explicit_website = re.fullmatch(r"(?:the )?(.+?)(?:['’]s)?\s+(?:official )?(?:website|site)",target,re.I)
     if explicit_app:
+        if force_web or browser:
+            raise ValueError("A browser tab needs a website, not a Mac app")
         target = explicit_app.group(1)
-    if target.casefold() in APPS:
-        return Mission("open", app=target.casefold())
-    if explicit_app:
-        return Mission("open_named", app=app_name(target))
-    explicit_website = re.match(r"^(?:the )?website\s+(.+)$", target, re.I)
+        if target.casefold() in APPS:
+            return Mission("open",app=target.casefold())
+        return Mission("open_named",app=app_name(target))
     if explicit_website:
         target = explicit_website.group(1)
+        force_web = True
+    force_web = force_web or bool(browser)
+    # App aliases have precedence only when the user didn't request a website.
+    if not force_web and target.casefold() in APPS:
+        return Mission("open",app=target.casefold())
     address = website_url(target)
     if address:
-        return Mission("website", address)
-    if explicit_website:
-        raise ValueError("Say a website name or its full HTTPS address")
+        return Mission("website",address,browser)
+    if force_web and not explicit_website and target.casefold() in APPS:
+        raise ValueError("A browser tab needs a website, not a Mac app; specify its website address")
     if ACTION_PREFIX.match(target):
         raise ValueError("Only app and website names are supported in an open mission")
-    return Mission("open_named", app=app_name(target))
+    name=app_name(target)
+    if force_web:
+        return Mission("resolve_website",name,browser)
+    return Mission("resolve_target",name)
 
 
 def launch_mission(raw: str) -> Mission:
     """Validate the whole launch list before allowing any native action."""
     target = re.sub(r"\s+(?:for me|please)$", "", raw.strip(), flags=re.I)
+    force_web = bool(re.search(r"\b(?:tabs?)\b", target, re.I))
     browser = ""
     choice = re.search(r"\s+(?:in|using|on)\s+(?:google chrome|chrome|safari|firefox|microsoft edge|edge)(?:\s+tabs?)?$", target, re.I)
     if choice:
@@ -192,11 +217,7 @@ def launch_mission(raw: str) -> Mission:
     for part in parts:
         part = re.sub(r"^(?:(?:and|then)\s+)?(?:(?:open up|open|launch|start|go to|take me to)\s+)?", "", part.strip(), flags=re.I)
         part = re.sub(r"^open up\s+", "", part, flags=re.I).strip()
-        action = single_launch(part)
-        if browser and action.kind != "website":
-            raise ValueError("Browser-specific tab requests need website names or HTTPS URLs")
-        if browser:
-            action = Mission("website", action.content, browser)
+        action = single_launch(part,browser,force_web)
         actions.append(action)
     return actions[0] if len(actions) == 1 else Mission("launch_batch", actions=tuple(actions))
 
@@ -207,7 +228,7 @@ def parse_mission(goal: str) -> Mission:
     if not 1 <= len(goal) <= 1100:
         raise ValueError("Enter a goal of 1–1100 characters")
     # Natural spoken courtesy words are stripped only from command prefixes.
-    goal = re.sub(r"^(?:(?:hey neuro\s*os|hey neuro|neuro\s*os)[, ]+)?(?:(?:please|can you|could you|would you)\s+)*", "", goal, flags=re.I)
+    goal = re.sub(r"^(?:(?:hey neuro\s*os|hey neuro|neuro\s*os)[, ]+)?(?:(?:please|can you|could you|would you|i want you to|i would like you to|i[’']d like you to)\s+)*", "", goal, flags=re.I)
     goal = re.sub(r"^(?:open up|go to|take me to)\s+", "open ", goal, flags=re.I)
     calc = re.fullmatch(r"(?:open calculator and (?:calculate|compute)|calculate|compute|solve)\s*[: ]\s*(.+)", goal, re.I)
     if calc:
@@ -295,6 +316,18 @@ class MacTools:
             time.sleep(.15)
         raise NotForeground(f"{name} was launched but did not become foreground; inspect your Mac")
 
+    def installed_app(self, name: str) -> bool | None:
+        """Best-effort, read-only macOS name lookup. None means unknown."""
+        name=app_name(name)
+        workspace=getattr(self.backend,"workspace",None)
+        lookup=getattr(workspace,"fullPathForApplication_",None)
+        if not callable(lookup):
+            return None
+        try:
+            return bool(lookup(name))
+        except Exception:
+            return None
+
     def open_named(self, name: str, cancelled: Callable[[], bool]) -> dict:
         self._check(cancelled)
         name = app_name(name)
@@ -303,7 +336,7 @@ class MacTools:
         try:
             subprocess.run(["/usr/bin/open", "-a", name], check=True, timeout=12, capture_output=True)
         except subprocess.CalledProcessError as exc:
-            raise ValueError(f"Could not open {name}. Check the installed app name.") from exc
+            raise AppLaunchRejected(f"Could not open {name}. Check the installed app name.") from exc
         end = time.monotonic() + 5
         expected = name.removesuffix(".app").casefold()
         while time.monotonic() < end:
@@ -462,9 +495,36 @@ class MissionExecutor:
                 raise RuntimeError("The model repeated the request instead of answering. Try rephrasing.")
         return reply
 
+    def discover_website(self, name: str, browser: str, cancelled, progress) -> Mission:
+        if cancelled():
+            raise Cancelled("Stopped before website lookup")
+        progress("resolve","running",f"Looking up website: {name}")
+        resolution=resolve_site(name,website_url,cancelled)
+        if cancelled():
+            raise Cancelled("Stopped before opening lookup result")
+        if resolution.source=="wikidata":
+            progress("resolve","success",f"Directory-listed website: {resolution.url}")
+        else:
+            progress("resolve","reported_done",f"No unique directory match; opening search results for {name}")
+        return Mission("website",resolution.url,browser,source=resolution.source,label=resolution.label)
+
+    def resolve_launch(self, mission: Mission, cancelled, progress) -> Mission:
+        if mission.kind not in {"resolve_target","resolve_website"}:
+            return mission
+        name=app_name(mission.content)
+        if mission.kind=="resolve_target":
+            installed=self.tools.installed_app(name)
+            if installed is True:
+                return Mission("open_named",app=name)
+            if installed is None:
+                # Older macOS/PyObjC bridges may not expose the lookup method.
+                # Try a named native launch, but allow browser fallback if rejected.
+                return Mission("open_named",app=name,source="fallback")
+        return self.discover_website(name,mission.app,cancelled,progress)
+
     def launch_batch(self, mission: Mission, cancelled, progress) -> dict:
         actions = mission.actions
-        if not 2 <= len(actions) <= MAX_LAUNCHES or any(a.kind not in {"website", "open", "open_named"} for a in actions):
+        if not 2 <= len(actions) <= MAX_LAUNCHES or any(a.kind not in {"website", "open", "open_named", "resolve_target","resolve_website"} for a in actions):
             raise ValueError("Invalid batch of app and website launches")
         # Revalidate every entry before making any changes.
         for action in actions:
@@ -474,6 +534,12 @@ class MissionExecutor:
                 raise ValueError("Invalid app alias in batch")
             if action.kind == "open_named":
                 app_name(action.app)
+            if action.kind in {"resolve_target","resolve_website"}:
+                app_name(action.content)
+                if action.app and action.app not in BROWSERS.values():
+                    raise ValueError("Invalid browser")
+        # Resolve names before dispatch, so newly discovered sites can share a browser call.
+        actions=tuple(self.resolve_launch(a,cancelled,progress) for a in actions)
         outcomes = []
         i = 0
         while i < len(actions):
@@ -481,22 +547,22 @@ class MissionExecutor:
                 break
             action = actions[i]
             if action.kind == "website":
-                group = [action.content]
+                group = [action]
                 i += 1
                 while i < len(actions) and actions[i].kind == "website" and actions[i].app == action.app:
-                    group.append(actions[i].content)
+                    group.append(actions[i])
                     i += 1
                 try:
-                    self.tools.open_websites(tuple(group), cancelled, action.app)
-                    for url in group:
-                        outcomes.append({"target":url,"status":"dispatched"})
-                        progress("open","success",f"Browser launch requested: {url}")
+                    self.tools.open_websites(tuple(x.content for x in group), cancelled, action.app)
+                    for entry in group:
+                        outcomes.append({"target":entry.content,"status":"search results" if entry.source=="search" else "dispatched"})
+                        progress("open","success",f"Browser launch requested: {entry.content}")
                 except Cancelled:
                     break
                 except (OSError, subprocess.SubprocessError, ValueError) as exc:
-                    for url in group:
-                        outcomes.append({"target":url,"status":"unconfirmed"})
-                        progress("open","failed",f"Browser launch could not be confirmed: {url}")
+                    for entry in group:
+                        outcomes.append({"target":entry.content,"status":"unconfirmed"})
+                        progress("open","failed",f"Browser launch could not be confirmed: {entry.content}")
                 continue
             i += 1
             name = APPS[action.app][0] if action.kind == "open" else action.app
@@ -507,6 +573,21 @@ class MissionExecutor:
                     self.tools.open_named(action.app, cancelled)
                 outcomes.append({"target":name,"status":"opened"})
                 progress("open","success",f"Opened {name}")
+            except AppLaunchRejected:
+                if action.source == "fallback":
+                    try:
+                        resolved=self.discover_website(name,"",cancelled,progress)
+                        self.tools.open_website(resolved.content,cancelled)
+                        outcomes.append({"target":resolved.content,"status":"search results" if resolved.source=="search" else "dispatched"})
+                        progress("open","success",f"Browser launch requested: {resolved.content}")
+                    except Cancelled:
+                        break
+                    except (OSError,subprocess.SubprocessError,ValueError,RuntimeError):
+                        outcomes.append({"target":name,"status":"unconfirmed"})
+                        progress("open","failed",f"Launch could not be confirmed: {name}")
+                else:
+                    outcomes.append({"target":name,"status":"unconfirmed"})
+                    progress("open","failed",f"Launch could not be confirmed: {name}")
             except NotForeground:
                 outcomes.append({"target":name,"status":"dispatched"})
                 progress("open","success",f"Launch accepted: {name}; foreground not verified")
@@ -515,7 +596,7 @@ class MissionExecutor:
             except (OSError, subprocess.SubprocessError, ValueError, RuntimeError):
                 outcomes.append({"target":name,"status":"unconfirmed"})
                 progress("open","failed",f"Launch could not be confirmed: {name}")
-        success = sum(x["status"] in {"opened","dispatched"} for x in outcomes)
+        success = sum(x["status"] in {"opened","dispatched","search results"} for x in outcomes)
         stopped = cancelled()
         status = "stopped" if stopped else ("reported_done" if success else "failed")
         return {"summary":f"{'Stopped: ' if stopped else ''}{success} of {len(actions)} launches accepted",
@@ -535,6 +616,7 @@ class MissionExecutor:
         progress("plan", "success", f"Intent: desktop task · {mission.kind}")
         if mission.kind == "launch_batch":
             return self.launch_batch(mission, cancelled, progress)
+        mission=self.resolve_launch(mission,cancelled,progress)
         if mission.kind == "open":
             try:
                 front = self.tools.open_app(mission.app, cancelled)
@@ -547,6 +629,11 @@ class MissionExecutor:
         if mission.kind == "open_named":
             try:
                 front = self.tools.open_named(mission.app, cancelled)
+            except AppLaunchRejected:
+                if mission.source != "fallback":
+                    raise
+                resolved=self.discover_website(mission.app,"",cancelled,progress)
+                return self.execute(resolved,cancelled,progress)
             except NotForeground as exc:
                 progress("open", "reported_done", str(exc))
                 return {"summary":str(exc),"app":None,"status":"reported_done"}
@@ -556,9 +643,15 @@ class MissionExecutor:
         if mission.kind == "website":
             self.tools.open_website(mission.content, cancelled, mission.app)
             progress("open", "reported_done", "Handed the website to the browser")
-            return {"summary":"Website handed to the browser", "app":None,
-                    "url":mission.content, "status":"reported_done",
-                    "detail":f"Requested: {mission.content} · macOS accepted the launch; page load is not verified."}
+            source=mission.source
+            summary=("Opened search results for "+mission.label if source=="search"
+                     else "Opened directory-listed website for "+mission.label if source=="wikidata"
+                     else "Website handed to the browser")
+            detail=("No unique directory website was found. Choose the correct result rather than trusting a guessed address." if source=="search"
+                    else "Public directory link; confirm the domain before signing in or entering payment details." if source=="wikidata"
+                    else "macOS accepted the launch; page load is not verified.")
+            return {"summary":summary,"app":None,"url":mission.content,"status":"reported_done",
+                    "detail":f"{detail} · Requested: {mission.content}"}
         if mission.kind in ("draft", "generate_draft"):
             text = mission.content
             if mission.kind == "generate_draft":

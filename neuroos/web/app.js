@@ -96,9 +96,9 @@ function configure(state) {
     [["Write note","Write a note: Hello, I am NeuroOS"],["Calculate","Calculate 12 * 8 + 5"],["Open Finder","Open Finder"]].forEach(([label,goal],i)=>{
       examples[i].textContent=label;examples[i].dataset.goal=goal;
     });
-    examples[3].hidden=false;examples[4].hidden=false;examples[5].hidden=false;examples[6].hidden=false;
+    examples[3].hidden=false;examples[4].hidden=false;examples[5].hidden=false;examples[6].hidden=false;examples[7].hidden=false;
     $("liveInstructions").hidden=false;
-    $("liveInstructions").replaceChildren(item("strong","","One mission, one authorization"),item("p","","Questions and creative requests receive a reply. Supported tasks run once you send them, including multiple app or website launches."));
+    $("liveInstructions").replaceChildren(item("strong","","One mission, one authorization"),item("p","","Questions receive AI replies. Open named websites or installed apps, including multiple targets. Unknown sites use a public directory or search-result fallback."));
     $("step").hidden=true;$("auto").hidden=true;
     $("stop").parentElement.classList.add("live-controls");
     $("safetyCopy").textContent="Approved local workflows only. No command execution, file deletion, external send or account actions. Stop prevents further input; already-completed effects remain.";

@@ -135,7 +135,7 @@ class AutomaticController:
                 if mission.kind == "answer":
                     mission = replace(mission, history=tuple((x["question"],x["reply"]) for x in self.conversation))
                 self.intent = "answer" if mission.kind == "answer" else "task"
-                self.max_steps = max(5, len(mission.actions)+2)
+                self.max_steps = max(5, 2*len(mission.actions)+2)
                 self.cancel.clear()
                 self.run_id = uuid.uuid4().hex[:12]
                 self.goal,self.status,self.busy = goal,"running",True

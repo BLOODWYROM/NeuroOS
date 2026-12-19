@@ -59,7 +59,7 @@ flowchart LR
 | Dashboard | Responsive loopback-only web interface; simulator by default, optional supervised desktop mode |
 | Evaluation | Headless unit/integration tests, deterministic workload benchmark and multi-version CI |
 
-## Real macOS dashboard: automatic mode (v1.4.1)
+## Real macOS dashboard: automatic mode (v1.5)
 
 Read [macOS setup and safety](docs/macos.md). Native mode requires the appropriate macOS Screen Recording and Accessibility permissions, Tesseract and the optional desktop dependencies.
 
@@ -111,6 +111,12 @@ NeuroOS distinguishes explicit desktop tasks from normal questions and creative 
 For website/app lists, say "Open YouTube, GitHub and LinkedIn", "Open Spotify and VS Code", or "Open YouTube in one tab and GitHub in another tab". Up to eight targets per mission are accepted. Website URLs are sent together to the default browser or named browser (e.g. "in Chrome"). The browser determines tab/window placement and site loading; NeuroOS reports dispatch, not verified web content. No additional mission authorization is needed.
 
 Replies to spoken requests are read aloud when **Speak replies to voice commands** is checked. You can mute speech, or use **Read aloud** on a result. Browser speech synthesis availability and voice providers vary; local voices are preferred where available. Text always remains available even if audio fails.
+
+### Open websites by name (v1.5)
+
+Say "Open Amazon" (Amazon India by default), "Open the website of Khan Academy", "Open Stack Overflow in Chrome", or a full HTTPS domain such as "Open example dot org". Known sites launch immediately; an unfamiliar name is checked against installed Mac apps and then the public Wikidata directory for a unique exact name/alias and official website (P856). The app sends only the requested website name to Wikidata; no API key or extra software is required. Explicit "open app Xcode" never falls back to web; explicit "open website Xcode" skips the installed-app lookup.
+
+Directory data is publicly edited, not proof of identity or security. If the name is ambiguous, missing, offline or the returned site is unsuitable, NeuroOS opens Google search results for the requested name instead of guessing a domain. Check an unfamiliar domain before entering credentials or payment details. Web launches require browser/internet access and report dispatch rather than page-load verification. Discovered websites can be batched with known URLs. Browser tab placement is controlled by the browser.
 
 ### Optional local AI answers and drafting
 
