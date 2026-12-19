@@ -76,6 +76,7 @@ def main(argv=None) -> int:
     dashboard.add_argument("--memory", default="memory/neuroos.sqlite3")
     dashboard.add_argument("--no-browser", action="store_true")
     dashboard.add_argument("--mode", choices=["demo", "desktop"], default="demo")
+    dashboard.add_argument("--supervised", action="store_true", help="Use per-action review for open-ended GUI tasks; desktop otherwise uses automatic missions")
     dashboard.add_argument("--model", help="Installed local Ollama model for desktop planning")
     dashboard.add_argument("--vision", action="store_true", help="Include screen JPEG for a local vision model")
     dashboard.add_argument("--max-steps", type=int, default=15)
@@ -90,16 +91,18 @@ def main(argv=None) -> int:
         if args.command == "doctor":
             from .diagnostics import run as diagnose
             return diagnose(args.model, args.capture)
-        if args.mode == "demo" and (args.model or args.vision):
+        if args.mode == "demo" and (args.model or args.vision or args.supervised):
             raise ValueError("Use --mode desktop for the local model")
         if args.vision and not args.model:
             raise ValueError("--vision requires --model")
+        if args.vision and not args.supervised:
+            raise ValueError("--vision is available with --supervised; automatic missions do not need screen data in the model")
         if not 3 <= args.switch_delay <= 15:
             raise ValueError("--switch-delay must be 3–15 seconds")
         from .server import serve
         serve(args.port, args.memory, open_browser=not args.no_browser,
               mode=args.mode, model=args.model, vision=args.vision,
-              max_steps=args.max_steps, delay=args.switch_delay)
+              max_steps=args.max_steps, delay=args.switch_delay, supervised=args.supervised)
         return 0
     except (ValueError, RuntimeError, OSError) as exc:
         print(f"NeuroOS: {exc}", file=sys.stderr)

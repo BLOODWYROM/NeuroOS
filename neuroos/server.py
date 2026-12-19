@@ -141,7 +141,7 @@ def make_server(port: int, memory_path: str, *, controller=None):
 
 def serve(port: int, memory_path: str, *, open_browser: bool = True,
           mode: str = "demo", model: str | None = None, vision: bool = False,
-          max_steps: int = 15, delay: float = 5.0):
+          max_steps: int = 15, delay: float = 5.0, supervised: bool = False):
     controller = None
     if mode == "desktop":
         from .backends import NativeBackend
@@ -150,11 +150,21 @@ def serve(port: int, memory_path: str, *, open_browser: bool = True,
         planner = LocalModelPlanner(model, vision=vision) if model else CommandPlanner()
         if model:
             planner.check_installed()
-        controller = LiveController(memory_path, NativeBackend(), planner, delay=delay, max_steps=max_steps)
+        backend = NativeBackend()
+        if supervised:
+            controller = LiveController(memory_path, backend, planner, delay=delay, max_steps=max_steps)
+        else:
+            from .automatic import AutomaticController
+            controller = AutomaticController(memory_path, backend, planner if model else None)
     server, controller = make_server(port, memory_path, controller=controller)
     url = f"http://127.0.0.1:{server.server_port}"
     print(f"NeuroOS control center: {url}")
-    print("REAL DESKTOP MODE: per-action approval. Close sensitive windows." if mode == "desktop" else "Simulator only.")
+    if mode == "desktop":
+        print("SUPERVISED DESKTOP: per-action approval." if supervised else
+              "AUTOMATIC DESKTOP: Start authorizes one supported local mission. No per-action prompts.")
+        print("Close sensitive windows. Press Stop or Ctrl+C to prevent new actions.")
+    else:
+        print("Simulator only.")
     print("Press Ctrl+C to stop.")
     if open_browser:
         webbrowser.open(url)

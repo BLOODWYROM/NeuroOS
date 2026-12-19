@@ -1,0 +1,142 @@
+"""Single-consent automatic desktop controller.
+
+Start authorizes one parsed, explicitly bounded mission. No approval endpoint,
+arbitrary model-controlled GUI actions, or external side effects are exposed.
+"""
+from __future__ import annotations
+import io
+import threading
+import time
+import uuid
+from .memory import Memory
+from .missions import Cancelled, MissionExecutor, MacTools, parse_mission
+
+
+class AutomaticController:
+    def __init__(self, memory_path, backend, planner=None, *, executor=None):
+        self.lock = threading.RLock()
+        self.cancel = threading.Event()
+        self.memory = Memory(memory_path)
+        self.backend = backend
+        self.executor = executor or MissionExecutor(MacTools(backend), planner)
+        self.planner_name = "Automatic workflows + local model" if planner else "Automatic native workflows"
+        self.worker = None
+        self.preview = b""
+        self.revision = 0
+        self.busy = False
+        self.run_id = None
+        self.goal = ""
+        self.status = "idle"
+        self.timeline = []
+        self.result = None
+        self.notice = ""
+        self.observation = None
+
+    def _event(self, kind, outcome, message):
+        with self.lock:
+            self.timeline.append({"sequence":len(self.timeline)+1,"kind":kind,"outcome":outcome,"message":message,"ms":0})
+            self.memory.event(self.run_id, kind, outcome)
+            self.revision += 1
+
+    def state(self):
+        with self.lock:
+            obs = self.observation
+            result = dict(self.result) if self.result else None
+            return {"id":self.run_id, "goal":self.goal, "status":self.status, "mode":"desktop",
+                    "planner":self.planner_name,"steps":sum(x["outcome"]=="success" for x in self.timeline),
+                    "max_steps":5,"recoveries":0,"pending":None,
+                    "elements":[e.public() for e in obs.elements] if obs else [],
+                    "image_size":list(obs.image.size) if obs else None,
+                    "perception_ms":round(obs.latency_ms,1) if obs else 0,
+                    "timeline":list(self.timeline), "memory":{**self.memory.summary(),"desktop_statuses":self.memory.recall("desktop")},
+                    "foreground_app":result.get("app") if result else None,
+                    "mission_result":result,
+                    "live":{"automatic":True,"busy":self.busy,"phase":"execute" if self.busy else "",
+                            "countdown":0,"approval_id":None,"preview_revision":self.revision,
+                            "preview_available":bool(self.preview),"notice":self.notice,
+                            "cancel_requested":self.cancel.is_set() and self.busy}}
+
+    def screen(self):
+        with self.lock:
+            return self.preview
+
+    def _do(self, mission):
+        status = "failed"
+        message = "Mission failed"
+        try:
+            result = self.executor.execute(mission, self.cancel.is_set, self._event)
+            with self.lock:
+                self.result = result
+            status, message = result["status"], result["summary"]
+            # Capture only after an explicit mission. A missing/changed preview
+            # does not undo or falsely label a successfully created draft.
+            # Only preview scratch-editor and Calculator workflows. Opening a
+            # browser, Finder or Calendar must not capture its potentially private contents.
+            if not self.cancel.is_set() and result.get("bundle") in {"com.apple.TextEdit","com.apple.calculator"} and mission.kind != "open":
+                try:
+                    front = self.backend.frontmost()
+                    if front.get("bundle") == result["bundle"]:
+                        obs = self.backend.observe()
+                        if obs.metadata.get("frontmost") == front:
+                            image = obs.image.copy()
+                            image.thumbnail((1440, 1000))
+                            data = io.BytesIO()
+                            image.save(data,"PNG")
+                            with self.lock:
+                                self.observation, self.preview = obs,data.getvalue()
+                    else:
+                        with self.lock:
+                            self.notice = "The app lost focus before preview capture; inspect the result directly."
+                except Exception:
+                    with self.lock:
+                        self.notice = "Mission dispatched; preview could not be captured."
+            if self.cancel.is_set():
+                status, message = "stopped", "Stop requested; inspect any effect already completed."
+        except Cancelled as exc:
+            status, message = "stopped", str(exc)
+        except Exception as exc:
+            message = f"{type(exc).__name__}: {str(exc)[:240]}"
+        finally:
+            with self.lock:
+                self.status = status
+                self._event("run",status,message)
+                self.memory.end(self.run_id,status)
+                self.busy = False
+                self.revision += 1
+
+    def command(self,path,data):
+        with self.lock:
+            if path == "/api/stop":
+                if data: raise ValueError("No arguments expected")
+                if self.busy: self.cancel.set()
+                return self.state()
+            if self.busy: raise RuntimeError("Wait for the current mission or press Stop")
+            if path == "/api/start":
+                if set(data) != {"goal"} or not isinstance(data["goal"],str):
+                    raise ValueError("A text goal is required")
+                goal = data["goal"].strip()
+                # Reject unsupported missions before making any OS changes.
+                mission = parse_mission(goal)
+                self.cancel.clear()
+                self.run_id = uuid.uuid4().hex[:12]
+                self.goal,self.status,self.busy = goal,"running",True
+                self.timeline,self.result,self.notice,self.observation,self.preview = [],None,"",None,b""
+                self.memory.begin(self.run_id,"desktop")
+                self._event("run","started","Start authorized this bounded mission")
+                self.worker = threading.Thread(target=self._do,args=(mission,),daemon=True,name="neuroos-auto")
+                self.worker.start()
+            elif path == "/api/reset":
+                if data: raise ValueError("No arguments expected")
+                self.run_id,self.goal,self.status = None,"","idle"
+                self.timeline,self.result,self.notice,self.observation,self.preview = [],None,"",None,b""
+                self.revision += 1
+            else:
+                raise ValueError("Automatic mode supports Start, Stop and Reset; no per-action approval")
+            return self.state()
+
+    def close(self):
+        self.cancel.set()
+        worker=self.worker
+        if worker: worker.join(timeout=70)
+        with self.lock:
+            if not self.busy: self.memory.close()

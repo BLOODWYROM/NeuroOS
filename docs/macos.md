@@ -15,10 +15,29 @@ python -m neuroos doctor
 
 Grant **only your terminal application** the macOS permissions needed for Screen Recording and Accessibility, under System Settings → Privacy & Security. Restart the terminal if required. Avoid granting permissions to unrelated applications.
 
-## First live dashboard test
+## Automatic missions (v1.2)
+
+Running the desktop dashboard without `--supervised` enables automatic missions:
 
 ```bash
-python -m neuroos dashboard --mode desktop --port 8766
+python -m neuroos dashboard --mode desktop --model qwen2.5:3b --port 8767
+```
+
+Click Start once and let NeuroOS open the app. No focus switching or additional application-level approval is required for supported tasks.
+
+- `Write a note: Hello, I am NeuroOS`: creates a unique private text file in `memory/drafts/` and opens it in TextEdit. Older files are untouched.
+- `Calculate 6 * 7`: opens Calculator, checks the foreground identity before each restricted arithmetic key and calculates the expected result independently.
+- `Open Finder`: launches an approved app without recording its private contents.
+- `Draft a short note about Python`: uses the installed local model for plain text only.
+
+Keep the dashboard and Ollama running. Return to the dashboard after the mission to inspect its timeline/result. If TextEdit cannot be opened, inspect the verified draft path, not another retry. Stop prevents future actions; it cannot undo completed actions or remove a draft. Drafts are deliberately persisted outside the audit database. The screenshot preview is in memory and is available only for eligible missions. macOS may still require its own initial OS-level permissions.
+
+The automatic workflow scope is intentionally narrow: no arbitrary screen clicks, sending messages, executing commands, changing security settings, deleting files, or editing existing documents.
+
+## Supervised GUI mode
+
+```bash
+python -m neuroos dashboard --mode desktop --supervised --port 8766
 ```
 
 1. Open a **new blank TextEdit document**. Do not open personal documents or signed-in sensitive services.
@@ -50,7 +69,7 @@ Native screen guards are conservative but imperfect. Avoid layout changes, anima
 Install Ollama separately. Disable cloud functionality according to [the Ollama FAQ](https://docs.ollama.com/faq): quit an already-running Ollama server, then start `OLLAMA_NO_CLOUD=1 ollama serve` in a separate terminal (or configure local-only mode permanently). Download a local model with `ollama pull qwen2.5:3b`. Confirm the installed model with `python -m neuroos doctor --model qwen2.5:3b`. Use an installed local model, not a cloud-tagged model or proxy.
 
 ```bash
-python -m neuroos dashboard --mode desktop --model qwen2.5:3b --port 8766
+python -m neuroos dashboard --mode desktop --supervised --model qwen2.5:3b --port 8766
 ```
 
 Confirm you have an installed image-capable model if using `--vision`. NeuroOS POSTs to the fixed loopback address `127.0.0.1:11434/api/chat`; the user controls the local server and it may have its own behavior or logging. The model receives user goals, element labels, recent in-memory trace, and aggregate previous outcomes. Never expose secrets in the task or screen.

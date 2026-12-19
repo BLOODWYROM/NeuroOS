@@ -19,6 +19,10 @@ Run `python -m unittest discover -s neuroos_tests -v`.
 
 The desktop dashboard is tested with a simulated physical-input adapter. Checks cover no capture on initial load/poll, distinct approvals for multiple model actions, rejecting expired approvals, cancellation during capture/dispatch countdowns, reset, rejection of unapproved Step requests, foreground-app mismatch, changed-target rejection, cloud-tagged model rejection, and an end-to-end HTTP approval flow (including CSRF rejection). These are not physical Mac tests.
 
+## v1.2 single-authorization automatic workflows
+
+56 headless tests pass, including 18 additional tests for exact-text routing, safe app launch, bounded arithmetic keyboard input, foreground mismatch, new draft creation without editing previous files, private file permissions, partial draft recovery, structured local-model draft validation, cancellation, and automatic HTTP start/finish without per-action approvals. OS launches, real Calculator input, and local model inference require local testing on the target Mac. In the tests, native app launch and physical input are mocked.
+
 ## Simulator benchmark
 
 Run `python -m neuroos.benchmark --repetitions 10`.

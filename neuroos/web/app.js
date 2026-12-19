@@ -15,6 +15,28 @@ function configure(state) {
   if(configured)return;
   configured=true;
   if(!state.live)return;
+  if(state.live.automatic){
+    $("modePill").textContent="● Automatic macOS";
+    $("modePill").classList.add("mode-live");
+    $("introDescription").textContent="Give NeuroOS a supported task and press Start once. It opens the appropriate Mac app and executes the mission automatically.";
+    $("previewDescription").textContent="Captured desktop after supported draft/calculator missions; no continuous recording";
+    $("emptyPreview").replaceChildren(item("strong","","No captured preview"),item("span","","Open-app missions do not capture private app contents."));
+    $("displayMode").textContent="Real macOS · automatic mission";
+    $("completedLabel").textContent="Desktop completions";
+    $("goal").value="Write a note: Hello, I am NeuroOS";
+    $("goal").placeholder="E.g. Write a note: Hello NeuroOS";
+    const examples=document.querySelectorAll(".sample");
+    [["Write note","Write a note: Hello, I am NeuroOS"],["Calculate","Calculate 12 * 8 + 5"],["Open Finder","Open Finder"]].forEach(([label,goal],i)=>{
+      examples[i].textContent=label;examples[i].dataset.goal=goal;
+    });
+    $("liveInstructions").hidden=false;
+    $("liveInstructions").replaceChildren(item("strong","","One mission, one authorization"),item("p","","Start automatically executes supported app-opening, calculation and new TextEdit draft tasks. No extra approval or app switching. Drafts are new private text files, never overwriting existing documents."));
+    $("step").hidden=true;$("auto").hidden=true;
+    $("stop").parentElement.classList.add("live-controls");
+    $("safetyCopy").textContent="Approved local workflows only. No command execution, file deletion, external send or account actions. Stop prevents further input; already-completed effects remain.";
+    $("reset").textContent="Clear session preview";
+    return;
+  }
   $("modePill").textContent="● Real macOS";
   $("modePill").classList.add("mode-live");
   $("introDescription").textContent="Supervised real desktop control. Review each proposed physical input before it is sent.";
@@ -60,6 +82,21 @@ function renderLive(state) {
   const live=state.live;
   if(!live)return;
   $("countdown").hidden=!live.busy;
+  if(live.automatic){
+    $("countdownNumber").textContent="…";
+    $("countdownText").textContent=live.cancel_requested?"Stopping before the next action.":"Executing the authorized mission automatically. No additional approval needed.";
+    $("approval").hidden=true;
+    const result=state.mission_result;
+    $("missionResult").hidden=!result;
+    if(result){
+      $("resultSummary").textContent=result.summary;
+      $("resultText").hidden=!result.text;$("resultText").textContent=result.text||"";
+      $("resultPath").hidden=!result.path;$("resultPath").textContent=result.path||"";
+      $("resultDetail").hidden=!result.detail;$("resultDetail").textContent=result.detail||"";
+    }
+    $("notice").hidden=!live.notice;$("notice").textContent=live.notice||"";
+    return;
+  }
   if(live.busy){
     $("countdownNumber").textContent=live.countdown>0?live.countdown+"s":"…";
     $("countdownText").textContent=live.cancel_requested?"Stopping after any in-progress input.":live.countdown>0?
@@ -78,13 +115,13 @@ function renderLive(state) {
 function render(state) {
   const unchanged=state.live && current?.live && state.live.preview_revision===lastRevision;
   current=state; configure(state);
-  $("status").textContent=state.live?.busy?"Processing":statusLabels[state.status]||state.status;
+  $("status").textContent=state.live?.busy?(state.live.automatic?"Executing automatically":"Processing"):statusLabels[state.status]||state.status;
   $("status").className="status "+(state.live?.busy?"running":state.status);
   if(unchanged){renderLive(state);controls();return;}
   $("steps").replaceChildren(document.createTextNode(state.steps+" "),item("small","", "/ "+state.max_steps));
   $("targets").textContent=state.elements.length;
   $("latency").textContent=state.perception_ms+" ms";
-  $("completed").textContent=state.memory.statuses[state.live?"reported_done":"completed"]||0;
+  $("completed").textContent=state.live?.automatic?(state.memory.desktop_statuses?.completed||0)+(state.memory.desktop_statuses?.reported_done||0):state.memory.statuses[state.live?"reported_done":"completed"]||0;
   $("planner").textContent=state.planner;
   $("elementCount").textContent=state.elements.length+" detected";
   $("resolution").textContent=state.image_size?.join(" × ")||"—";

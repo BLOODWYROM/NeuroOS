@@ -54,58 +54,63 @@ flowchart LR
 | Planning | Deterministic sandbox planner, visual command baseline or optional local language/vision model |
 | Execution | Explicit bounded click/move/type/press/wait actions; Retina coordinate conversion |
 | Verification | Sandbox goal/state checks, native pointer checks, fresh observation, stale-target detection |
-| Safety | Strict schemas, action and recovery budgets, per-action approval for live input, PyAutoGUI failsafe, no shell execution tool |
-| Memory | Local SQLite outcomes, session trace metadata and prior-run statistics; no persisted screenshots, goals or typed content |
+| Safety | Strict schemas, action and recovery budgets, mission-scoped authorization for bounded native workflows; per-action approval for general GUI input; failsafe |
+| Memory | Local SQLite outcomes, session trace metadata and prior-run statistics; no persisted screenshots, goals or typed content in the audit log (automatic drafts are deliberate separate files) |
 | Dashboard | Responsive loopback-only web interface; simulator by default, optional supervised desktop mode |
 | Evaluation | Headless unit/integration tests, deterministic workload benchmark and multi-version CI |
 
-## Real macOS dashboard (supervised, experimental)
+## Real macOS dashboard: automatic mode (v1.2)
 
-Read [macOS setup and safety](docs/macos.md) first. Native mode is opt-in and requires Screen Recording and Accessibility permissions, Tesseract and optional desktop dependencies. It never captures merely because the dashboard opens or polls.
+Read [macOS setup and safety](docs/macos.md). Native mode requires the appropriate macOS Screen Recording and Accessibility permissions, Tesseract and the optional desktop dependencies.
 
 ```bash
 brew install tesseract
 python -m pip install -r requirements-desktop.txt
 python -m neuroos doctor
-python -m neuroos doctor --capture
-python -m neuroos dashboard --mode desktop --port 8766
+python -m neuroos dashboard --mode desktop --port 8767
 ```
 
-Start with a blank TextEdit document. Enter `type Hello NeuroOS` as the dashboard goal, start the mission, switch to TextEdit within the countdown and focus the blank document. Wait for the approval proposal, return to the dashboard, review the exact text and target application, then approve and return to the same document. The app and visual state are rechecked before dispatch. Select **Clear preview / reset** to clear the in-memory screenshot. No screenshot or typed text is written to the audit database.
+**Start authorizes the entire supported mission.** There are no per-action approval prompts, focus switching countdowns or model-generated screen clicks in this mode. The dashboard launches the applicable app automatically.
 
-Use a non-sensitive test window and confirm each action. The dashboard is loopback-only (any trusted local process on the same computer can access it), not intended for a public network. A stop prevents new input; it cannot undo already-dispatched actions.
+| Goal examples | Native behavior |
+|---|---|
+| `Write a note: Hello, I am NeuroOS` | Create a unique UTF-8 text file and open it in TextEdit |
+| `Type "Hello NeuroOS" into the open document.` | Create a fresh draft with the exact quoted content (never modify an existing document) |
+| `Calculate 12 * 8 + 5` | Open Calculator, send bounded arithmetic input and independently calculate expected result |
+| `Open Finder` | Launch the allowlisted application |
+| `Write three lines about neural networks` | Generate a local AI draft and open it in TextEdit, when a model is configured |
 
-### Alternative terminal interface
+Supported app launches: TextEdit, Calculator, Finder, Calendar, Notes, Safari, Google Chrome and VS Code (if installed). Drafts are private new files under `memory/drafts/` and remain until you choose to remove them; they are not part of the audit database. Preview capture is limited to draft and calculator workflows. Press Stop to prevent new actions; completed changes are not undone.
+
+### Optional AI drafting
+
+Quit any already-running Ollama server, then start it in local-only mode (see [Ollama's local-only configuration](https://docs.ollama.com/faq)):
 
 ```bash
-brew install tesseract
-python -m pip install -r requirements-desktop.txt
-
-# Start with a harmless visual command, with a target app visible.
-python -m neuroos run "move to Settings" --mode desktop
+OLLAMA_NO_CLOUD=1 ollama serve
 ```
 
-The visual command baseline recognizes `move to LABEL`, `click LABEL`, `type TEXT` and `press KEY`. It does not automatically interpret arbitrary goals.
-
-### Optional local AI reasoning
-
-Start a local-only Ollama server and download a small model that fits your available RAM. Follow [Ollama's local-only configuration](https://docs.ollama.com/faq) and quit any other running Ollama server before starting `OLLAMA_NO_CLOUD=1 ollama serve`. Replace `YOUR_LOCAL_MODEL` with an installed local model name.
+In the NeuroOS environment, after downloading a local model:
 
 ```bash
-# In a separate terminal, after starting local-only Ollama:
 ollama pull qwen2.5:3b
 python -m neuroos doctor --model qwen2.5:3b
-python -m neuroos dashboard --mode desktop --model qwen2.5:3b --port 8766
+python -m neuroos dashboard --mode desktop --model qwen2.5:3b --port 8767
 ```
 
-The local model is optional; start with command mode to verify permissions and input first. On an 8 GB Mac, a compact text model using OCR is a more conservative starting point than a vision model.
+Automatic exact-text, app-launch and arithmetic missions **do not depend on LLM output**. The model generates draft text only, never executable actions. Screen content is not sent to the model in automatic mode.
+
+### Supervised general GUI mode
+
+For more open-ended visual commands, retain manual action review:
 
 ```bash
-python -m neuroos run "Open the visible note editor and type Hello NeuroOS" \
-  --mode desktop --model YOUR_LOCAL_MODEL
+python -m neuroos dashboard --mode desktop --supervised --model qwen2.5:3b --port 8766
 ```
 
-A text model receives OCR and target geometry; add `--vision` only with an installed image-capable model to include a resized screenshot. The inference adapter uses localhost only. No API keys, hosted model or automatic cloud upload are required. Model output is untrusted and schema-validated. Local models may hallucinate; the human approval gate is mandatory and semantic goal completion in native mode is **reported, not independently verified**.
+This uses vision/OCR target selection, a focus-switch countdown, freshness checks and per-action human approval. The terminal command interface (`python -m neuroos run ... --mode desktop`) also remains supervised. Add `--vision` only with `--supervised` and a local image-capable model. Native results remain experimental and must be tested on your Mac.
+
+Automatic mode is deliberately limited to the supported application workflows. It does not execute arbitrary commands, modify preexisting documents, delete files, send messages, transact online or change security settings. Unsupported goals are rejected before any OS change.
 
 ## Evaluation
 
@@ -135,9 +140,9 @@ The earlier Day 1–5 prototypes are retained for historical context. Use `pytho
 ## Limitations and next research milestones
 
 - Simulator signals are synthetic, not computer-vision inference. Real OCR and GUI fusion use the native adapter.
-- Native macOS input, screen permissions, Tesseract and Ollama need local hardware validation; no native/real-model benchmarks are claimed. Real-mode controller tests use a mocked Mac.
+- Native macOS input, app launch behavior, screen permissions, Tesseract and Ollama need target-hardware validation; no real-world performance claims are made. Real-mode controller tests use a mocked Mac.
 - Visual target identification is heuristic; a screen change or ambiguous label may stop the agent. Native typing is ASCII-only and primary-display-only.
-- Live actions require human approval; there is no unattended agent, credential access, shell tool or file deletion tool. Visual guards are best-effort, not comprehensive security guarantees.
+- Start authorizes supported automatic workflows; arbitrary general visual actions still require per-action approval. There is no unrestricted system control, credential access, shell tool or file deletion tool. Visual guards are best-effort, not comprehensive security guarantees.
 - Memory is structured outcome retrieval, not semantic/vector RAG. A learned GUI detector, multimodal policy training and cross-application benchmark remain future research.
 
 **Author:** Aditya Rao
