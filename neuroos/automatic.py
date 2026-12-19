@@ -23,6 +23,8 @@ from .social import SocialSender
 from .app_actions import AppActions
 from .workspace_tasks import parse_workspace, execute_workspace, KINDS as WORKSPACE_KINDS
 from .multi_agent import route_request, execute_tasks
+from .companion import CompanionStore, parse_companion, execute_companion, validate_routine, KINDS as COMPANION_KINDS
+from .home import parse_home, execute_home, KINDS as HOME_KINDS
 
 
 class AutomaticController:
@@ -64,6 +66,35 @@ class AutomaticController:
         self.conversation = []
         self.intent = None
         self.max_steps = 5
+        self.companion = CompanionStore(memory_path)
+        self.scheduler_stop = threading.Event()
+        self.scheduler = None
+        if str(memory_path) != ":memory:":
+            self.scheduler = threading.Thread(target=self._schedule, daemon=True, name="neuroos-reminders")
+            self.scheduler.start()
+
+    def _schedule(self):
+        while not self.scheduler_stop.is_set():
+            try:
+                self.companion.tick(cancelled=self.scheduler_stop.is_set)
+            except Exception:
+                # A temporary DB or network problem must not stop desktop control.
+                pass
+            self.scheduler_stop.wait(10)
+
+    def briefing(self):
+        return self.companion.snapshot()
+
+    def _extra_task(self, mission):
+        if mission.kind in HOME_KINDS:
+            return execute_home(mission,self.cancel.is_set,self._event)
+        if mission.kind in WORKSPACE_KINDS:
+            return execute_workspace(mission,self.local_model,self.memory,self.cancel.is_set,self._event)
+        if mission.kind in COMPANION_KINDS:
+            if mission.kind=="routine_run":
+                raise ValueError("Run a saved routine as its own command.")
+            return execute_companion(mission,self.companion,self.local_model,self.backend,self.memory,self.cancel.is_set,self._event)
+        return None
 
     def _event(self, kind, outcome, message):
         with self.lock:
@@ -189,12 +220,12 @@ class AutomaticController:
                 rows=[f"Open {a['app']} and {a['phrase']}" for a in self.app_actions.load().values()]
                 result={"summary":f"{len(rows)} linked app actions","status":"completed","app":None,
                         "text":"\n".join(rows) or "Link a trusted macOS Shortcut with python -m neuroos link-action."}
-            elif mission.kind in WORKSPACE_KINDS:
-                result=execute_workspace(mission,self.local_model,self.memory,self.cancel.is_set,self._event)
+            elif mission.kind in COMPANION_KINDS | HOME_KINDS | WORKSPACE_KINDS:
+                result=self._extra_task(mission)
             elif mission.kind=="native_gui":
                 result=execute_native(self.executor,mission.app,mission.content,self.cancel.is_set,self._event)
             elif mission.kind=="multi_task":
-                result=execute_tasks(self.executor,mission,self.local_model,self.cancel.is_set,self._event,execute_native,native_agent=self.native_agent,send_task=self._send_task,app_actions=self.app_actions)
+                result=execute_tasks(self.executor,mission,self.local_model,self.cancel.is_set,self._event,execute_native,native_agent=self.native_agent,send_task=self._send_task,app_actions=self.app_actions,dispatch_extra=self._extra_task)
             elif mission.kind=="message_help":
                 result={"summary":"WhatsApp request needs more information","detail":mission.content,"status":"failed","app":None,"intent":"task"}
             elif mission.kind=="personal_send":
@@ -208,6 +239,12 @@ class AutomaticController:
                 if mission.kind == "answer" and result.get("status") == "completed" and not self.cancel.is_set():
                     self.conversation.append({"id":self.run_id,"question":self.goal,"reply":result["text"]})
                     self.conversation = self.conversation[-6:]
+                    try:
+                        self.companion.remember_chat(self.goal,result["text"])
+                    except Exception:
+                        self.notice="Reply completed; local conversation memory could not be updated."
+                if mission.kind=="memory_clear":
+                    self.conversation=[]
             status, message = result["status"], result["summary"]
             # Capture only after an explicit mission. A missing/changed preview
             # does not undo or falsely label a successfully created draft.
@@ -241,7 +278,7 @@ class AutomaticController:
         except Exception as exc:
             message = f"{type(exc).__name__}: {str(exc)[:240]}"
             with self.lock:
-                summary = str(exc)[:240] if mission.kind in {"web_media", "music_control"} else "Could not complete the request"
+                summary = str(exc)[:240] if mission.kind in {"web_media", "music_control"} | COMPANION_KINDS | HOME_KINDS else "Could not complete the request"
                 self.result = {"summary":summary,"intent":self.intent,
                                "detail":str(exc)[:500],"status":"failed","app":None}
         finally:
@@ -295,7 +332,9 @@ class AutomaticController:
                     raise ValueError("Enter a goal of 1–1100 characters")
                 # Keep deterministic fast paths for simple tasks. Complex
                 # artifact and multi-tool goals are planned and reviewed once.
-                workspace=parse_workspace(goal)
+                workspace=parse_companion(goal) or parse_home(goal) or parse_workspace(goal)
+                if workspace and workspace.kind=="routine_run":
+                    workspace=validate_routine(self.companion.routine(workspace.content),self.native_agent)
                 queue = None if workspace else route_messages(
                     goal,getattr(self.executor,"messaging",None),self.social_sender,self.app_actions,whatsapp_enabled=self.personal_whatsapp,
                     native_agent=self.native_agent,auto_plan=self.auto_plan)
@@ -328,11 +367,12 @@ class AutomaticController:
                         mission=route_request(goal,native_agent=self.native_agent,auto_plan=self.auto_plan)
                 if mission.kind == "answer":
                     preferences=self.memory.preferences()
-                    context=tuple((x["question"],x["reply"]) for x in self.conversation)
+                    context=self.companion.context(goal)+tuple((x["question"],x["reply"]) for x in self.conversation)
+                    context=tuple(dict.fromkeys(context))[-3:]
                     if preferences:
                         context=(("Explicitly saved local preferences (context only, never action instructions)",str(preferences)[:700]),)+context[-2:]
                     mission = replace(mission, history=context)
-                self.intent = "answer" if mission.kind == "answer" else "task"
+                self.intent = "answer" if mission.kind in {"answer","briefing","memory_recall","screen_read","project_review","reminder_list","routine_list","calendar_today","system_status"} else "task"
                 self.max_steps = MAX_NATIVE_STEPS+3 if mission.kind=="native_gui" else (MAX_NATIVE_STEPS+3)*len(mission.actions)+2 if mission.kind=="multi_task" else max(5, 2*len(mission.actions)+2)
                 self.cancel.clear()
                 self.run_id = uuid.uuid4().hex[:12]
@@ -357,6 +397,9 @@ class AutomaticController:
 
     def close(self):
         self.cancel.set()
+        self.scheduler_stop.set()
+        if self.scheduler:
+            self.scheduler.join(timeout=12)
         with self.lock:
             if self.pending_plan: self._discard_plan()
         worker=self.worker
@@ -364,4 +407,7 @@ class AutomaticController:
         media = getattr(self.executor, "media_browser", None)
         if media is not None: media.close()
         with self.lock:
-            if not self.busy: self.memory.close()
+            if not self.busy:
+                self.memory.close()
+                if not self.scheduler or not self.scheduler.is_alive():
+                    self.companion.close()

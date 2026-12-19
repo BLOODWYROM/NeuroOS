@@ -110,6 +110,10 @@ def split_tasks(goal: str) -> list[str]:
             continue
         if opaque_literal(prefix) or parse_command(prefix):
             break
+        if ";" in match[0] or "\n" in match[0]:
+            parts.append(prefix.rstrip(","))
+            start = match.end()
+            continue
         if (re.match(r"^(?:open(?: up)?|go to|switch to|launch|take me to|use)\b",prefix,re.I)
                 and re.match(r"^(?:play|watch|stream|start playing)\b",tail,re.I)
                 and not re.search(r"\b(?:and|then|play|watch|stream)\b",prefix,re.I)
@@ -150,6 +154,11 @@ def split_tasks(goal: str) -> list[str]:
 
 def route_single(goal: str, *, native_agent: bool) -> Mission:
     goal=re.sub(r"^(?:switch to|return to|go back to)\s+","open ",goal.strip(),flags=re.I)
+    from .companion import parse_companion
+    from .home import parse_home
+    from .workspace_tasks import parse_workspace
+    if personal := (parse_companion(goal) or parse_home(goal) or parse_workspace(goal)):
+        return personal
     if media := parse_media(goal):
         return media
     if music := parse_music(goal):
@@ -192,14 +201,21 @@ def route_request(goal: str, *, native_agent: bool, auto_plan: bool) -> Mission:
     # command is not accidentally included in product search keywords.
     if re.match(r"^(?:agent:|plan and perform:)",goal.strip(),re.I):
         return Mission("agent_plan",goal)
+    from .companion import parse_companion
+    if re.match(r"^(?:please )?(?:save|create) routine ",goal.strip(),re.I):
+        if special := parse_companion(goal):
+            return special
     parts = split_tasks(goal)
     if len(parts) > MAX_LAUNCHES:
         raise ValueError(f"Use at most {MAX_LAUNCHES} tasks in a mission")
     if len(parts) == 1:
         return route_single(goal, native_agent=native_agent)
+    from .companion import parse_companion
+    from .home import parse_home
+    from .workspace_tasks import parse_workspace
     try:
         launch = parse_mission(goal)
-        if launch.kind == "launch_batch" and all(p.kind in LAUNCH_KINDS for p in launch.actions) and not any(parse_media(p) or parse_native(p) or parse_site_search(p) for p in parts):
+        if launch.kind == "launch_batch" and all(p.kind in LAUNCH_KINDS for p in launch.actions) and not any(parse_companion(p) or parse_home(p) or parse_workspace(p) or parse_media(p) or parse_native(p) or parse_site_search(p) for p in parts):
             return launch
     except ValueError:
         pass
@@ -223,7 +239,7 @@ def route_request(goal: str, *, native_agent: bool, auto_plan: bool) -> Mission:
     return Mission("multi_task", actions=tuple(actions))
 
 
-def execute_tasks(executor, mission, model, cancelled, progress, run_native, *, native_agent=False, send_task=None, app_actions=None):
+def execute_tasks(executor, mission, model, cancelled, progress, run_native, *, native_agent=False, send_task=None, app_actions=None, dispatch_extra=None):
     """Run independently routed clauses in request order with one Start/Stop."""
     outcomes, artifacts, texts = [], [], []
     count = len(mission.actions)
@@ -235,7 +251,7 @@ def execute_tasks(executor, mission, model, cancelled, progress, run_native, *, 
             break
         attempted=idx
         is_send = action.kind in {"personal_send","social_send"}
-        worker = {"web_media":"Media player", "app_shortcut":"Mac Shortcut", "social_send":action.label, "personal_send":action.label, "native_gui":"App controller", "agent_plan":"AI task planner", "answer":"Conversation",
+        worker = {"project_review":"Coding agent","screen_read":"Vision agent","briefing":"Personal assistant","reminder_add":"Personal assistant","research":"Research agent","resume_research":"Research agent","research_url":"Research agent","home_light":"Smart home","web_media":"Media player", "app_shortcut":"Mac Shortcut", "social_send":action.label, "personal_send":action.label, "native_gui":"App controller", "agent_plan":"AI task planner", "answer":"Conversation",
                   "website":"Web navigator", "resolve_website":"Web navigator"}.get(action.kind, "Desktop worker")
         label = action.label or action.app or action.content or action.kind
         progress("task","running",f"Task {idx}/{count} · {worker}")
@@ -257,7 +273,10 @@ def execute_tasks(executor, mission, model, cancelled, progress, run_native, *, 
                 # Other explicitly addressed tasks are independent. Never retry
                 # an uncertain send or turn it into model input.
                 continue
-            if action.kind=="app_shortcut":
+            extra=dispatch_extra(action) if dispatch_extra else None
+            if extra is not None:
+                result=extra
+            elif action.kind=="app_shortcut":
                 result=app_actions.run(action,cancelled,progress)
             elif action.kind == "native_gui":
                 result=run_native(executor,action.app,action.content,cancelled,progress)

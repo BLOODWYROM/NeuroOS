@@ -106,6 +106,16 @@ def main(argv=None) -> int:
         action.add_argument("phrase")
         if name=="link-action":
             action.add_argument("shortcut")
+    home_link=sub.add_parser("home-link",help="Link one Home Assistant light over HTTPS")
+    home_link.add_argument("origin")
+    home_link.add_argument("alias")
+    home_link.add_argument("entity")
+    sub.add_parser("home-unlink",help="Remove the local smart-home link and token")
+    mobile=sub.add_parser("mobile",help="Serve a read-only, TLS-protected mobile briefing")
+    mobile.add_argument("--bind",required=True)
+    mobile.add_argument("--port",type=int,default=8768)
+    mobile.add_argument("--cert",required=True)
+    mobile.add_argument("--key",required=True)
     access = sub.add_parser("access-check", help="Check Accessibility for this Python process")
     access.add_argument("--request", action="store_true", help="Ask macOS for access if needed")
     doctor = sub.add_parser("doctor", help="Check Mac dependencies, permissions and optional model")
@@ -169,6 +179,18 @@ def main(argv=None) -> int:
         if args.command == "whatsapp-login":
             from .personal_whatsapp import login
             return login()
+        if args.command == "home-link":
+            from .home import link
+            link(args.origin,args.alias,args.entity)
+            return 0
+        if args.command == "home-unlink":
+            from .home import unlink
+            unlink()
+            return 0
+        if args.command == "mobile":
+            from .mobile import serve_mobile
+            serve_mobile(args.bind,args.port,args.cert,args.key)
+            return 0
         if args.command == "access-check":
             from .diagnostics import check_access
             return check_access(request=args.request)

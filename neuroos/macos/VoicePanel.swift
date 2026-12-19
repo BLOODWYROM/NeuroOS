@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import UserNotifications
 import AVFoundation
 import Speech
 import Foundation
@@ -52,7 +53,7 @@ final class LocalAPI {
         }
         var request = URLRequest(url: url)
         request.cachePolicy = .reloadIgnoringLocalCacheData
-        if path == "/api/native-session" || path == "/api/accessibility" {
+        if path == "/api/native-session" || path == "/api/accessibility" || path == "/api/briefing" {
             request.setValue(installation.workspaceID, forHTTPHeaderField: "X-NeuroOS-Workspace")
         }
         if let body = body {
@@ -234,10 +235,150 @@ final class VoiceCapture {
     }
 }
 
-final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate {
+// Passive wake detection uses only on-device speech. The wake phrase opens
+// the normal one-command capture; passive audio never becomes a task.
+final class WakeCapture {
+    var onWake: () -> Void = {}
+    var onRetry: () -> Void = {}
+    var onFailure: (String) -> Void = { _ in }
+    private var engine: AVAudioEngine?
+    private var request: SFSpeechAudioBufferRecognitionRequest?
+    private var task: SFSpeechRecognitionTask?
+    private var timer: Timer?
+    private var recognizer: SFSpeechRecognizer?
+    private var generation: UUID?
+    var active: Bool { generation != nil }
+
+    func start() {
+        guard !active else { return }
+        guard SFSpeechRecognizer.authorizationStatus() == .authorized,
+              AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
+            onFailure("Use Listen once to grant speech and microphone access."); return
+        }
+        let choices = [Locale(identifier:"en-IN"),Locale.current,Locale(identifier:"en-US")]
+        guard let recog = choices.compactMap({ SFSpeechRecognizer(locale:$0) })
+                .first(where: { $0.isAvailable && $0.supportsOnDeviceRecognition }) else {
+            onFailure("On-device recognition unavailable. Wake mode stays off."); return
+        }
+        let id = UUID()
+        generation = id
+        recognizer = recog
+        let audio = AVAudioEngine()
+        let node = audio.inputNode
+        let format = node.outputFormat(forBus: 0)
+        guard format.sampleRate > 0, format.channelCount > 0 else {
+            stop(); onFailure("No microphone for wake mode."); return
+        }
+        let req = SFSpeechAudioBufferRecognitionRequest()
+        req.shouldReportPartialResults = true
+        req.requiresOnDeviceRecognition = true
+        req.contextualStrings = ["Hey Neuro", "Hey NeuroOS"]
+        request = req
+        engine = audio
+        node.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in req.append(buffer) }
+        audio.prepare()
+        do { try audio.start() }
+        catch { stop(); onFailure("Wake microphone failed: \(error.localizedDescription)"); return }
+        task = recog.recognitionTask(with:req) { [weak self] result,error in
+            DispatchQueue.main.async {
+                guard let self = self, self.generation == id else { return }
+                if let result = result {
+                    let spoken = result.bestTranscription.formattedString.lowercased()
+                    if spoken.range(of: #"\bhey\s+neuro(?:\s*os)?\b"#, options:.regularExpression) != nil {
+                        self.stop()
+                        self.onWake()
+                        return
+                    }
+                    if result.isFinal {
+                        self.stop(); self.onRetry(); return
+                    }
+                }
+                if let error = error {
+                    let code = (error as NSError).code
+                    self.stop()
+                    if code == 1110 { self.onRetry() }
+                    else { self.onFailure("Wake recognition stopped. Enable it again when ready.") }
+                }
+            }
+        }
+        timer = Timer.scheduledTimer(withTimeInterval: 45, repeats:false) { [weak self] _ in
+            self?.stop(); self?.onRetry()
+        }
+    }
+    func stop() {
+        generation = nil
+        timer?.invalidate(); timer = nil
+        if let engine = engine { engine.stop(); engine.inputNode.removeTap(onBus:0) }
+        engine = nil
+        request?.endAudio()
+        task?.cancel()
+        task = nil; request = nil; recognizer = nil
+    }
+}
+
+final class PulseOrb: NSView {
+    var mode = "idle"
+    private var timer: Timer?
+    private var phase: CGFloat = 0
+    func setMode(_ value:String) {
+        if value == mode { return }
+        mode = value
+        timer?.invalidate(); timer = nil
+        if value != "idle" {
+            timer = Timer.scheduledTimer(withTimeInterval:0.05,repeats:true) { [weak self] _ in
+                guard let self = self else { return }
+                self.phase += 0.08
+                self.needsDisplay = true
+            }
+        }
+        needsDisplay = true
+    }
+    deinit { timer?.invalidate() }
+    override func draw(_ dirtyRect:NSRect) {
+        let center = NSPoint(x:bounds.midX,y:bounds.midY)
+        let tint = NSColor(red:0.29,green:0.91,blue:0.83,alpha:1)
+        let accent = mode == "working" ? NSColor(red:0.40,green:0.68,blue:1,alpha:1) : tint
+        for i in 0..<5 {
+            let radius = CGFloat(16+i*7)
+            accent.withAlphaComponent(CGFloat(0.20-Double(i)*0.023)).setFill()
+            NSBezierPath(ovalIn:NSRect(x:center.x-radius,y:center.y-radius,width:radius*2,height:radius*2)).fill()
+        }
+        for i in 0..<3 {
+            let ring=NSBezierPath()
+            let start = phase*CGFloat(28+i*6)+CGFloat(i*82)
+            ring.appendArc(withCenter:center,radius:CGFloat(27+i*7),startAngle:start,endAngle:start+CGFloat(242-i*35))
+            ring.lineWidth=1.8-CGFloat(i)*0.35
+            accent.withAlphaComponent(0.9-CGFloat(i)*0.2).setStroke()
+            ring.stroke()
+        }
+        let wave=NSBezierPath()
+        for i in 0..<33 {
+            let x=center.x-20+CGFloat(i)*1.25
+            let amp:CGFloat = mode == "idle" ? 4 : 9
+            let y=center.y+sin(CGFloat(i)*0.54+phase*2)*amp
+            if i==0 { wave.move(to:NSPoint(x:x,y:y)) } else { wave.line(to:NSPoint(x:x,y:y)) }
+        }
+        wave.lineWidth=1.7
+        accent.setStroke(); wave.stroke()
+    }
+}
+
+final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpeechSynthesizerDelegate, UNUserNotificationCenterDelegate {
     let installation: Installation
     let api: LocalAPI
     let voice = VoiceCapture()
+    let wake = WakeCapture()
+    let orb = PulseOrb()
+    var wakeEnabled = false
+    var followups = false
+    var proactive = false
+    var wakeItem: NSMenuItem?
+    var followItem: NSMenuItem?
+    var alertItem: NSMenuItem?
+    var reminderPoll: Timer?
+    var alertBusy = false
+    var restoreScreen = false
+    var closing = false
     let synthesizer = AVSpeechSynthesizer()
     var statusItem: NSStatusItem!
     var panel: NSPanel!
@@ -291,10 +432,32 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate {
             item.target = self
             menu.addItem(item)
         }
+        let w = NSMenuItem(title:"Enable Hey Neuro",action:#selector(toggleWake),keyEquivalent:"")
+        let f = NSMenuItem(title:"Conversation mode",action:#selector(toggleFollowups),keyEquivalent:"")
+        let a = NSMenuItem(title:"Reminder notifications",action:#selector(toggleAlerts),keyEquivalent:"")
+        for (index,item) in [w,f,a].enumerated() { item.target=self; menu.insertItem(item,at:index+1) }
+        wakeItem=w; followItem=f; alertItem=a
+        synthesizer.delegate=self
+        UNUserNotificationCenter.current().delegate=self
+        wake.onWake = { [weak self] in self?.showVoice() }
+        wake.onRetry = { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline:.now()+1.2) { self?.refreshWake() }
+        }
+        wake.onFailure = { [weak self] text in
+            guard let self=self else { return }
+            self.wakeEnabled=false; self.wake.stop(); self.updateButtons()
+            self.positionPanel(); self.panel.makeKeyAndOrderFront(nil); self.status.stringValue=text
+        }
         buildPanel()
+        if UserDefaults.standard.bool(forKey:"NeuroOSReminders") {
+            startAlerts(requestPermission:false)
+        }
         voice.onStatus = { [weak self] text in self?.status.stringValue = text }
         voice.onText = { [weak self] text in self?.goal.string = text }
-        voice.onIdle = { [weak self] in self?.updateButtons() }
+        voice.onIdle = { [weak self] in
+            self?.updateButtons()
+            DispatchQueue.main.asyncAfter(deadline: .now()+0.6) { self?.refreshWake() }
+        }
         voice.onComplete = { [weak self] text in
             guard let self = self, self.panel.isVisible else { return }
             self.goal.string = text
@@ -303,38 +466,46 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func buildPanel() {
-        panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 418, height: 390),
+        panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 450, height: 510),
                         styleMask: [.titled, .closable, .utilityWindow, .nonactivatingPanel],
                         backing: .buffered, defer: false)
         panel.title = "NeuroOS"
+        panel.appearance = NSAppearance(named:.darkAqua)
         panel.isReleasedWhenClosed = false
         panel.isFloatingPanel = true
         panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         panel.delegate = self
-        let content = NSView(frame: NSRect(x: 0, y: 0, width: 418, height: 390))
+        let content = NSView(frame: NSRect(x: 0, y: 0, width: 450, height: 510))
+        content.wantsLayer = true
+        content.layer?.backgroundColor=NSColor(red:0.055,green:0.088,blue:0.125,alpha:1).cgColor
         panel.contentView = content
 
-        let heading = NSTextField(labelWithString: "What can I do for you?")
-        heading.font = .systemFont(ofSize: 18, weight: .semibold)
-        heading.frame = NSRect(x: 18, y: 344, width: 382, height: 28)
+        let heading = NSTextField(labelWithString:"NEUROOS")
+        heading.font = .monospacedSystemFont(ofSize:14,weight:.semibold)
+        heading.textColor=NSColor(red:0.53,green:0.93,blue:0.88,alpha:1)
+        heading.alignment = .center
+        heading.frame=NSRect(x:18,y:478,width:414,height:23)
         content.addSubview(heading)
-        status.font = .systemFont(ofSize: 12)
+        orb.frame=NSRect(x:175,y:382,width:100,height:96)
+        content.addSubview(orb)
+        status.font = .systemFont(ofSize:12)
         status.textColor = .secondaryLabelColor
-        status.frame = NSRect(x: 18, y: 300, width: 382, height: 40)
+        status.alignment = .center
+        status.frame = NSRect(x:18,y:341,width:414,height:43)
         content.addSubview(status)
-        addText(goal, to: content, frame: NSRect(x: 18, y: 232, width: 382, height: 64), editable: true)
-        addText(result, to: content, frame: NSRect(x: 18, y: 44, width: 382, height: 148), editable: false)
-        result.string = "Your command and result stay in this panel. Speech may use Apple’s service if on-device recognition is unavailable."
-        configure(listen, action: #selector(listenClick), frame: NSRect(x: 18, y: 198, width: 90, height: 28), content: content)
-        configure(run, action: #selector(runClick), frame: NSRect(x: 114, y: 198, width: 90, height: 28), content: content)
-        configure(stop, action: #selector(stopClick), frame: NSRect(x: 210, y: 198, width: 90, height: 28), content: content)
-        configure(check, action: #selector(checkClick), frame: NSRect(x: 306, y: 198, width: 94, height: 28), content: content)
+        addText(goal,to:content,frame:NSRect(x:18,y:275,width:414,height:62),editable:true)
+        addText(result,to:content,frame:NSRect(x:18,y:44,width:414,height:190),editable:false)
+        result.string = "Ready. Click Listen or enable Hey Neuro in the menu. Your commands run on this Mac."
+        configure(listen,action:#selector(listenClick),frame:NSRect(x:18,y:240,width:98,height:28),content:content)
+        configure(run,action:#selector(runClick),frame:NSRect(x:123,y:240,width:98,height:28),content:content)
+        configure(stop,action:#selector(stopClick),frame:NSRect(x:228,y:240,width:98,height:28),content:content)
+        configure(check,action:#selector(checkClick),frame:NSRect(x:333,y:240,width:99,height:28),content:content)
         run.keyEquivalent = "\r"
         run.bezelStyle = .rounded
-        configure(approve, action: #selector(approveClick), frame: NSRect(x: 18, y: 10, width: 112, height: 28), content: content)
-        configure(decline, action: #selector(declineClick), frame: NSRect(x: 138, y: 10, width: 112, height: 28), content: content)
-        speak.frame = NSRect(x: 266, y: 10, width: 134, height: 24)
+        configure(approve,action:#selector(approveClick),frame:NSRect(x:18,y:10,width:124,height:28),content:content)
+        configure(decline,action:#selector(declineClick),frame:NSRect(x:148,y:10,width:116,height:28),content:content)
+        speak.frame = NSRect(x:286,y:10,width:146,height:24)
         speak.state = .on
         speak.target = self
         speak.action = #selector(speakToggle)
@@ -349,6 +520,9 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate {
         scroll.autohidesScrollers = true
         text.frame = NSRect(origin: .zero, size: scroll.contentSize)
         text.font = .systemFont(ofSize: 13)
+        text.backgroundColor=NSColor(red:0.09,green:0.14,blue:0.19,alpha:1)
+        text.textColor=NSColor(red:0.90,green:0.95,blue:0.99,alpha:1)
+        text.insertionPointColor = .systemTeal
         text.textContainerInset = NSSize(width: 7, height: 7)
         text.isEditable = editable
         text.isSelectable = true
@@ -380,6 +554,20 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate {
         decline.isHidden = reviewID == nil
         approve.isEnabled = !working
         decline.isEnabled = !working
+        let mode = working ? "working" : voice.active ? "listening" : "idle"
+        orb.setMode(panel.isVisible ? mode : "idle")
+        wakeItem?.title = wakeEnabled ? "Disable Hey Neuro" : "Enable Hey Neuro"
+        wakeItem?.state = wakeEnabled ? .on : .off
+        followItem?.state = followups ? .on : .off
+        alertItem?.state = proactive ? .on : .off
+        if let button=statusItem.button {
+            button.toolTip=wakeEnabled ? "NeuroOS · Hey Neuro enabled (on-device)" : "NeuroOS — click to speak"
+            button.image=NSImage(systemSymbolName:wakeEnabled ? "waveform.circle.fill" : "waveform",accessibilityDescription:"NeuroOS")
+            button.image?.isTemplate=true
+        }
+        if wakeEnabled {
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.6) { [weak self] in self?.refreshWake() }
+        }
     }
 
     @objc func clicked(_ sender: NSStatusBarButton) {
@@ -404,6 +592,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func startListening() {
         guard !working && !checking && reviewID == nil else { return }
+        wake.stop()
         synthesizer.stopSpeaking(at: .immediate)
         goal.string = ""
         result.string = "Pause when you finish speaking. Your final words run automatically. Use Stop to cancel."
@@ -481,7 +670,12 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard !command.isEmpty && command.unicodeScalars.count <= 1100 else {
             status.stringValue = "Enter a command of 1–1100 characters."; return
         }
+        wake.stop()
+        synthesizer.stopSpeaking(at:.immediate)
         voice.cancel()
+        let screenPattern = #"^(?:please\s+)?(?:(?:look at|describe|explain|summarize|analy[sz]e|read)\s+(?:my|the|this)\s+(?:screen|code|error|pdf|window|document)|what(?:'s| is)\s+(?:on|shown on)\s+my screen)"#
+        restoreScreen = command.range(of:screenPattern,options:[.regularExpression,.caseInsensitive]) != nil
+        if restoreScreen { panel.orderOut(nil) }
         goal.string = command
         requestID = UUID()
         let id = requestID
@@ -578,25 +772,120 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 else if let name = file["name"] as? String { lines.append("Created: " + name) }
             }
             result.string = lines.joined(separator: "\n\n")
+            if restoreScreen { restoreScreen=false; panel.makeKeyAndOrderFront(nil) }
             status.stringValue = terminal.replacingOccurrences(of: "_", with: " ").capitalized
             if speak.state == .on, spokeID != id, terminal != "stopped", panel.isVisible {
                 spokeID = id
                 let reply = state["intent"] as? String == "answer" ? (output["text"] as? String ?? summary) : summary
                 let utterance = AVSpeechUtterance(string: String(reply.prefix(3500)))
-                utterance.voice = AVSpeechSynthesisVoice(language: "en-IN")
+                utterance.voice = AVSpeechSynthesisVoice.speechVoices()
+                    .filter { $0.language == "en-IN" }
+                    .max { $0.quality.rawValue < $1.quality.rawValue } ?? AVSpeechSynthesisVoice(language:"en-IN")
                 synthesizer.speak(utterance)
+            } else {
+                DispatchQueue.main.asyncAfter(deadline:.now()+0.6) { [weak self] in self?.refreshWake() }
             }
         }
         updateButtons()
     }
 
+    func refreshWake() {
+        guard !closing, wakeEnabled, !voice.active, !working, !checking,
+              reviewID == nil, !synthesizer.isSpeaking else { return }
+        wake.start()
+    }
+    @objc func toggleWake() {
+        wakeEnabled.toggle()
+        if wakeEnabled {
+            refreshWake()
+        } else { wake.stop() }
+        updateButtons()
+    }
+    @objc func toggleFollowups() {
+        followups.toggle()
+        updateButtons()
+    }
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self=self, !self.closing else { return }
+            if self.followups && self.panel.isVisible && !self.working && !self.checking && self.reviewID == nil && !self.voice.active {
+                self.startListening()
+            } else { self.refreshWake() }
+        }
+    }
+    @objc func toggleAlerts() {
+        if proactive {
+            proactive=false
+            UserDefaults.standard.set(false,forKey:"NeuroOSReminders")
+            reminderPoll?.invalidate(); reminderPoll=nil
+            updateButtons()
+        } else { startAlerts(requestPermission:true) }
+    }
+    func startAlerts(requestPermission:Bool) {
+        let center=UNUserNotificationCenter.current()
+        let begin: (Bool) -> Void = { [weak self] granted in
+            DispatchQueue.main.async {
+                guard let self=self, !self.closing else { return }
+                self.proactive=granted
+                UserDefaults.standard.set(granted,forKey:"NeuroOSReminders")
+                self.updateButtons()
+                guard granted else {
+                    if requestPermission {
+                        self.positionPanel(); self.panel.makeKeyAndOrderFront(nil)
+                        self.status.stringValue="Enable NeuroOS notifications in System Settings."
+                    }
+                    return
+                }
+                self.ensureBackend(deadline:Date().addingTimeInterval(45)) { _ in
+                    guard self.proactive else { return }
+                    self.reminderPoll?.invalidate()
+                    self.reminderPoll=Timer.scheduledTimer(withTimeInterval:12,repeats:true) { [weak self] _ in self?.pollAlerts() }
+                    self.pollAlerts()
+                }
+            }
+        }
+        if requestPermission {
+            center.requestAuthorization(options:[.alert,.sound]) { granted,_ in begin(granted) }
+        } else {
+            center.getNotificationSettings { settings in
+                begin(settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional)
+            }
+        }
+    }
+    func pollAlerts() {
+        guard proactive, !alertBusy else { return }
+        alertBusy=true
+        api.request("/api/briefing") { [weak self] reply in
+            guard let self=self else { return }
+            self.alertBusy=false
+            guard self.proactive,case .success(let payload)=reply else { return }
+            let alerts=payload["alerts"] as? [Payload] ?? []
+            var seen=UserDefaults.standard.stringArray(forKey:"NeuroOSSeenAlerts") ?? []
+            for alert in alerts.reversed() {
+                guard let id=alert["id"] as? String,!seen.contains(id) else { continue }
+                seen.append(id)
+                let content=UNMutableNotificationContent()
+                content.title="NeuroOS"
+                content.body = alert["kind"] as? String == "watch" ?
+                    "Your internship search has an update. Ask for your daily briefing." :
+                    "A reminder is due. Ask NeuroOS to list your reminders."
+                content.sound = .default
+                UNUserNotificationCenter.current().add(UNNotificationRequest(identifier:id,content:content,trigger:nil))
+            }
+            UserDefaults.standard.set(Array(seen.suffix(100)),forKey:"NeuroOSSeenAlerts")
+        }
+    }
+    func userNotificationCenter(_ center:UNUserNotificationCenter,willPresent notification:UNNotification,withCompletionHandler completionHandler:@escaping (UNNotificationPresentationOptions)->Void) {
+        completionHandler([.banner,.sound])
+    }
     @objc func speakToggle() {
-        if speak.state == .off { synthesizer.stopSpeaking(at: .immediate) }
+        if speak.state == .off { synthesizer.stopSpeaking(at: .immediate); refreshWake() }
     }
 
     @objc func checkClick() {
         guard !working && !checking && !voice.active else { return }
         checking = true
+        wake.stop()
         updateButtons()
         status.stringValue = "Checking current mission…"
         api.connect { response in
@@ -654,6 +943,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if working && !sent {
             requestID = UUID(); working = false
             status.stringValue = "Command cancelled before submission."
+            if restoreScreen { restoreScreen=false; panel.makeKeyAndOrderFront(nil) }
             updateButtons(); return
         }
         guard working || reviewID != nil else { return }
@@ -689,10 +979,13 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate {
         polling?.invalidate(); polling = nil
         status.stringValue = message
         result.string = message
+        if restoreScreen { restoreScreen=false; panel.makeKeyAndOrderFront(nil) }
         updateButtons()
+        refreshWake()
     }
 
     func windowWillClose(_ notification: Notification) {
+        orb.setMode("idle")
         voice.cancel()
         synthesizer.stopSpeaking(at: .immediate)
         if working && !sent { requestID = UUID(); working = false; updateButtons() }
@@ -702,6 +995,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate {
         positionPanel()
         panel.makeKeyAndOrderFront(nil)
         checking = true
+        wake.stop()
         updateButtons()
         status.stringValue = "Checking runtime access…"
         ensureBackend(deadline: Date().addingTimeInterval(45)) { [weak self] response in
@@ -760,6 +1054,10 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc func quit() { NSApp.terminate(nil) }
     func applicationWillTerminate(_ notification: Notification) {
+        closing=true
+        reminderPoll?.invalidate()
+        wake.stop()
+        orb.setMode("idle")
         voice.cancel()
         synthesizer.stopSpeaking(at: .immediate)
         polling?.invalidate()

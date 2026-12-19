@@ -135,7 +135,7 @@ def compile_native(bundle: Path) -> None:
     try:
         subprocess.run(["/usr/bin/xcrun", "swiftc", "-swift-version", "5", "-O",
                         "-framework", "AppKit", "-framework", "Speech",
-                        "-framework", "AVFoundation", "-framework", "ApplicationServices", str(source), "-o", str(executable)],
+                        "-framework", "AVFoundation", "-framework", "ApplicationServices", "-framework", "UserNotifications", str(source), "-o", str(executable)],
                        check=True, capture_output=True, text=True)
         subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", str(bundle)],
                        check=True, capture_output=True, text=True)

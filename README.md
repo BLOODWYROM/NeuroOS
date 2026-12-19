@@ -21,6 +21,16 @@ npx vercel deploy --prod
 
 See [Vercel deployment instructions](docs/vercel.md) for more detail.
 
+## NeuroOS 3.0 — native personal assistant beta
+
+The Mac menu bar assistant now offers an optional on-device **Hey Neuro** wake
+phrase, spoken follow-ups, a native animated orb, opt-in conversation memory,
+screen and project explanations, saved routines, reminders, Calendar briefings,
+public internship search watches and device status. Optional Home Assistant light
+control and a TLS-protected read-only mobile briefing extend the desktop agent.
+
+[Update, example commands, permissions and optional integrations](docs/personal-assistant.md)
+
 ## NeuroOS v2.10 — voice playback in Chrome
 
 Say **Play Tere Te on YouTube**, **Pause YouTube**, or **Open Prime Video and play The Boys** in the Mac panel. NeuroOS now routes web playback directly to a separate Chrome profile and checks for an advancing player. JioHotstar and other compatible sites are supported experimentally. Sign-in, subscriptions and player prompts may require manual steps.
