@@ -4,6 +4,23 @@
 
 ![Virtual desktop after the agent calculates 12 * 8 + 5](docs/calculator-demo.png)
 
+## Public web demo and Vercel deployment
+
+The `public-site/` directory is a static public website with an interactive
+browser sandbox, installation steps, and the source download for the macOS beta.
+The hosted demo does not control visitors' computers; the local companion
+remains responsible for native operations and permission prompts.
+
+From the repository root, deploy only the public directory:
+
+```bash
+cd public-site
+npx vercel login
+npx vercel deploy --prod
+```
+
+See [Vercel deployment instructions](docs/vercel.md) for more detail.
+
 ## NeuroOS v2.6.1 — verified Apple Music playback
 
 Native Music control now supports **Open Apple Music and play music**,
