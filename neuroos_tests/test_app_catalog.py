@@ -49,14 +49,10 @@ class AppCatalogTests(unittest.TestCase):
         self.assertEqual(parse_mission("Open YouTube on my MacBook").kind,"website")
         self.assertEqual(parse_mission("Open the website of Amazon on my MacBook").kind,"website")
         self.assertEqual(parse_mission("Please show me all installed apps on my MacBook").kind,"list_apps")
-        for goal,app in [
-            ("Open the Notes application and create a note","Notes"),
-            ("I want you to open the Music app and play a song","Music"),
-            ("Open the Music app and start playing songs","Music"),
-        ]:
-            with self.subTest(goal=goal):
-                action=route_request(goal,native_agent=True,auto_plan=True)
-                self.assertEqual((action.kind,action.app),("native_gui",app))
+        action=route_request("Open the Notes application and create a note",native_agent=True,auto_plan=True)
+        self.assertEqual((action.kind,action.app),("native_gui","Notes"))
+        for goal in ["I want you to open the Music app and play a song","Open the Music app and start playing songs"]:
+            self.assertEqual(route_request(goal,native_agent=True,auto_plan=True),Mission("music_control",app="music",source="play"))
 
     def test_controller_launches_music_and_notes_without_model(self):
         backend=FakeDesktop()

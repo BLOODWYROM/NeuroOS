@@ -11,6 +11,7 @@ from urllib.parse import quote_plus
 from .missions import BROWSERS, MAX_LAUNCHES, Cancelled, Mission, WEBSITES, parse_mission, website_url
 from .agent_plan import MESSAGE_TOOLS, should_plan, plan_request, execute_plan
 from .native_agent import parse_native
+from .music import parse_music
 from .whatsapp import parse_command
 
 SITE_SEARCH = {
@@ -108,10 +109,10 @@ def split_tasks(goal: str) -> list[str]:
         # Keep successive in-app instructions together until an explicit
         # destination changes. "Create, then type" isn't a new worker.
         handoff = re.match(r"^(?:open(?: up)?|switch to|go back to|return to|go to|take me to|launch|start|control|use)\b",tail,re.I)
-        if not handoff and not parse_site_search(tail) and not parse_native(tail) and parse_native(prefix) and not re.match(r"^\s*;",match[0]):
+        if not handoff and not parse_site_search(tail) and not parse_native(tail) and not (parse_music(prefix) and parse_music(tail)) and parse_native(prefix) and not re.match(r"^\s*;",match[0]):
             continue
         is_and = bool(re.search(r"\band\s*$", match[0], re.I))
-        if is_and and (APP_ACTION.match(tail) or re.match(SEARCH_VERBS + r"\b", tail,re.I)):
+        if is_and and not (parse_music(prefix) and parse_music(tail)) and (APP_ACTION.match(tail) or re.match(SEARCH_VERBS + r"\b", tail,re.I)):
             # "Open Notes and create..." / "Open Amazon and search..." are one
             # scoped action; don't detach what to do from its destination.
             if re.fullmatch(r"(?:open(?: up)?|switch to|go back to|return to|go to|go into|launch|use|access|bring up)\s+[^,;\n]+", prefix, re.I) and not re.search(r"\band\b", prefix, re.I):
@@ -126,6 +127,8 @@ def split_tasks(goal: str) -> list[str]:
 
 def route_single(goal: str, *, native_agent: bool) -> Mission:
     goal=re.sub(r"^(?:switch to|return to|go back to)\s+","open ",goal.strip(),flags=re.I)
+    if music := parse_music(goal):
+        return music
     if site := parse_site_search(goal):
         return site
     # Calculator and simple launch lists must precede the generic AX planner.

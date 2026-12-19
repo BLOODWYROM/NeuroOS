@@ -37,6 +37,7 @@ APPS = {
     "settings": ("System Settings", "com.apple.systempreferences"),
     "system settings": ("System Settings", "com.apple.systempreferences"),
     "music": ("Music", "com.apple.Music"),
+    "apple music": ("Music", "com.apple.Music"),
     "photos": ("Photos", "com.apple.Photos"),
     "messages": ("Messages", "com.apple.MobileSMS"),
     "mail": ("Mail", "com.apple.mail"),
@@ -688,6 +689,9 @@ class MissionExecutor:
             return {"summary":"NeuroOS replied", "intent":"answer", "app":None,
                     "text":reply,"status":"completed"}
         progress("plan", "success", f"Intent: desktop task · {mission.kind}")
+        if mission.kind == "music_control":
+            from .music import execute_music
+            return execute_music(self,mission,cancelled,progress)
         if mission.kind == "contact_save":
             return {"summary":self.messaging.save(mission.app,mission.content),"status":"completed","app":None}
         if mission.kind == "contact_forget":

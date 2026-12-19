@@ -39,6 +39,7 @@ class AutomaticController:
         self.local_model=planner
         self.auto_plan=auto_plan
         self.native_agent=native_agent
+        self.executor.music_catalog_enabled=native_agent
         self.personal_whatsapp=personal_whatsapp
         self.allow_preview=allow_preview
         self.personal_sender=(personal_sender or PersonalSender()) if personal_whatsapp else None

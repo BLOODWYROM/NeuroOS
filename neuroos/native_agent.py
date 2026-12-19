@@ -375,6 +375,13 @@ def run_agent(driver,model,goal,cancelled,progress,max_steps=MAX_NATIVE_STEPS):
 
 
 def execute_native(executor,app,goal,cancelled,progress):
+    # A model-decomposed Music task uses the same deterministic adapter when
+    # its playback intent is explicit, rather than guessing generic buttons.
+    if natural_app_name(app).casefold() in {"music","apple music"}:
+        from .music import parse_music
+        mission=parse_music("Use Music: "+goal)
+        if mission:
+            return executor.execute(mission,cancelled,progress)
     if BLOCKED_NAMES.search(app):
         raise ValueError("This app requires a dedicated integration or supervised mode")
     if executor.planner is None:

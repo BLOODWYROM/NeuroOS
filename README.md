@@ -4,6 +4,29 @@
 
 ![Virtual desktop after the agent calculates 12 * 8 + 5](docs/calculator-demo.png)
 
+## NeuroOS v2.6.1 — verified Apple Music playback
+
+Native Music control now supports **Open Apple Music and play music**,
+**Play "Blinding Lights" by The Weeknd on Apple Music**, **Pause music**,
+**Resume music**, **Next song**, **Previous track**, and **Stop music**.
+It invokes the Music application's fixed Apple Event playback commands
+instead of asking the language model to guess UI buttons. Exact song and
+artist matches are searched in the Music library, including cloud tracks
+added to that library. Duplicate matches stop rather than choosing a random
+version. Player state and track metadata are read back before reporting success.
+
+On first use macOS may request **Automation** permission for the host
+(Terminal or NeuroOS launcher) to control Music. Allow it if you want playback
+control, or check System Settings → Privacy & Security → Automation. This is
+separate from Accessibility and screen recording. Direct playback and track
+lookup do not need screen recording or Ollama. With the optional native
+Accessibility controller enabled, tracks not in the library get a best-effort
+search and playback attempt in the signed-in Apple Music catalog. Catalog
+availability, subscription, sign-in, and exposed Music controls vary; add the
+song to your library for more reliable playback. A failed or wrong-track
+readback never counts as success. No song downloads, account changes, store
+purchases, or arbitrary generated scripts are enabled.
+
 ## NeuroOS v2.6 — native app discovery and installable macOS beta
 
 Type or say **Open Music**, **Open the Notes application**, **List installed apps**,

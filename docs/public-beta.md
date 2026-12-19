@@ -1,4 +1,4 @@
-# NeuroOS v2.6 — macOS public beta
+# NeuroOS v2.6.1 — macOS public beta
 
 ## Installation for a new Mac
 
@@ -33,12 +33,16 @@ Try these typed or spoken requests:
 - List installed apps
 - Open the app called Pixelmator Pro (if installed)
 - Open the Notes app and create a note titled Study plan
-- Open Music and play a song
+- Open Apple Music and play music
+- Play "Blinding Lights" by The Weeknd on Apple Music
+- Pause music, Resume music, Next song, Previous track, Stop music
 - Open Notes and create a note, then switch to Calendar and show this week
 
 Opening apps is a deterministic native OS operation, not an LLM answer. App discovery reads installed application bundle metadata in standard system/user Application directories and uses Launch Services lookup for named apps elsewhere. Known names such as Music use stable bundle identifiers. Explicit app wording never falls back to a website. Bare unknown names may fall back to website discovery only if no installed app was found. Ambiguous names require disambiguation. Native launches report verified foreground identity or clearly identify an unconfirmed launch.
 
-Actual in-app actions are experimental: a local model selects fresh macOS Accessibility controls, verifies the app/process and observes the result. Supported tasks do not need repeated approvals after Start. A task may still stop if the app lacks accessible controls, the window changes, permission is missing, a control is ambiguous, or a request exceeds the action budget. Browsers, terminals, settings, credential managers, messaging apps and other sensitive contexts are not subject to unrestricted autonomous clicking. Existing dedicated website, personal WhatsApp, file and research workflows are available; other actions require a supported integration or supervised visual mode. Native app launch is broader than autonomous in-app support. No claim of compatibility with every app or every action is made.
+Music playback has a dedicated native adapter. When first invoked, allow the host to control Music under macOS Privacy & Security → Automation. Named tracks are selected in the library by exact title and optional artist and verified against Music's reported current track and state. Out-of-library catalog playback is best-effort and requires signed-in catalog access and native Accessibility control. If catalog search fails, add the song to the library and retry.
+
+Actual general in-app actions are experimental: a local model selects fresh macOS Accessibility controls, verifies the app/process and observes the result. Supported tasks do not need repeated approvals after Start. A task may still stop if the app lacks accessible controls, the window changes, permission is missing, a control is ambiguous, or a request exceeds the action budget. Browsers, terminals, settings, credential managers, messaging apps and other sensitive contexts are not subject to unrestricted autonomous clicking. Existing dedicated website, personal WhatsApp, file and research workflows are available; other actions require a supported integration or supervised visual mode. Native app launch is broader than autonomous in-app support. No claim of compatibility with every app or every action is made.
 
 ## Additional beta workflows
 
