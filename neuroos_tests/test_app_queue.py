@@ -72,6 +72,16 @@ class QueueTests(unittest.TestCase):
         self.assertFalse(self.ctrl.worker.is_alive())
         return self.ctrl.state()["mission_result"]
 
+    def test_spoken_greetings_and_launch(self):
+        self.execute("Say hi to Riya on WhatsApp then say hello to Jay on Instagram and say hey to Dev on Snapchat then open YouTube")
+        self.assertEqual(self.calls,[("whatsapp","Riya","hi"),("instagram","Jay","hello"),("snapchat","Dev","hey")])
+        self.tools.open_website.assert_called_once()
+
+    def test_bad_second_greeting_blocks_first(self):
+        with self.assertRaises(ValueError):
+            self.execute("Say hi to Riya on WhatsApp then say hello to Unknown on Instagram")
+        self.assertFalse(self.calls)
+
     def test_mixed_queue(self):
         result = self.execute(QUEUE + " then open Amazon and find shirts")
         self.assertEqual(

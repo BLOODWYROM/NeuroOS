@@ -7,11 +7,11 @@ import re
 from .missions import MAX_LAUNCHES, Mission
 from .multi_agent import BOUNDARY, COURTESY, opaque_literal, route_request
 from .native_agent import parse_native
-from .whatsapp import DELIMITER, WA, message_request, message_text, parse_command
+from .whatsapp import DELIMITER, WA, message_request, message_text, parse_command, spoken_message
 
 APP = rf"(?:{WA}|insta(?:\s*gram)?|snap\s*chat)"
 OPEN = r"(?:open(?: up)?|go to|launch|switch to|in|on|use|control)"
-VERB = r"(?:send|dm|message|text|tell)"
+VERB = r"(?:send|say|dm|message|text|tell)"
 PREFIX = rf"{OPEN}\s+(?P<app>{APP})\s*[,.:]?\s+(?:(?:and then|and|then)\s+)?"
 REQUEST = (
     r"(?:send\s+(?:a\s+)?(?:(?:direct\s+)?(?:message|dm|text)\s+)?to|(?:dm|message|text|tell)(?:\s+to)?)"
@@ -34,8 +34,8 @@ def _parts(goal):
         raise ValueError("Close the quotation marks around each message before sending.")
     # Also handle speech engines inserting periods between commands.
     boundary = re.compile(
-        BOUNDARY.pattern.replace("send|", "send|dm|message|text|tell|")
-        + r"|(?<=[.!?])\s+(?=(?:open|launch|switch to|send|dm|message|text|tell)\b)",
+        BOUNDARY.pattern.replace("send|", "send|say|dm|message|text|tell|")
+        + r"|(?<=[.!?])\s+(?=(?:open|launch|switch to|send|say|dm|message|text|tell)\b)",
         re.I,
     )
     start = 0
@@ -74,6 +74,10 @@ def _parts(goal):
             continue
         # Unquoted dictation can contain "and open the door". Require a
         # clear transition, or a second independently addressed send.
+        if spoken_message(prefix, APP):
+            yield prefix
+            start = match.end()
+            continue
         if SEND.search(prefix) and not prefix.endswith(('"', "”")):
             explicit = re.match(rf"{OPEN}\s+[^,;\n]+?\s+(?:and |then )+{VERB}\b", tail, re.I) or (
                 SEND.match(tail) and PLATFORM.search(tail)
@@ -89,6 +93,10 @@ def _parts(goal):
 
 def _social(part):
     """Parse the command envelope only. Never rewrite the contents of a DM."""
+    if spoken := spoken_message(part, SOCIAL):
+        name, target, body = spoken
+        app = "instagram" if name.lower().startswith("insta") else "snapchat"
+        return app, target.lstrip("@"), body
     forms = (
         rf"{PREFIX}{REQUEST}\s+{TARGET}{DELIMITER}(?P<body>.+)",
         rf"{PREFIX}send\s+{TARGET}\s+(?:a\s+)?(?:message|dm|text){DELIMITER}(?P<body>.+)",
@@ -181,7 +189,7 @@ def route_messages(goal, messaging, social, app_actions, *, whatsapp_enabled, na
         elif (direct := message_request(part)) and direct[0] in {"message", "send", "tell", "text"}:
             if not whatsapp_enabled:
                 raise ValueError(
-                    "Link WhatsApp and enable --personal-whatsapp before starting the queue."
+                    "Run ./venv/bin/python -m neuroos link-chat whatsapp, then restart NeuroOS. For a manual dashboard use --personal-whatsapp."
                 )
             target = messaging.resolve_personal(direct[1])
             body = direct[2]

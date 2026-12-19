@@ -63,14 +63,58 @@ def _recipient(target):
     return contact_name(target)
 
 
+# A spoken greeting is literal text. Longer message-first requests use quotes
+# so a second "to" or an app name in the text cannot change the recipient.
+GREETING = (
+    r"(?:hi(?: there)?|hello(?: there)?|hey(?: there)?|good (?:morning|afternoon|evening|night)"
+    r"|thanks|thank you|congrats|congratulations|happy birthday|happy new year|bye|goodbye)"
+    r"(?:[!,.])?"
+)
+SPOKEN_BODY = rf'(?:{GREETING}|"[^"]+"|“[^”]+”)'
+
+
+def spoken_message(goal, platform):
+    """Parse a direct, app-addressed greeting or quoted message before chat."""
+    goal = _strip_courtesy(goal)
+    prefix = re.match(
+        rf"^(?:open(?: up)?|launch|go to|switch to|in|on|use)\s+"
+        rf"(?P<app>{platform})\b[\s,:.]+(?:(?:and then|then|and|to)\s+)?", goal, re.I)
+    if prefix:
+        app, rest = prefix["app"], goal[prefix.end():]
+    else:
+        suffix = re.search(
+            rf"\s+(?:on|via|using|through|over|in)\s+(?P<app>{platform})(?:,?\s+please)?[.!?]*$",
+            goal, re.I)
+        if not suffix:
+            return None
+        app, rest = suffix["app"], goal[:suffix.start()]
+    rest = rest.strip().rstrip(".!?")
+    match = re.fullmatch(rf"(?:say|send)\s+(?P<body>{SPOKEN_BODY})\s+to\s+(?P<target>.+)",rest,re.I)
+    if not match:
+        # A pre-existing "saying" or "that" delimiter takes priority over
+        # a trailing greeting, e.g. "tell Pat that I said hi".
+        if re.search(r'\b(?:saying|that|says)\b|[:,]',rest,re.I):
+            return None
+        match = re.fullmatch(rf"(?:message|text|tell|dm|send)\s+(?P<target>.+?)\s+(?P<body>{GREETING})",rest,re.I)
+    if not match:
+        return None
+    target = match["target"].strip()
+    if re.search(r"\b(?:and|or|then|to|via|using|through|saying|that|except|without|instead|but|don't|not)\b",target,re.I):
+        raise ValueError("Specify one exact chat name and one message per command.")
+    return app, target, _body(match["body"])
+
+
 def message_request(goal):
     """Return (verb, exact target, exact body), only for explicit WhatsApp commands.
 
     The model is never responsible for choosing a recipient or for deciding if
-    ordinary dictation is a send. A quoted body or a clear dictation delimiter
-    is required.
+    ordinary dictation is a send. Accept explicit greetings, quoted text
+    and clearly delimited dictation.
     """
     goal=_strip_courtesy(goal)
+    if spoken := spoken_message(goal, WA):
+        _, target, body = spoken
+        return "send", _recipient(target), body
     app_prefix=re.match(OPEN_WA,goal,re.I)
     rest=goal[app_prefix.end():].strip() if app_prefix else goal
     # A request must name WhatsApp outside its message body.
@@ -131,8 +175,8 @@ def message_task_hint(goal):
     if re.match(r"^(?:what|how|why|who|when|where|is|are|can i|should i|do i)\b",goal,re.I) or re.match(r"^(?:write|create|save)\s+(?:a\s+)?(?:note|document)\s*(?::|that says|saying|with the text)",goal,re.I):
         return False
     return bool(re.search(rf"\b{WA}\b",goal,re.I)
-                and re.search(r"\b(?:send|message|text|tell|draft|write|reply|wish)\b",goal,re.I)
-                and re.match(r"^(?:open|launch|go to|switch to|in|on|send|message|text|tell|draft|write|reply|wish|whats\s*app)",goal,re.I))
+                and re.search(r"\b(?:send|say|dm|message|text|tell|draft|write|reply|wish)\b",goal,re.I)
+                and re.match(r"^(?:open|launch|go to|switch to|in|on|use|send|say|dm|message|text|tell|draft|write|reply|wish|whats\s*app)",goal,re.I))
 
 
 def parse_command(goal):

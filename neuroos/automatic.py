@@ -226,8 +226,14 @@ class AutomaticController:
                 result=execute_native(self.executor,mission.app,mission.content,self.cancel.is_set,self._event)
             elif mission.kind=="multi_task":
                 result=execute_tasks(self.executor,mission,self.local_model,self.cancel.is_set,self._event,execute_native,native_agent=self.native_agent,send_task=self._send_task,app_actions=self.app_actions,dispatch_extra=self._extra_task)
+            elif mission.kind=="message_preview":
+                sender = ("Personal sender enabled. The linked chat will be checked at send time."
+                          if self.personal_whatsapp else "Personal sender disabled. Run ./venv/bin/python -m neuroos link-chat whatsapp, then restart NeuroOS.")
+                result={"summary":"WhatsApp preview only. Nothing sent.","status":"completed","app":None,
+                        "text":f"To: {mission.app}\nMessage: {mission.content}","detail":sender}
             elif mission.kind=="message_help":
-                result={"summary":"WhatsApp request needs more information","detail":mission.content,"status":"failed","app":None,"intent":"task"}
+                summary = "WhatsApp sending is disabled. See the setup steps below." if mission.source=="disabled" else "Provide an exact WhatsApp contact and message."
+                result={"summary":summary,"detail":mission.content,"status":"failed","app":None,"intent":"task"}
             elif mission.kind=="personal_send":
                 result=self.personal_sender.send(mission.app,mission.content,self.cancel.is_set,self._event)
             else:
@@ -281,6 +287,8 @@ class AutomaticController:
                 detail = str(exc)[:500]
                 specific = mission.kind in {"web_media", "music_control"} | COMPANION_KINDS | HOME_KINDS
                 summary = detail if specific and len(detail) <= 240 else "Could not complete the request"
+                if mission.kind == "personal_send":
+                    summary = "WhatsApp send unconfirmed. Check the chat before retrying."
                 if mission.kind == "music_control" and isinstance(exc, PermissionError) and "Accessibility" in detail:
                     summary = "Apple Music catalog search needs access. Use Check app access."
                 self.result = {"summary":summary,"intent":self.intent,
@@ -336,7 +344,14 @@ class AutomaticController:
                     raise ValueError("Enter a goal of 1–1100 characters")
                 # Keep deterministic fast paths for simple tasks. Complex
                 # artifact and multi-tool goals are planned and reviewed once.
-                workspace=parse_companion(goal) or parse_home(goal) or parse_workspace(goal)
+                preview=re.fullmatch(r"preview message\s*:\s*(.+)",goal,re.I|re.S)
+                if preview:
+                    parsed=parse_command(preview[1])
+                    if not parsed or parsed[0]!="whatsapp_draft" or not explicit_send(preview[1]):
+                        raise ValueError("Preview one explicit message, e.g. Preview message: Say hi to Riya on WhatsApp")
+                    workspace=Mission("message_preview",parsed[2],app=self.executor.messaging.resolve_personal(parsed[1]))
+                else:
+                    workspace=parse_companion(goal) or parse_home(goal) or parse_workspace(goal)
                 if workspace and workspace.kind=="routine_run":
                     workspace=validate_routine(self.companion.routine(workspace.content),self.native_agent)
                 queue = None if workspace else route_messages(
@@ -352,7 +367,7 @@ class AutomaticController:
                             recipient=self.executor.messaging.resolve_personal(target)
                             mission=Mission("personal_send",content,app=recipient)
                         else:
-                            mission=Mission("message_help","Personal sending is disabled. Run python -m neuroos whatsapp-login once, then restart the dashboard with --personal-whatsapp. Say Write WhatsApp message to create a draft instead.")
+                            mission=Mission("message_help","WhatsApp sending is disabled. Run ./venv/bin/python -m neuroos link-chat whatsapp in the NeuroOS folder, then restart NeuroOS. For a manual dashboard use --personal-whatsapp.",source="disabled")
                     else:
                         mission=Mission("agent_plan",goal) if kind=="whatsapp_business_send" else Mission(kind,content,app=target)
                 else:

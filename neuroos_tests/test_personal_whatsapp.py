@@ -169,6 +169,29 @@ class WebFixtureTests(unittest.TestCase):
         self.assertIn(NUMBER,result["text"])
         self.assertEqual(page.locator(".message-out").count(),1)
 
+    def test_spoken_greeting_to_outgoing_bubble(self):
+        # Playwright stays on its creating thread. Dispatch the controller's
+        # resolved arguments against the isolated browser after the worker ends.
+        with tempfile.TemporaryDirectory() as folder:
+            sender=Mock()
+            sender.send.return_value={"status":"reported_done","summary":"Captured for fixture"}
+            model=Mock()
+            executor=MissionExecutor(Mock(spec=MacTools),model,messaging=WhatsApp(Path(folder)/"contacts"))
+            ctrl=AutomaticController(":memory:",PortableBackend("linux"),model,executor=executor,
+                                     personal_whatsapp=True,personal_sender=sender)
+            try:
+                ctrl.command("/api/start",{"goal":"Say hi to Riya on WhatsApp"})
+                ctrl.worker.join(4)
+                sender.send.assert_called_once()
+                model.request.assert_not_called()
+                target,body=sender.send.call_args.args[:2]
+                page=self.named_page()
+                result=dispatch_chat(WebChat(page),target,body,lambda:False,Mock())
+                self.assertEqual(result["status"],"completed")
+                self.assertEqual(page.locator(".message-out").all_text_contents(),["hi"])
+            finally:
+                ctrl.close()
+
     def test_dom_fixture_duplicate_names_never_send(self):
         page=self.named_page(duplicate=True)
         with self.assertRaisesRegex(RuntimeError,"More than one exact"):

@@ -47,6 +47,63 @@ class MessageRoutingTests(unittest.TestCase):
         self.assertFalse(explicit_send("Write a WhatsApp message to Riya saying Hi!"))
         self.assertFalse(explicit_send("How do I send WhatsApp messages?"))
 
+    def test_greetings_are_literal_and_addressed(self):
+        for goal,body in (
+            ("Say hi to Riya on WhatsApp","hi"),
+            ("Hey Neuro, please say hello to Riya on Whats App.","hello"),
+            ("Open WhatsApp and say good morning to Riya","good morning"),
+            ("Can you say hey to Riya via WhatsApp?","hey"),
+            ("Send hi to Riya on WhatsApp","hi"),
+            ("Message Riya hello on WhatsApp","hello"),
+            ('Say “I am going to class, then open Notes” to Riya on WhatsApp','I am going to class, then open Notes'),
+        ):
+            with self.subTest(goal=goal):
+                self.assertTrue(explicit_send(goal))
+                self.assertEqual(parse_command(goal),("whatsapp_draft","Riya",body))
+
+    def test_greeting_goes_to_personal_sender_once(self):
+        ctrl=self.controller()
+        ctrl.command("/api/start",{"goal":"Say hi to Riya on WhatsApp"})
+        ctrl.worker.join(5)
+        self.assertEqual(ctrl.state()["status"],"completed")
+        self.assertEqual(ctrl.state()["intent"],"task")
+        self.sender.send.assert_called_once()
+        self.assertEqual(self.sender.send.call_args.args[:2],("Riya","hi"))
+        self.model.request.assert_not_called()
+
+    def test_preview_never_launches_or_sends(self):
+        self.messaging.save("Riya",NUMBER)
+        ctrl=self.controller()
+        ctrl.command("/api/start",{"goal":"Preview message: Say hi to Riya on WhatsApp"})
+        ctrl.worker.join(5)
+        result=ctrl.state()["mission_result"]
+        self.assertEqual(result["text"],"To: "+NUMBER+"\nMessage: hi")
+        self.assertIn("Nothing sent",result["summary"])
+        self.sender.send.assert_not_called()
+        self.model.request.assert_not_called()
+
+    def test_unlinked_or_incomplete_say_is_actionable(self):
+        ctrl=self.controller(False)
+        for goal in ("Say hi to Riya on WhatsApp", "Say hi on WhatsApp", "Say something to Riya on WhatsApp"):
+            ctrl.command("/api/start",{"goal":goal})
+            ctrl.worker.join(5)
+            self.assertEqual(ctrl.state()["status"],"failed")
+            self.assertIn("--personal-whatsapp",ctrl.state()["mission_result"]["detail"])
+        self.sender.send.assert_not_called()
+        self.model.request.assert_not_called()
+
+    def test_ambiguous_greeting_and_questions_never_send(self):
+        for goal in ("Say hi to Riya", "How do I say hi to Riya on WhatsApp?",
+                     "Do not say hi to Riya on WhatsApp", "Write a note: Say hi to Riya on WhatsApp",
+                     "Say hi to Riya on WhatsApp but don't send it", "Say how to send a greeting on WhatsApp"):
+            self.assertFalse(explicit_send(goal),goal)
+        ctrl=self.controller()
+        for goal in ("Say hi to Riya and Alex on WhatsApp","Say hi to everyone on WhatsApp"):
+            with self.assertRaises(ValueError):
+                ctrl.command("/api/start",{"goal":goal})
+        self.sender.send.assert_not_called()
+        self.model.request.assert_not_called()
+
     def test_automatic_sender_uses_unknown_name_not_chat_model(self):
         ctrl=self.controller()
         ctrl.command("/api/start",{"goal":"Open WhatsApp, send a message to Riya saying Hi!"})

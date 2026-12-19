@@ -1,4 +1,19 @@
-# WhatsApp and automatic plans (v2.5)
+# WhatsApp and automatic plans
+
+## Menu bar voice commands
+
+From an existing NeuroOS installation, use the following command once if the personal sender is disabled. It opens a dedicated Chrome profile. Link WhatsApp Web, wait for the chat list, then press Enter in Terminal. Restart the runtime to load the new setting.
+
+```sh
+./venv/bin/python -m neuroos link-chat whatsapp
+```
+
+Type `Preview message: Say hi to Riya on WhatsApp` into the panel to inspect the parsed target, exact text and sender setting locally. Preview does not open WhatsApp or verify a live contact. Replace Riya with the exact contact name in your chat list.
+
+With the personal sender enabled, **Say hi to Riya on WhatsApp** requests an immediate send of exactly `hi`. The same works with common greetings like `hello`, `good morning` and `thank you`. You can also say **Open WhatsApp and say hello to Riya**. For longer messages, use **Tell Riya on WhatsApp that I will be there at six** or type **Say "I'll be there at six" to Riya on WhatsApp**. Questions, greeting drafts and incomplete requests do not authorize a send.
+
+The same greeting format works with linked Instagram and Snapchat aliases. See the [chat linking and multi-task guide](app-actions.md).
+
 
 ## Run routine task plans automatically
 
@@ -59,7 +74,7 @@ It never presses Enter blindly, overwrites an existing unmatched draft, sends
 a batch, guesses a recipient or retries an uncertain click. User-defined contact aliases are resolved locally first. Exact name lookup is
 best-effort and intentionally fails on duplicate/unclear visible results,
 group info or a missing verified number. Use the full number to disambiguate.
-Dictated Send/Message/Text/Tell commands naming WhatsApp enter the sender
+Dictated Say/Send/Message/Text/Tell commands naming WhatsApp enter the sender
 without a second approval; Write/Draft commands remain draft-only.
 
 For AI-written content, say `Send a birthday message to Riya on WhatsApp`.
