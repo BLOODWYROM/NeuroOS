@@ -195,8 +195,8 @@ def create_app(home: Path, workspace: Path, python: Path, port: int, *, compiler
                 "LSUIElement": True,
                 "LSMinimumSystemVersion": "12.0",
                 "NSHighResolutionCapable": True,
-                "NSMicrophoneUsageDescription": "Listen only when you click the NeuroOS voice button.",
-                "NSSpeechRecognitionUsageDescription": "Transcribe your requested voice command. Apple may process speech when local recognition is unavailable.",
+                "NSMicrophoneUsageDescription": "Listen when you use voice input or explicitly enable on-device wake phrase detection.",
+                "NSSpeechRecognitionUsageDescription": "Recognize the wake phrase locally when enabled and transcribe requested voice commands. Manual dictation may use Apple online recognition.",
                 "NSAppleEventsUsageDescription": "Run supported tasks in apps such as Music when you request them.",
             }, stream)
         (resources / "installation.json").write_text(json.dumps(config), encoding="utf-8")
