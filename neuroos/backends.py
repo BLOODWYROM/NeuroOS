@@ -267,3 +267,68 @@ class NativeBackend:
             self.pg.press(action.key)
             return Result(True, "Key dispatched; effect not independently verified")
         return Result(False, "Unsupported native action")
+
+
+class AutomaticBackend:
+    """Permission-aware native adapter for bounded automatic workflows.
+
+    App launches and conversational replies do not need screen capture or
+    synthetic input. Those capabilities are loaded only when used and only
+    when macOS confirms the corresponding permission.
+    """
+    live = True
+    mode = "desktop"
+
+    def __init__(self):
+        import sys
+        if sys.platform != "darwin":
+            raise RuntimeError("Native backend is currently supported on macOS only")
+        try:
+            from AppKit import NSWorkspace
+            self.workspace = NSWorkspace.sharedWorkspace()
+        except (ImportError, OSError) as exc:
+            raise RuntimeError("Install requirements-desktop.txt for macOS app support") from exc
+        from .diagnostics import permissions
+        self.permission_status = permissions()
+        self._keyboard = None
+        self._fusion = None
+
+    def frontmost(self) -> dict:
+        return NativeBackend.frontmost(self)
+
+    @property
+    def pg(self):
+        from .diagnostics import permissions
+        if permissions()["accessibility"] is not True:
+            raise PermissionError("Accessibility access is not confirmed; no synthetic keyboard input is allowed")
+        if self._keyboard is None:
+            try:
+                import pyautogui
+                pyautogui.FAILSAFE = True
+                pyautogui.PAUSE = .2
+                self._keyboard = pyautogui
+            except (ImportError, OSError) as exc:
+                raise PermissionError("Keyboard support is unavailable; install desktop dependencies") from exc
+        return self._keyboard
+
+    def observe(self) -> Observation:
+        from .diagnostics import permissions
+        if permissions()["screen_recording"] is not True:
+            raise PermissionError("Screen Recording access is not confirmed; preview disabled")
+        # Only this optional path loads vision dependencies. No capture is
+        # attempted when permission is denied or the check is unavailable.
+        from PIL import ImageGrab
+        import numpy
+        if self._fusion is None:
+            from perception.perception_fusion import PerceptionFusion
+            self._fusion = PerceptionFusion()
+        start = time.perf_counter()
+        front = self.frontmost()
+        if permissions()["screen_recording"] is not True:
+            raise PermissionError("Screen Recording access is not confirmed; preview disabled")
+        image = ImageGrab.grab().convert("RGB")
+        bgr = numpy.ascontiguousarray(numpy.asarray(image)[:, :, ::-1])
+        state = self._fusion.analyze(bgr)
+        if self.frontmost() != front:
+            raise RuntimeError("Foreground app changed during perception")
+        return Observation(image, from_legacy(state), {"frontmost":front}, (time.perf_counter()-start)*1000)

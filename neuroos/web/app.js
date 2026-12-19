@@ -84,7 +84,9 @@ function configure(state) {
     $("start").replaceChildren(document.createTextNode("Send to NeuroOS "),item("span","","→"));
     $("speakLabel").hidden=!canSpeak;
     $("voiceAutoLabel").hidden=false;
-    $("previewDescription").textContent="Captured desktop after supported draft/calculator missions; no continuous recording";
+    $("previewDescription").textContent=state.live.permissions && state.live.permissions.screen_recording!==true
+      ?"Screen Recording not confirmed. Questions, app launches and drafts still work; screen preview is disabled."
+      :"Captured desktop after supported draft/calculator missions; no continuous recording";
     $("emptyPreview").replaceChildren(item("strong","","No captured preview"),item("span","","Open-app missions do not capture private app contents."));
     $("displayMode").textContent="Real macOS · automatic mission";
     $("completedLabel").textContent="Completed requests";

@@ -145,13 +145,13 @@ def serve(port: int, memory_path: str, *, open_browser: bool = True,
           max_steps: int = 15, delay: float = 5.0, supervised: bool = False):
     controller = None
     if mode == "desktop":
-        from .backends import NativeBackend
+        from .backends import AutomaticBackend, NativeBackend
         from .live import LiveController
         from .planners import LocalModelPlanner, CommandPlanner
         planner = LocalModelPlanner(model, vision=vision) if model else CommandPlanner()
         if model:
             planner.check_installed()
-        backend = NativeBackend()
+        backend = NativeBackend() if supervised else AutomaticBackend()
         if supervised:
             controller = LiveController(memory_path, backend, planner, delay=delay, max_steps=max_steps)
         else:
@@ -163,6 +163,9 @@ def serve(port: int, memory_path: str, *, open_browser: bool = True,
     if mode == "desktop":
         print("SUPERVISED DESKTOP: per-action approval." if supervised else
               "AUTOMATIC DESKTOP: Start authorizes one supported local mission. No per-action prompts.")
+        if not supervised:
+            print("Screen Recording is optional for automatic mode; previews require permission.")
+            print("Accessibility is needed only for synthetic input. Answers and app launches still work.")
         print("Close sensitive windows. Press Stop or Ctrl+C to prevent new actions.")
     else:
         print("Simulator only.")

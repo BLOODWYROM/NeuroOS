@@ -351,22 +351,26 @@ class MacTools:
             # Never rewrite or duplicate the draft as a recovery attempt.
             return path, None
 
-    def calculate(self, expression: str, cancelled: Callable[[], bool]) -> tuple[str, dict]:
+    def calculate(self, expression: str, cancelled: Callable[[], bool]) -> tuple[str, dict | None]:
         expected = evaluate(expression)
+        self._check(cancelled)
+        try:
+            self.backend.pg  # Check accessibility before opening or typing into Calculator.
+        except PermissionError:
+            return expected, None
         front = self.open_app("calculator", cancelled)
         time.sleep(.35)
-        pg = self.backend.pg
         def ensure_foreground():
             self._check(cancelled)
             if self.backend.frontmost() != front:
                 raise RuntimeError("Calculator lost focus; no further keyboard input sent")
         ensure_foreground()
-        pg.press("escape")
+        self.backend.pg.press("escape")
         for char in expression:
             ensure_foreground()
-            pg.write(char)
+            self.backend.pg.write(char)
         ensure_foreground()
-        pg.press("enter")
+        self.backend.pg.press("enter")
         return expected, front
 
 
@@ -575,6 +579,10 @@ class MissionExecutor:
                     "app":front["name"], "bundle":front["bundle"],"path":str(path), "text":text, "status":"completed"}
         if mission.kind == "calculate":
             answer, front = self.tools.calculate(mission.content, cancelled)
+            if front is None:
+                progress("calculate", "success", f"Computed {answer} locally without keyboard input")
+                return {"summary":f"Calculated result: {answer}", "text":answer,"app":None,
+                        "status":"completed","detail":"Accessibility/keyboard access is unavailable. Calculated in NeuroOS without opening or typing into Calculator."}
             progress("calculate", "success", f"Computed {answer} and sent the expression to Calculator")
             return {"summary":f"Calculated result: {answer}", "app":front["name"], "bundle":front["bundle"], "text":answer,
                     "status":"reported_done", "detail":"Arithmetic checked independently; inspect Calculator's display."}

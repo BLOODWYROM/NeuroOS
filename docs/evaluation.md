@@ -48,3 +48,7 @@ Headless tests exercise final-only push-to-talk dispatch, cancellation, timeout,
 ## v1.4 conversation and launch batches
 
 Headless tests cover question/command routing, genuine reply generation with mocked Ollama responses, echo/paraphrase recovery, bounded conversation context, model errors and cancellation, no dispatch from model-generated text, validation of the full launch batch, multiple browser URLs in one native call, partial outcomes, and voice-response rendering/deduplication with a mocked browser. Model answer quality, real Chrome tab behavior, and voice synthesis on the target Mac still need local validation.
+
+## v1.4.1 permission-aware startup
+
+Mocked macOS tests verify automatic startup with denied or unknown permissions, question and website dispatch without screen capture, arithmetic without synthetic input, and unchanged supervised permission checks. The real macOS permission state must still be tested locally.

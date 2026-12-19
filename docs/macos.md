@@ -15,9 +15,9 @@ python -m neuroos doctor
 
 Grant **only your terminal application** the macOS permissions needed for Screen Recording and Accessibility, under System Settings → Privacy & Security. Restart the terminal if required. Avoid granting permissions to unrelated applications.
 
-## Automatic missions (v1.4)
+## Automatic missions (v1.4.1)
 
-Running the desktop dashboard without `--supervised` enables automatic missions:
+Running the desktop dashboard without `--supervised` enables automatic missions. Screen Recording and Accessibility are not required at startup in v1.4.1; missing access disables only the corresponding feature. Calculator returns an internally evaluated answer without keyboard input if Accessibility is unavailable. Visual previews are not captured without confirmed Screen Recording access. The supervised mode and its permission checks are unchanged:
 
 ```bash
 python -m neuroos dashboard --mode desktop --model qwen2.5:3b --port 8767

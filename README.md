@@ -59,7 +59,7 @@ flowchart LR
 | Dashboard | Responsive loopback-only web interface; simulator by default, optional supervised desktop mode |
 | Evaluation | Headless unit/integration tests, deterministic workload benchmark and multi-version CI |
 
-## Real macOS dashboard: automatic mode (v1.4)
+## Real macOS dashboard: automatic mode (v1.4.1)
 
 Read [macOS setup and safety](docs/macos.md). Native mode requires the appropriate macOS Screen Recording and Accessibility permissions, Tesseract and the optional desktop dependencies.
 
@@ -83,6 +83,8 @@ python -m neuroos dashboard --mode desktop --port 8767
 | `Open YouTube, GitHub and LinkedIn in Chrome` | Send three websites to Chrome in one batch |
 
 Supported app launches include TextEdit, Calculator, Finder, Calendar, Notes, Safari, Chrome, VS Code, Spotify, and other installed Mac apps by their names. Websites and web searches launch in the default browser. Drafts are private new files under `memory/drafts/` and remain until you choose to remove them; they are not part of the audit database. Preview capture is limited to draft and calculator workflows. Press Stop to prevent new actions; completed changes are not undone.
+
+**Permissions:** Automatic mode starts without Screen Recording or Accessibility permission. Questions, app/website launches, and new draft files still work. Screen previews require confirmed Screen Recording access; Calculator keyboard input requires confirmed Accessibility access. Without keyboard access, arithmetic is computed in the dashboard. Supervised visual mode continues to require its original permission checks.
 
 ### Voice commands (v1.4)
 

@@ -58,6 +58,7 @@ class AutomaticController:
                     "live":{"automatic":True,"busy":self.busy,"phase":"execute" if self.busy else "",
                             "countdown":0,"approval_id":None,"preview_revision":self.revision,
                             "preview_available":bool(self.preview),"notice":self.notice,
+                            "permissions":getattr(self.backend,"permission_status",None),
                             "cancel_requested":self.cancel.is_set() and self.busy}}
 
     def screen(self):
@@ -95,6 +96,9 @@ class AutomaticController:
                     else:
                         with self.lock:
                             self.notice = "The app lost focus before preview capture; inspect the result directly."
+                except PermissionError as exc:
+                    with self.lock:
+                        self.notice = str(exc) + ". The mission result is still available."
                 except Exception:
                     with self.lock:
                         self.notice = "Mission dispatched; preview could not be captured."
