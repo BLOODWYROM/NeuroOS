@@ -15,7 +15,7 @@ python -m neuroos doctor
 
 Grant **only your terminal application** the macOS permissions needed for Screen Recording and Accessibility, under System Settings → Privacy & Security. Restart the terminal if required. Avoid granting permissions to unrelated applications.
 
-## Automatic missions (v1.2)
+## Automatic missions (v1.3)
 
 Running the desktop dashboard without `--supervised` enables automatic missions:
 
@@ -27,12 +27,18 @@ Click Start once and let NeuroOS open the app. No focus switching or additional 
 
 - `Write a note: Hello, I am NeuroOS`: creates a unique private text file in `memory/drafts/` and opens it in TextEdit. Older files are untouched.
 - `Calculate 6 * 7`: opens Calculator, checks the foreground identity before each restricted arithmetic key and calculates the expected result independently.
-- `Open Finder`: launches an approved app without recording its private contents.
+- `Open Finder`: launches an installed app without recording its private contents.
 - `Draft a short note about Python`: uses the installed local model for plain text only.
 
 Keep the dashboard and Ollama running. Return to the dashboard after the mission to inspect its timeline/result. If TextEdit cannot be opened, inspect the verified draft path, not another retry. Stop prevents future actions; it cannot undo completed actions or remove a draft. Drafts are deliberately persisted outside the audit database. The screenshot preview is in memory and is available only for eligible missions. macOS may still require its own initial OS-level permissions.
 
 The automatic workflow scope is intentionally narrow: no arbitrary screen clicks, sending messages, executing commands, changing security settings, deleting files, or editing existing documents.
+
+## Voice input
+
+Open the dashboard in Chrome and click **Speak command**. Approve the browser microphone prompt; macOS may also require Chrome under System Settings → Privacy & Security → Microphone. The microphone does not listen in the background. In automatic mode a completed voice command runs once with no further app-level approval; deselect **Run automatically after speech** to review first. In supervised or demo mode, speech fills the editor only.
+
+Say "Open YouTube", "Open Spotify", "Open Xcode", "Go to example dot com", "Search the web for AI internships in India", or "Write a note that says hello". App names must be installed; website navigation is HTTPS only. NeuroOS launches the site in the default browser and reports dispatch, not successful page load. Browser speech recognition may use an external provider and require internet; no audio is stored by NeuroOS. Use typing or macOS Dictation if the browser does not support speech recognition, denies permission, or reports a network error.
 
 ## Supervised GUI mode
 

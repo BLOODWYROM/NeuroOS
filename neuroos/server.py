@@ -82,6 +82,7 @@ def make_server(port: int, memory_path: str, *, controller=None):
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Permissions-Policy", "microphone=(self), camera=()")
             self.send_header("Cross-Origin-Resource-Policy", "same-origin")
             self.send_header("Content-Security-Policy",
                              "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'")
@@ -104,8 +105,8 @@ def make_server(port: int, memory_path: str, *, controller=None):
             if path == "/":
                 data = (WEB / "index.html").read_text().replace("__SESSION_TOKEN__", token)
                 return self.send(data.encode(), content_type="text/html; charset=utf-8")
-            if path in ("/style.css", "/app.js"):
-                types = {"/style.css": "text/css", "/app.js": "text/javascript"}
+            if path in ("/style.css", "/app.js", "/voice.js"):
+                types = {"/style.css": "text/css", "/app.js": "text/javascript", "/voice.js": "text/javascript"}
                 return self.send((WEB / path[1:]).read_bytes(), content_type=types[path])
             if path == "/api/state":
                 return self.json_response(controller.state())

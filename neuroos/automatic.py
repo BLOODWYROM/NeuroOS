@@ -72,7 +72,7 @@ class AutomaticController:
             # does not undo or falsely label a successfully created draft.
             # Only preview scratch-editor and Calculator workflows. Opening a
             # browser, Finder or Calendar must not capture its potentially private contents.
-            if not self.cancel.is_set() and result.get("bundle") in {"com.apple.TextEdit","com.apple.calculator"} and mission.kind != "open":
+            if not self.cancel.is_set() and result.get("bundle") in {"com.apple.TextEdit","com.apple.calculator"} and mission.kind in {"draft","generate_draft","calculate"}:
                 try:
                     front = self.backend.frontmost()
                     if front.get("bundle") == result["bundle"]:

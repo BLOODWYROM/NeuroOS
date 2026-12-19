@@ -1,7 +1,7 @@
 """Bounded automatic missions: user-authorized, native macOS actions.
 
 These workflows avoid unconstrained model-directed clicks and never overwrite a
-user document, execute arbitrary code, or submit anything to an external service.
+user document, execute arbitrary code, or send messages or submit applications to external services.
 """
 from __future__ import annotations
 from dataclasses import dataclass
@@ -13,12 +13,13 @@ import subprocess
 import tempfile
 import time
 from typing import Callable
+from urllib.parse import quote_plus, urlsplit, urlunsplit
 
 from .backends import evaluate
 from .planners import LocalModelPlanner
 
 
-# Only fixed app identifiers are passed to macOS's open command.
+# Common aliases use stable bundle identifiers; other installed apps use a validated name.
 APPS = {
     "textedit": ("TextEdit", "com.apple.TextEdit"),
     "calculator": ("Calculator", "com.apple.calculator"),
@@ -31,7 +32,72 @@ APPS = {
     "visual studio code": ("Visual Studio Code", "com.microsoft.VSCode"),
     "vs code": ("Visual Studio Code", "com.microsoft.VSCode"),
     "vscode": ("Visual Studio Code", "com.microsoft.VSCode"),
+    "terminal": ("Terminal", "com.apple.Terminal"),
+    "settings": ("System Settings", "com.apple.systempreferences"),
+    "system settings": ("System Settings", "com.apple.systempreferences"),
+    "music": ("Music", "com.apple.Music"),
+    "photos": ("Photos", "com.apple.Photos"),
+    "messages": ("Messages", "com.apple.MobileSMS"),
+    "mail": ("Mail", "com.apple.mail"),
+    "reminders": ("Reminders", "com.apple.reminders"),
+    "spotify": ("Spotify", "com.spotify.client"),
+    "whatsapp": ("WhatsApp", "net.whatsapp.WhatsApp"),
 }
+
+# Explicit navigation only; the website content never becomes an agent instruction.
+WEBSITES = {
+    "youtube": "https://www.youtube.com/",
+    "you tube": "https://www.youtube.com/",
+    "google": "https://www.google.com/",
+    "gmail": "https://mail.google.com/",
+    "github": "https://github.com/",
+    "git hub": "https://github.com/",
+    "linkedin": "https://www.linkedin.com/",
+    "linked in": "https://www.linkedin.com/",
+    "wellfound": "https://wellfound.com/",
+    "chatgpt": "https://chatgpt.com/",
+    "chat gpt": "https://chatgpt.com/",
+    "netflix": "https://www.netflix.com/",
+    "google drive": "https://drive.google.com/",
+    "google docs": "https://docs.google.com/",
+    "reddit": "https://www.reddit.com/",
+    "instagram": "https://www.instagram.com/",
+    "wikipedia": "https://www.wikipedia.org/",
+}
+
+
+def website_url(target: str) -> str | None:
+    """Accept only an explicit HTTPS address with a DNS hostname."""
+    if target.casefold() in WEBSITES:
+        return WEBSITES[target.casefold()]
+    # Common speech-recognition rendering of domain punctuation.
+    target = re.sub(r"\s+dot\s+", ".", target, flags=re.I)
+    if not re.match(r"(?i)https://", target) and not re.match(r"^[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+(?::|/|\?|#|$)", target):
+        return None
+    if len(target) > 1000 or any(c.isspace() or ord(c) < 32 or c == "\\" for c in target):
+        raise ValueError("Enter a valid HTTPS website address")
+    url = target if target.lower().startswith("https://") else "https://" + target
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname or ""
+        if (parts.scheme != "https" or parts.username is not None or parts.password is not None
+                or parts.port not in (None, 443) or not re.fullmatch(
+                    r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", host, re.I)):
+            raise ValueError()
+    except ValueError as exc:
+        raise ValueError("Only a valid HTTPS website address is supported") from exc
+    return urlunsplit(("https", parts.netloc, parts.path or "/", parts.query, parts.fragment))
+
+
+def app_name(target: str) -> str:
+    """A name, never a path, extra launch arguments or a compound command."""
+    target = target.strip()
+    if (not re.fullmatch(r"[\w][\w .&+'()-]{0,79}", target, flags=re.UNICODE)
+            or target.startswith("_") or ".." in target or re.search(r"(?:^|\s)-", target)
+            or re.search(r"\b(?:and|then|afterwards|followed by)\b", target, re.I)):
+        raise ValueError("Say one installed app name, or an explicit website address")
+    return target
+
 
 
 class NotForeground(RuntimeError):
@@ -54,14 +120,16 @@ def parse_mission(goal: str) -> Mission:
     goal = goal.strip()
     if not 1 <= len(goal) <= 1100:
         raise ValueError("Enter a goal of 1–1100 characters")
-    open_app = re.fullmatch(r"(?:open|launch|start)\s+(.+?)[.!]?", goal, re.I)
-    if open_app:
-        app = open_app.group(1).strip().casefold()
-        if app in APPS:
-            return Mission("open", app=app)
+    # Natural spoken courtesy words are stripped only from command prefixes.
+    goal = re.sub(r"^(?:(?:hey neuro\s*os|hey neuro|neuro\s*os)[, ]+)?(?:please\s+|can you\s+|could you\s+|would you\s+)?", "", goal, flags=re.I)
+    goal = re.sub(r"^(?:open up|go to|take me to)\s+", "open ", goal, flags=re.I)
     calc = re.fullmatch(r"(?:open calculator and (?:calculate|compute)|calculate|compute|solve)\s*[: ]\s*(.+)", goal, re.I)
     if calc:
         expression = calc.group(1).strip()
+        # Speech engines often return words rather than operator symbols.
+        for words, symbol in (("multiplied by", "*"), ("divided by", "/"), ("times", "*"), ("plus", "+"), ("minus", "-")):
+            expression = re.sub(r"\b" + words + r"\b", symbol, expression, flags=re.I)
+        expression = expression.rstrip(".!?")
         # The arithmetic evaluator is AST-based and bounded. Only basic numeric symbols
         # are sent to Calculator, never arbitrary model-generated key sequences.
         if not re.fullmatch(r"[0-9+*/().\-\s]+", expression):
@@ -71,12 +139,39 @@ def parse_mission(goal: str) -> Mission:
         except (SyntaxError, ArithmeticError, OverflowError) as exc:
             raise ValueError("Enter a valid, bounded arithmetic expression") from exc
         return Mission("calculate", "".join(expression.split()), "calculator")
+    search = re.fullmatch(r"(search (?:on )?youtube for|youtube search for|search the web for|search google for|search on google for|search for|google)\s+(.+?)[.!?]?", goal, re.I)
+    if search:
+        query = search.group(2).strip()
+        base = "https://www.youtube.com/results?search_query=" if "youtube" in search.group(1).lower() else "https://www.google.com/search?q="
+        return Mission("website", base + quote_plus(query))
+    launch = re.fullmatch(r"(?:open|launch|start)\s+(.+?)[.!?]?", goal, re.I)
+    if launch:
+        target = re.sub(r"\s+(?:for me|please)$", "", launch.group(1).strip(), flags=re.I)
+        explicit_app = re.match(r"^(?:the )?app\s+(.+)$", target, re.I)
+        if explicit_app:
+            target = explicit_app.group(1)
+        if target.casefold() in APPS:
+            return Mission("open", app=target.casefold())
+        if explicit_app:
+            return Mission("open_named", app=app_name(target))
+        explicit_website = re.match(r"^(?:the )?website\s+(.+)$", target, re.I)
+        if explicit_website:
+            target = explicit_website.group(1)
+        address = website_url(target)
+        if address:
+            return Mission("website", address)
+        if explicit_website:
+            raise ValueError("Say a website name or its full HTTPS address")
+        return Mission("open_named", app=app_name(target))
     quoted = re.fullmatch(r'(?:type|write|enter)\s+["“](.+?)["”](?:\s+(?:into|in|to)\s+(?:the\s+)?(?:open\s+|new\s+)?(?:document|textedit|text editor))?[.!]?', goal, re.I | re.S)
     if quoted:
         return Mission("draft", quoted.group(1), "textedit")
     literal = re.fullmatch(r"(?:create|write|save)\s+(?:a\s+)?(?:note|draft|document)\s*:\s*(.+)", goal, re.I | re.S)
     if literal:
         return Mission("draft", literal.group(1), "textedit")
+    dictated = re.fullmatch(r"(?:create|write|save)\s+(?:a\s+)?(?:note|draft|document)\s+(?:that says|saying|with the text)\s+(.+)", goal, re.I | re.S)
+    if dictated:
+        return Mission("draft", dictated.group(1), "textedit")
     typed = re.fullmatch(r"(?:type|enter)\s+(.+)", goal, re.I | re.S)
     if typed:
         # A plain explicit type request creates a fresh draft instead of risking
@@ -85,7 +180,7 @@ def parse_mission(goal: str) -> Mission:
     if re.match(r"^(?:draft|write|compose|create a note about)\s+", goal, re.I):
         # The local model is used as a text generator, not as a source of executable actions.
         return Mission("generate_draft", goal, "textedit")
-    raise ValueError("Automatic mode supports opening approved apps, calculating arithmetic, and creating TextEdit drafts. Use supervised mode for other desktop interactions.")
+    raise ValueError("Automatic mode supports opening Mac apps and websites, searching the web, arithmetic, and creating TextEdit drafts. Use supervised mode for other desktop interactions.")
 
 
 def clean_text(text: str) -> str:
@@ -97,7 +192,7 @@ def clean_text(text: str) -> str:
 
 
 class MacTools:
-    """Known app actions only; no arbitrary shell, coordinates, or file targets."""
+    """Named installed apps and HTTPS navigation; no arbitrary shell or file targets."""
     def __init__(self, backend, draft_dir: str | Path | None = None):
         self.backend = backend
         self.draft_dir = Path(draft_dir or "memory/drafts").expanduser().resolve()
@@ -125,6 +220,32 @@ class MacTools:
                 return front
             time.sleep(.15)
         raise NotForeground(f"{name} was launched but did not become foreground; inspect your Mac")
+
+    def open_named(self, name: str, cancelled: Callable[[], bool]) -> dict:
+        self._check(cancelled)
+        name = app_name(name)
+        # macOS resolves the installed application name; the string is not a shell
+        # command and cannot supply a path or launch arguments.
+        try:
+            subprocess.run(["/usr/bin/open", "-a", name], check=True, timeout=12, capture_output=True)
+        except subprocess.CalledProcessError as exc:
+            raise ValueError(f"Could not open {name}. Check the installed app name.") from exc
+        end = time.monotonic() + 5
+        expected = name.removesuffix(".app").casefold()
+        while time.monotonic() < end:
+            self._check(cancelled)
+            front = self.backend.frontmost()
+            if front.get("name", "").casefold() == expected:
+                return front
+            time.sleep(.15)
+        raise NotForeground(f"{name} launch was accepted by macOS; foreground app not verified")
+
+    def open_website(self, address: str, cancelled: Callable[[], bool]) -> None:
+        self._check(cancelled)
+        safe_url = website_url(address)
+        if safe_url is None:
+            raise ValueError("Expected an explicit HTTPS website")
+        subprocess.run(["/usr/bin/open", safe_url], check=True, timeout=12, capture_output=True)
 
     def draft(self, text: str, cancelled: Callable[[], bool]) -> tuple[Path, dict | None]:
         self._check(cancelled)
@@ -205,6 +326,21 @@ class MissionExecutor:
             progress("open", "success", f"Opened {APPS[mission.app][0]}")
             return {"summary": f"Opened {APPS[mission.app][0]}", "app": front["name"],
                     "bundle":front["bundle"],"status":"completed"}
+        if mission.kind == "open_named":
+            try:
+                front = self.tools.open_named(mission.app, cancelled)
+            except NotForeground as exc:
+                progress("open", "reported_done", str(exc))
+                return {"summary":str(exc),"app":None,"status":"reported_done"}
+            progress("open", "success", f"Opened {front['name']}")
+            return {"summary":f"Opened {front['name']}", "app":front["name"],
+                    "bundle":front["bundle"], "status":"completed"}
+        if mission.kind == "website":
+            self.tools.open_website(mission.content, cancelled)
+            progress("open", "reported_done", "Handed the website to the default browser")
+            return {"summary":"Website handed to the default browser", "app":None,
+                    "url":mission.content, "status":"reported_done",
+                    "detail":f"Requested: {mission.content} · macOS accepted the launch; page load is not verified."}
         if mission.kind in ("draft", "generate_draft"):
             text = mission.content
             if mission.kind == "generate_draft":

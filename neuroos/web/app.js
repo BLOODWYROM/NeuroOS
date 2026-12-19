@@ -3,6 +3,31 @@ const $ = id => document.getElementById(id);
 const token = document.querySelector('meta[name="neuroos-token"]').content;
 let current = null, runningAuto = false, busy = false, frame = 0, generation = 0;
 let configured = false, lastRevision = null, requestSeq = 0, polling = false;
+let previousGoal = "";
+const voice = new VoiceInput(window.SpeechRecognition || window.webkitSpeechRecognition, {
+  status: message => { $("voiceState").textContent = message; },
+  transcript: text => { $("goal").value = text.slice(0,1100); },
+  change: listening => {
+    $("voiceBar").classList.toggle("listening",listening);
+    $("voiceMic").setAttribute("aria-pressed",String(listening));
+    $("voiceMic").setAttribute("aria-label",listening?"Cancel voice input":"Start voice command");
+    $("micLabel").textContent=listening?"Cancel listening":"Speak command";
+    if(!listening) $("goal").value=previousGoal;
+    controls();
+  },
+  complete: (text,execute) => {
+    $("goal").value=text;
+    const active=current?.status==="running"||current?.status==="awaiting_approval"||current?.live?.busy;
+    if(execute && current?.live?.automatic && !busy && !active) {
+      command("start",{goal:text});
+      $("voiceState").textContent="Command sent to NeuroOS.";
+    } else {
+      $("voiceState").textContent="Command heard. Press Start when ready.";
+    }
+  }
+});
+if(!voice.supported) $("voiceState").textContent="Speech recognition unavailable in this browser; use Chrome or type.";
+
 const statusLabels = {idle:"Idle",running:"Running",completed:"Verified complete",reported_done:"Reported done",failed:"Failed",stopped:"Stopped",awaiting_approval:"Approval needed"};
 function item(tag, className, value) {
   const node=document.createElement(tag);
@@ -18,19 +43,21 @@ function configure(state) {
   if(state.live.automatic){
     $("modePill").textContent="● Automatic macOS";
     $("modePill").classList.add("mode-live");
-    $("introDescription").textContent="Give NeuroOS a supported task and press Start once. It opens the appropriate Mac app and executes the mission automatically.";
+    $("introDescription").textContent="Speak or type a supported task. NeuroOS runs authorized commands directly on your Mac.";
+    $("voiceAutoLabel").hidden=false;
     $("previewDescription").textContent="Captured desktop after supported draft/calculator missions; no continuous recording";
     $("emptyPreview").replaceChildren(item("strong","","No captured preview"),item("span","","Open-app missions do not capture private app contents."));
     $("displayMode").textContent="Real macOS · automatic mission";
     $("completedLabel").textContent="Desktop completions";
     $("goal").value="Write a note: Hello, I am NeuroOS";
-    $("goal").placeholder="E.g. Write a note: Hello NeuroOS";
+    $("goal").placeholder="E.g. Open YouTube, or search the web for AI internships";
     const examples=document.querySelectorAll(".sample");
     [["Write note","Write a note: Hello, I am NeuroOS"],["Calculate","Calculate 12 * 8 + 5"],["Open Finder","Open Finder"]].forEach(([label,goal],i)=>{
       examples[i].textContent=label;examples[i].dataset.goal=goal;
     });
+    examples[3].hidden=false;examples[4].hidden=false;
     $("liveInstructions").hidden=false;
-    $("liveInstructions").replaceChildren(item("strong","","One mission, one authorization"),item("p","","Start automatically executes supported app-opening, calculation and new TextEdit draft tasks. No extra approval or app switching. Drafts are new private text files, never overwriting existing documents."));
+    $("liveInstructions").replaceChildren(item("strong","","One mission, one authorization"),item("p","","Start or a completed voice command authorizes opening apps and HTTPS websites, web searches, calculations and new local drafts. No extra approval or app switching."));
     $("step").hidden=true;$("auto").hidden=true;
     $("stop").parentElement.classList.add("live-controls");
     $("safetyCopy").textContent="Approved local workflows only. No command execution, file deletion, external send or account actions. Stop prevents further input; already-completed effects remain.";
@@ -56,16 +83,18 @@ function configure(state) {
 function controls() {
   const live=current?.live;
   const active=current?.status==="running"||current?.status==="awaiting_approval"||Boolean(live?.busy);
-  $("start").disabled=busy||active;
-  $("goal").disabled=active||busy;
+  $("start").disabled=busy||active||voice.active;
+  $("goal").disabled=active||busy||voice.active;
+  $("voiceMic").disabled=!voice.supported||!current||(!voice.active&&(active||busy));
+  $("voiceAuto").disabled=active||busy||voice.active;
   $("step").disabled=busy||!active||runningAuto;
   $("auto").disabled=busy||!active;
   $("auto").textContent=runningAuto?"Pause":"Auto-run";
   $("stop").disabled=!active||Boolean(live?.cancel_requested);
-  $("reset").disabled=busy||Boolean(live?.busy);
+  $("reset").disabled=busy||Boolean(live?.busy)||voice.active;
   $("approve").disabled=busy||Boolean(live?.busy)||!live?.approval_id;
   $("deny").disabled=$("approve").disabled;
-  document.querySelectorAll(".sample").forEach(b=>b.disabled=active||busy);
+  document.querySelectorAll(".sample").forEach(b=>b.disabled=active||busy||voice.active);
 }
 function drawBoxes() {
   $("boxes").replaceChildren();
@@ -157,7 +186,7 @@ function render(state) {
   renderLive(state);controls();
 }
 async function command(path,data={}) {
-  if(busy)return;
+  if(busy||voice.active)return;
   busy=true; requestSeq++; showError(""); controls();
   try{
     const r=await fetch("/api/"+path,{method:"POST",headers:{"Content-Type":"application/json","X-NeuroOS-Token":token},body:JSON.stringify(data)});
@@ -183,6 +212,15 @@ async function poll(){
   }catch(err){showError(err.message);}
   finally{polling=false;}
 }
+$("voiceMic").addEventListener("click",()=>{
+  if(voice.active) { voice.cancel(); return; }
+  if($("voiceMic").disabled) return;
+  previousGoal=$("goal").value;
+  showError("");
+  voice.start({lang:"en-IN",execute:Boolean(current?.live?.automatic && $("voiceAuto").checked)});
+});
+window.addEventListener("pagehide",()=>voice.cancel());
+document.addEventListener("visibilitychange",()=>{if(document.hidden&&voice.active)voice.cancel("Voice input cancelled because the dashboard was hidden.");});
 $("start").addEventListener("click",()=>command("start",{goal:$("goal").value}));
 $("step").addEventListener("click",()=>command("step"));
 $("auto").addEventListener("click",()=>{runningAuto=!runningAuto;generation++;controls();if(runningAuto)autoLoop(generation);});

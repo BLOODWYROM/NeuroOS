@@ -40,3 +40,7 @@ Total: 30/30 verified simulated missions. This is a synthetic workload with a ru
 ## Unverified
 
 Real Mac desktop permissions, native screenshot and click behavior, live Ollama model quality, latency and memory use require validation on target hardware. The HTTP API is tested end-to-end and frontend JavaScript syntax is checked. A browser-rendering smoke test could not run in the development environment because its Chromium binary was unavailable.
+
+## v1.3 voice and navigation
+
+Headless tests exercise final-only push-to-talk dispatch, cancellation, timeout, microphone denial, network failure, duplicate events, and dictation mode, plus native app and URL routing without shell arguments. Browser speech recognition, microphone prompts and physical Mac launches need target-machine validation. Website dispatch does not prove the page loaded.

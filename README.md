@@ -59,7 +59,7 @@ flowchart LR
 | Dashboard | Responsive loopback-only web interface; simulator by default, optional supervised desktop mode |
 | Evaluation | Headless unit/integration tests, deterministic workload benchmark and multi-version CI |
 
-## Real macOS dashboard: automatic mode (v1.2)
+## Real macOS dashboard: automatic mode (v1.3)
 
 Read [macOS setup and safety](docs/macos.md). Native mode requires the appropriate macOS Screen Recording and Accessibility permissions, Tesseract and the optional desktop dependencies.
 
@@ -77,10 +77,28 @@ python -m neuroos dashboard --mode desktop --port 8767
 | `Write a note: Hello, I am NeuroOS` | Create a unique UTF-8 text file and open it in TextEdit |
 | `Type "Hello NeuroOS" into the open document.` | Create a fresh draft with the exact quoted content (never modify an existing document) |
 | `Calculate 12 * 8 + 5` | Open Calculator, send bounded arithmetic input and independently calculate expected result |
-| `Open Finder` | Launch the allowlisted application |
+| `Open Finder` | Launch the installed application |
 | `Write three lines about neural networks` | Generate a local AI draft and open it in TextEdit, when a model is configured |
 
-Supported app launches: TextEdit, Calculator, Finder, Calendar, Notes, Safari, Google Chrome and VS Code (if installed). Drafts are private new files under `memory/drafts/` and remain until you choose to remove them; they are not part of the audit database. Preview capture is limited to draft and calculator workflows. Press Stop to prevent new actions; completed changes are not undone.
+Supported app launches include TextEdit, Calculator, Finder, Calendar, Notes, Safari, Chrome, VS Code, Spotify, and other installed Mac apps by their names. Websites and web searches launch in the default browser. Drafts are private new files under `memory/drafts/` and remain until you choose to remove them; they are not part of the audit database. Preview capture is limited to draft and calculator workflows. Press Stop to prevent new actions; completed changes are not undone.
+
+### Voice commands (v1.3)
+
+Open the dashboard in Chrome. Click **Speak command**, grant microphone access if prompted, and speak one command in English. A completed final transcript authorizes a supported mission automatically when **Run automatically after speech** is checked (the default in automatic desktop mode). Uncheck it to review the transcript before pressing Start. Click **Cancel listening** to abort.
+
+Examples:
+
+- "Open YouTube"
+- "Open Spotify" (if installed)
+- "Open Xcode" (if installed)
+- "Open GitHub"
+- "Open example dot com"
+- "Search YouTube for Python tutorials"
+- "Search the web for AI internships in India"
+- "Calculate 12 times 8 plus 5"
+- "Write a note that says NeuroOS is online"
+
+Voice uses the browser's Web Speech recognition service; depending on the browser, audio may leave the Mac and internet may be needed. NeuroOS does not store audio. Listening is push-to-talk only, times out after 20 seconds, and aborted/failed/incomplete speech never executes. The browser/OS may still require one-time microphone authorization. If voice recognition is unavailable, type the goal or use macOS Dictation in the goal box. In demo and supervised mode voice only fills the goal box.
 
 ### Optional AI drafting
 
@@ -98,7 +116,7 @@ python -m neuroos doctor --model qwen2.5:3b
 python -m neuroos dashboard --mode desktop --model qwen2.5:3b --port 8767
 ```
 
-Automatic exact-text, app-launch and arithmetic missions **do not depend on LLM output**. The model generates draft text only, never executable actions. Screen content is not sent to the model in automatic mode.
+Automatic exact-text, app-launch, web navigation and arithmetic missions **do not depend on LLM output**. The model generates draft text only, never executable actions. Screen content is not sent to the model in automatic mode.
 
 ### Supervised general GUI mode
 
@@ -116,6 +134,7 @@ Automatic mode is deliberately limited to the supported application workflows. I
 
 ```bash
 python -m unittest discover -s neuroos_tests -v
+node --test neuroos_tests/test_voice.js
 python -m neuroos.benchmark --repetitions 10
 ```
 

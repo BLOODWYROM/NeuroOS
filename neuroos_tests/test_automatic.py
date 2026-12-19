@@ -48,11 +48,41 @@ class MissionParsingTests(unittest.TestCase):
         self.assertEqual(parse_mission("Open Google Chrome."),Mission("open",app="google chrome"))
         self.assertEqual(parse_mission("Open Calculator and calculate 12 * 8 + 5"),Mission("calculate","12*8+5","calculator"))
 
+    def test_spoken_open_and_search(self):
+        examples = [
+            ("Hey NeuroOS, can you open up YouTube for me?", Mission("website", "https://www.youtube.com/")),
+            ("Open GitHub.", Mission("website", "https://github.com/")),
+            ("Go to example dot com", Mission("website", "https://example.com/")),
+            ("Open https://example.org/docs?x=1", Mission("website", "https://example.org/docs?x=1")),
+            ("Open Terminal", Mission("open", app="terminal")),
+            ("Open app Xcode", Mission("open_named", app="Xcode")),
+            ("Open Notion", Mission("open_named", app="Notion")),
+            ("Search YouTube for Python tutorials", Mission("website","https://www.youtube.com/results?search_query=Python+tutorials")),
+            ("Search the web for AI internships in India.", Mission("website","https://www.google.com/search?q=AI+internships+in+India")),
+            ("Calculate 12 times 8 plus 5.", Mission("calculate","12*8+5","calculator")),
+            ("Write a note that says hello world", Mission("draft","hello world","textedit")),
+        ]
+        for goal, expected in examples:
+            with self.subTest(goal=goal):
+                self.assertEqual(parse_mission(goal),expected)
+
+    def test_disallowed_launch_arguments_and_urls(self):
+        for goal in [
+            "Open -a Terminal", "Open Terminal --args -c whoami",
+            "Open /Applications/Xcode.app", "Open Finder and delete everything",
+            "Open javascript:alert(1)", "Open file:///etc/passwd",
+            "Open https://user:password@example.com", "Open https://example.com:1234/",
+            "Open https://127.0.0.1/", "Open example.com and run a command",
+            "Open https://example.com\\@evil.com", "Open http://example.com",
+        ]:
+            with self.subTest(goal=goal), self.assertRaises(ValueError):
+                parse_mission(goal)
+
     def test_generated_draft(self):
         self.assertEqual(parse_mission("Write three sentences about Python").kind,"generate_draft")
 
     def test_unsupported_or_unsafe_operations_rejected(self):
-        for goal in ["Delete files","Send an email","Open Terminal","Run sudo rm -rf /","Open Finder and delete everything","Calculate __import__('os')"]:
+        for goal in ["Delete files","Send an email","Open /Applications/Terminal.app","Run sudo rm -rf /","Open Finder and delete everything","Calculate __import__('os')"]:
             with self.subTest(goal=goal),self.assertRaises(ValueError):
                 parse_mission(goal)
 
@@ -76,6 +106,31 @@ class NativeWorkflowTests(unittest.TestCase):
             self.assertEqual(run.call_args.args[0],["/usr/bin/open","-b","com.apple.TextEdit",str(second)])
             self.assertEqual(first.stat().st_mode & 0o777,0o600)
             backend.pg.write.assert_not_called()
+
+    @patch("neuroos.missions.subprocess.run")
+    def test_website_dispatched_as_one_argument_and_not_verified(self,run):
+        tools=MacTools(FakeDesktop())
+        result=MissionExecutor(tools).execute(parse_mission("Open YouTube"),lambda:False,lambda *a:None)
+        self.assertEqual(run.call_args.args[0],["/usr/bin/open","https://www.youtube.com/"])
+        self.assertEqual(result["status"],"reported_done")
+        self.assertIsNone(result["app"])
+        self.assertEqual(result["url"],"https://www.youtube.com/")
+
+    @patch("neuroos.missions.subprocess.run")
+    def test_dynamic_app_launch_exact_name(self,run):
+        backend=FakeDesktop()
+        backend.active={"name":"Xcode","bundle":"com.apple.dt.Xcode","pid":30}
+        result=MissionExecutor(MacTools(backend)).execute(parse_mission("Open Xcode"),lambda:False,lambda *a:None)
+        self.assertEqual(run.call_args.args[0],["/usr/bin/open","-a","Xcode"])
+        self.assertEqual(result["status"],"completed")
+
+    @patch("neuroos.missions.subprocess.run")
+    def test_native_revalidates_launch_arguments(self,run):
+        tools=MacTools(FakeDesktop())
+        with self.assertRaises(ValueError): tools.open_named("-a Terminal",lambda:False)
+        with self.assertRaises(ValueError): tools.open_website("file:///tmp/foo",lambda:False)
+        with self.assertRaises(Cancelled): tools.open_website("https://example.com",lambda:True)
+        run.assert_not_called()
 
     def test_textedit_launch_failure_preserves_verified_draft(self):
         backend=FakeDesktop()
@@ -180,6 +235,13 @@ class AutomaticControllerTests(unittest.TestCase):
         self.assertTrue(state["live"]["preview_available"])
         self.assertTrue(self.ctrl.screen().startswith(b"\x89PNG"))
 
+    def test_open_named_does_not_capture_private_app(self):
+        self.ctrl.command("/api/start",{"goal":"Open app Xcode"})
+        state=wait_finished(self.ctrl)
+        self.assertEqual(state["status"],"completed")
+        self.assertEqual(self.backend.captures,0)
+        self.assertFalse(state["live"]["preview_available"])
+
     def test_reject_approval_and_unsupported_goal(self):
         with self.assertRaises(ValueError):
             self.ctrl.command("/api/approve",{"approval_id":"x","allowed":True})
@@ -219,6 +281,9 @@ class AutomaticControllerTests(unittest.TestCase):
             finally: conn.close()
         try:
             code,html=request("GET","/")
+            self.assertIn(b'id="voiceMic"',html)
+            self.assertIn(b'/voice.js',html)
+            self.assertEqual(request("GET","/voice.js")[0],200)
             token=re.search(rb'name="neuroos-token" content="([^"]+)"',html).group(1).decode()
             hdr={"Origin":f"http://127.0.0.1:{server.server_port}","Content-Type":"application/json","X-NeuroOS-Token":token}
             self.assertEqual(request("POST","/api/start",{"goal":"Write a note: Test"},hdr)[0],200)
