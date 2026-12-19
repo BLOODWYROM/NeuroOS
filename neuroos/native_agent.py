@@ -107,8 +107,9 @@ def _require_accessibility(api):
             except (AttributeError, OSError, TypeError):
                 pass  # macOS settings remain available without a prompt.
     if os.environ.get("NEUROOS_LAUNCHER") == "menubar":
-        tip = ("Right-click the waveform → Accessibility Settings. Enable the NeuroOS launcher "
-               "shown by macOS, then quit and reopen NeuroOS Menu Bar.")
+        tip = ("Right-click the waveform → Check app access. If the runtime stays denied, "
+               "quit the menu bar app and start NeuroOS in an authorized Terminal using "
+               "launch --no-browser, then reopen the menu bar app.")
     else:
         tip = ("In System Settings → Privacy & Security → Accessibility, enable the app "
                "that started NeuroOS (such as Terminal or VS Code), then relaunch it.")

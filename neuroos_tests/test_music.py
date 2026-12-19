@@ -147,7 +147,7 @@ class MusicTests(unittest.TestCase):
                 ctrl.worker.join(3)
                 self.assertEqual(ctrl.state()["status"],"failed")
                 summary=ctrl.state()["mission_result"]["summary"]
-                self.assertIn("Accessibility Settings",summary)
+                self.assertIn("Check app access",summary)
                 self.assertNotIn("VS Code",summary)
             ax.AXIsProcessTrustedWithOptions.assert_called_once_with({"prompt":True})
             self.assertFalse(ax.calls)

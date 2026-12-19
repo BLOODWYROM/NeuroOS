@@ -119,6 +119,12 @@ def make_server(port: int, memory_path: str, *, controller=None, launcher_id: st
                     return self.json_response({"error":"Generated file unavailable"},404)
             if path == "/api/launcher" and launcher_id is not None:
                 return self.json_response({"product": "NeuroOS", "workspace": launcher_id})
+            if path == "/api/accessibility" and launcher_id is not None:
+                if not secrets.compare_digest(self.headers.get("X-NeuroOS-Workspace",""), launcher_id):
+                    return self.json_response({"error": "Wrong local installation"},403)
+                from .diagnostics import accessibility_report
+                return self.json_response({**accessibility_report(),
+                    "native_control_enabled": bool(getattr(controller, "native_agent", False))})
             if path == "/api/native-session" and launcher_id is not None:
                 if not secrets.compare_digest(self.headers.get("X-NeuroOS-Workspace",""), launcher_id):
                     return self.json_response({"error": "Wrong local installation"},403)
@@ -193,6 +199,12 @@ def serve(port: int, memory_path: str, *, open_browser: bool = True,
         if not supervised:
             print("Native companion:",getattr(backend,"platform_label","macOS"))
             print("Screen previews require platform support and permission.")
+            if native_agent:
+                from .diagnostics import accessibility_report
+                access = accessibility_report()["accessibility"]
+                print("Native in-app Accessibility: " + ("GRANTED" if access is True else "NOT GRANTED" if access is False else "UNKNOWN"))
+                if access is not True:
+                    print("Check the menu bar access report or run python -m neuroos access-check --request in Terminal.")
             if native_agent: print("Native Accessibility missions enabled; Start authorizes one app-scoped task.")
             if personal_whatsapp: print("Personal WhatsApp exact sends enabled for the local linked Chrome profile.")
             print("Routine AI plans:", "auto-run" if auto_plan else "review once", "· generated messaging drafts require review.")

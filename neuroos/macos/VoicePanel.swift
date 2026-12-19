@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import AVFoundation
 import Speech
 import Foundation
@@ -51,7 +52,7 @@ final class LocalAPI {
         }
         var request = URLRequest(url: url)
         request.cachePolicy = .reloadIgnoringLocalCacheData
-        if path == "/api/native-session" {
+        if path == "/api/native-session" || path == "/api/accessibility" {
             request.setValue(installation.workspaceID, forHTTPHeaderField: "X-NeuroOS-Workspace")
         }
         if let body = body {
@@ -282,6 +283,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate {
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         }
         for (title, selector) in [("Talk to NeuroOS", #selector(showVoice)),
+                                  ("Check app access", #selector(checkAccess)),
                                   ("Accessibility Settings…", #selector(showAccess)),
                                   ("Open web dashboard", #selector(showWeb)),
                                   ("Quit NeuroOS Menu Bar", #selector(quit))] {
@@ -695,6 +697,60 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate {
         synthesizer.stopSpeaking(at: .immediate)
         if working && !sent { requestID = UUID(); working = false; updateButtons() }
     }
+    @objc func checkAccess() {
+        guard !working, !checking, !voice.active, reviewID == nil else { return }
+        positionPanel()
+        panel.makeKeyAndOrderFront(nil)
+        checking = true
+        updateButtons()
+        status.stringValue = "Checking runtime access…"
+        ensureBackend(deadline: Date().addingTimeInterval(45)) { [weak self] response in
+            guard let self = self else { return }
+            if case .failure(let error) = response {
+                self.checking = false
+                self.updateButtons()
+                self.status.stringValue = "Could not check access"
+                self.result.string = error.localizedDescription
+                return
+            }
+            self.api.request("/api/accessibility") { reply in
+                self.checking = false
+                self.updateButtons()
+                switch reply {
+                case .failure(let error):
+                    self.status.stringValue = "Could not check access"
+                    self.result.string = error.localizedDescription
+                case .success(let value):
+                    let runtime = value["accessibility"] as? Bool
+                    let native = value["native_control_enabled"] as? Bool ?? false
+                    let launcher = value["launcher"] as? String ?? "unknown"
+                    let version = value["version"] as? String ?? "unknown"
+                    let panelTrusted = AXIsProcessTrusted()
+                    self.status.stringValue = runtime == true && native ? "In-app control ready" : "In-app access needs attention"
+                    var lines = [
+                        "Runtime version: " + version,
+                        "Runtime host: " + launcher,
+                        "Runtime Accessibility: " + (runtime == true ? "GRANTED" : runtime == false ? "NOT GRANTED" : "UNKNOWN"),
+                        "Menu bar app Accessibility: " + (panelTrusted ? "GRANTED" : "NOT GRANTED"),
+                        "Native control: " + (native ? "enabled" : "disabled")
+                    ]
+                    if !native {
+                        lines.append("Enable in-app control in NeuroOS setup.")
+                    }
+                    if runtime != true {
+                        if value["bridge"] as? Bool == false {
+                            lines.append("The Python Accessibility bridge is unavailable. Install pyobjc-framework-ApplicationServices in your NeuroOS environment.")
+                        }
+                        lines.append("Use the Terminal recovery in the setup guide. Quit this panel and start NeuroOS with launch --no-browser from a Terminal that reports GRANTED. Then reopen the waveform.")
+                    } else if native {
+                        lines.append("The runtime can request supported Accessibility actions. Try your original command again.")
+                    }
+                    self.result.string = lines.joined(separator: "\n")
+                }
+            }
+        }
+    }
+
     @objc func showAccess() {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"),
            NSWorkspace.shared.open(url) { return }

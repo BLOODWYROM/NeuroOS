@@ -2,6 +2,7 @@
 from __future__ import annotations
 import importlib.util
 import json
+import os
 import platform
 import shutil
 import sys
@@ -32,6 +33,37 @@ def permissions() -> dict[str, bool | None]:
         except (ImportError, OSError):
             pass
     return result
+
+
+def accessibility_report(*, request: bool = False) -> dict:
+    """Query the exact process and bridge used for native in-app control."""
+    from . import __version__
+    value = {"version": __version__, "pid": os.getpid(),
+             "launcher": "menu bar" if os.environ.get("NEUROOS_LAUNCHER") == "menubar" else "Terminal / external",
+             "accessibility": None, "bridge": False}
+    if sys.platform == "darwin":
+        try:
+            import ApplicationServices as ax
+            value["bridge"] = True
+            value["accessibility"] = bool(ax.AXIsProcessTrusted())
+            if request and not value["accessibility"]:
+                ax.AXIsProcessTrustedWithOptions({ax.kAXTrustedCheckOptionPrompt: True})
+                value["accessibility"] = bool(ax.AXIsProcessTrusted())
+        except (ImportError, AttributeError, OSError, TypeError):
+            pass
+    return value
+
+
+def check_access(*, request: bool = False) -> int:
+    value = accessibility_report(request=request)
+    print(json.dumps({**value, "python": sys.executable}, indent=2))
+    if not value["bridge"]:
+        print("Accessibility bridge unavailable. On macOS, install pyobjc-framework-ApplicationServices in this environment.")
+    elif value["accessibility"] is True:
+        print("Accessibility: GRANTED for this Python process. Start NeuroOS from this same Terminal.")
+    else:
+        print("Accessibility: NOT GRANTED for this Python process. In Privacy & Security > Accessibility, enable the app shown in the macOS prompt, then fully quit and reopen it.")
+    return 0 if value["accessibility"] is True else 1
 
 
 def require_permissions() -> None:

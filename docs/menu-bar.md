@@ -35,3 +35,24 @@ The installer replaces a matching copy at `~/Applications/NeuroOS Menu Bar.app`.
 For **Play Intezaar on Apple Music**, NeuroOS first asks Music to play a library match. If the song is missing and native control is enabled, it tries a catalog search. Check that Music is signed in and that your account can play the track. Add the artist to distinguish versions. A direct library match can work with Music Automation alone.
 
 If the runtime lacks Accessibility access, it can ask macOS once per session when you request in-app control. Right-click the waveform and choose **Accessibility Settings…** or open **System Settings → Privacy & Security → Accessibility**. Enable only the trusted launcher identified in the permission prompt. The menu bar app is installed at `~/Applications/NeuroOS Menu Bar.app`. A separately started server can use Terminal or VS Code instead. Quit and reopen that launcher, then issue the command again. The app cannot grant its own permissions.
+
+### Permission is enabled but NeuroOS still says it is missing
+
+Right-click the menu bar waveform and select **Check app access**. This reports live permission for the running Python service and the native panel separately, plus whether native control is enabled. The runtime, not the panel, sends the actual Accessibility actions. A locally ad-hoc-signed update may also require reauthorization. Do not reset the entire macOS privacy database.
+
+If the menu bar runtime remains denied, use a Terminal-hosted runtime with the same panel. Quit the menu bar app first, and end any previous NeuroOS runtime you started. Use Apple's Terminal app, with Accessibility enabled in System Settings. In the same Terminal, run:
+
+\`\`\`bash
+cd ~/NeuroOS
+./venv/bin/python -m neuroos access-check --request
+\`\`\`
+
+If the check says NOT GRANTED, approve the displayed trusted process in Accessibility settings, fully quit Terminal with Command-Q, and open it again. Repeat the check. If the Python bridge is unavailable, install it with \`./venv/bin/python -m pip install pyobjc-framework-ApplicationServices\` from the project.
+
+Once the check says GRANTED, start the runtime from that same Terminal:
+
+\`\`\`bash
+./venv/bin/python -m neuroos launch --no-browser --port 8767
+\`\`\`
+
+Wait for the local server address and **Native in-app Accessibility: GRANTED**. Keep this Terminal running. Open the menu bar app from Finder, or in a new Terminal tab run \`open "$HOME/Applications/NeuroOS Menu Bar.app"\`. The panel connects to that matching runtime automatically and still accepts voice input without the dashboard. Check app access again to confirm the runtime reports GRANTED. If it reports native control disabled, run setup and enable in-app control. On a different configured port, use that port instead. Only the supported native app controls are available once access is granted; access does not guarantee all catalog results or app interactions.

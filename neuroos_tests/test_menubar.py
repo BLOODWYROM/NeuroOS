@@ -132,6 +132,35 @@ class MenuBarTests(unittest.TestCase):
             finally:
                 os.chdir(cwd)
 
+    def test_access_report_is_live_and_limited_to_installation(self):
+        workspace = menubar.workspace_id()
+        server, controller = make_server(0, ":memory:", launcher_id=workspace)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        def fetch(identity):
+            conn = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+            try:
+                conn.request("GET", "/api/accessibility", headers={"X-NeuroOS-Workspace":identity})
+                response = conn.getresponse()
+                return response.status, json.loads(response.read())
+            finally:
+                conn.close()
+        try:
+            self.assertEqual(fetch("other")[0], 403)
+            controller.native_agent = True
+            ax = {"version":"fixture", "pid":123, "launcher":"menu bar",
+                  "bridge":True, "accessibility":False}
+            with patch("neuroos.diagnostics.accessibility_report",side_effect=[ax,{**ax,"accessibility":True}]) as check:
+                self.assertEqual(fetch(workspace), (200,{**ax,"native_control_enabled":True}))
+                self.assertTrue(fetch(workspace)[1]["accessibility"])
+                self.assertEqual(check.call_count,2)
+                self.assertEqual(check.call_args.kwargs,{})
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
+            controller.close()
+
     def test_native_session_to_result_without_loading_html(self):
         workspace = menubar.workspace_id()
         server, controller = make_server(0, ":memory:", launcher_id=workspace)

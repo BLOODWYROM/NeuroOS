@@ -106,6 +106,8 @@ def main(argv=None) -> int:
         action.add_argument("phrase")
         if name=="link-action":
             action.add_argument("shortcut")
+    access = sub.add_parser("access-check", help="Check Accessibility for this Python process")
+    access.add_argument("--request", action="store_true", help="Ask macOS for access if needed")
     doctor = sub.add_parser("doctor", help="Check Mac dependencies, permissions and optional model")
     doctor.add_argument("--model", help="Check that this local Ollama model is installed")
     doctor.add_argument("--capture", action="store_true", help="Perform a read-only screen perception test")
@@ -167,6 +169,9 @@ def main(argv=None) -> int:
         if args.command == "whatsapp-login":
             from .personal_whatsapp import login
             return login()
+        if args.command == "access-check":
+            from .diagnostics import check_access
+            return check_access(request=args.request)
         if args.command == "doctor":
             from .diagnostics import run as diagnose
             return diagnose(args.model, args.capture)

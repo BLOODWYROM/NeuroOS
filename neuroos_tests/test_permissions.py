@@ -26,6 +26,24 @@ def mock_backend(status=DENIED):
 
 
 class PermissionAwareTests(unittest.TestCase):
+    def test_access_check_uses_actual_native_bridge_without_prompt_by_default(self):
+        from neuroos.diagnostics import accessibility_report, check_access
+        from neuroos.cli import main
+        ax = SimpleNamespace(AXIsProcessTrusted=Mock(return_value=False),
+            AXIsProcessTrustedWithOptions=Mock(), kAXTrustedCheckOptionPrompt="prompt")
+        with patch("sys.platform","darwin"), patch.dict("sys.modules",{"ApplicationServices":ax}), patch.dict("os.environ",{"NEUROOS_LAUNCHER":"menubar"}):
+            self.assertEqual(accessibility_report()["launcher"], "menu bar")
+            self.assertFalse(accessibility_report()["accessibility"])
+            ax.AXIsProcessTrustedWithOptions.assert_not_called()
+            with patch("builtins.print"):
+                self.assertEqual(main(["access-check", "--request"]), 1)
+                ax.AXIsProcessTrustedWithOptions.assert_called_once_with({"prompt":True})
+                ax.AXIsProcessTrusted.return_value = True
+                self.assertEqual(check_access(), 0)
+                ax.AXIsProcessTrustedWithOptions.assert_called_once()
+        with patch("sys.platform","linux"):
+            self.assertIsNone(accessibility_report()["accessibility"])
+
     def test_automatic_backend_starts_without_screen_or_accessibility(self):
         backend=mock_backend()
         self.assertEqual(backend.permission_status,DENIED)
