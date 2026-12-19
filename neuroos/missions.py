@@ -370,19 +370,30 @@ class MacTools:
     def open_website(self, address: str, cancelled: Callable[[], bool], browser: str = "") -> None:
         self.open_websites((address,), cancelled, browser)
 
-    def open_websites(self, addresses: tuple[str, ...], cancelled: Callable[[], bool], browser: str = "") -> None:
+    def open_websites(self, addresses: tuple[str, ...], cancelled: Callable[[], bool], browser: str = "") -> list[bool]:
         self._check(cancelled)
         if not 1 <= len(addresses) <= MAX_LAUNCHES or browser and browser not in BROWSERS.values():
             raise ValueError("Invalid browser or number of websites")
         safe_urls = [website_url(address) for address in addresses]
         if any(url is None for url in safe_urls):
             raise ValueError("Expected explicit HTTPS websites")
-        # Launch Services hands these URLs to the chosen/default browser in one
-        # call. Browser preferences determine tab/window placement.
+        # Dispatch each URL independently. Some browsers only consume one
+        # destination in a multi-URL Launch Services event. Keep each result
+        # and never retry an ambiguous dispatch.
         args = ["/usr/bin/open"]
         if browser:
             args.extend(["-b", browser])
-        subprocess.run([*args, *safe_urls], check=True, timeout=12, capture_output=True)
+        accepted = []
+        for url in safe_urls:
+            self._check(cancelled)
+            try:
+                subprocess.run([*args, url], check=True, timeout=12, capture_output=True)
+                accepted.append(True)
+            except (OSError, subprocess.SubprocessError):
+                accepted.append(False)
+        if len(accepted)==1 and not accepted[0]:
+            raise RuntimeError("Browser launch could not be confirmed")
+        return accepted
 
     def draft(self, text: str, cancelled: Callable[[], bool]) -> tuple[Path, dict | None]:
         self._check(cancelled)
@@ -575,13 +586,15 @@ class MissionExecutor:
                     group.append(actions[i])
                     i += 1
                 try:
-                    self.tools.open_websites(tuple(x.content for x in group), cancelled, action.app)
-                    for entry in group:
-                        outcomes.append({"target":entry.content,"status":"search results" if entry.source=="search" else "dispatched"})
-                        progress("open","success",f"Browser launch requested: {entry.content}")
+                    accepted=self.tools.open_websites(tuple(x.content for x in group), cancelled, action.app)
+                    # Portable tools and older adapters may return None.
+                    for j,entry in enumerate(group):
+                        ok = not isinstance(accepted,list) or accepted[j]
+                        outcomes.append({"target":entry.content,"status":("search results" if entry.source in {"search","site_search"} else "dispatched") if ok else "unconfirmed"})
+                        progress("open","success" if ok else "failed",f"Browser launch {'requested' if ok else 'could not be confirmed'}: {entry.content}")
                 except Cancelled:
                     break
-                except (OSError, subprocess.SubprocessError, ValueError) as exc:
+                except (OSError, subprocess.SubprocessError, ValueError, RuntimeError) as exc:
                     for entry in group:
                         outcomes.append({"target":entry.content,"status":"unconfirmed"})
                         progress("open","failed",f"Browser launch could not be confirmed: {entry.content}")
@@ -624,7 +637,7 @@ class MissionExecutor:
         status = "stopped" if stopped else ("reported_done" if success else "failed")
         return {"summary":f"{'Stopped: ' if stopped else ''}{success} of {len(actions)} launches accepted",
                 "app":None, "status":status, "outcomes":outcomes,
-                "detail":"Websites were sent to the browser together; tab/window placement and page load are controlled by the browser. Unconfirmed launches are not retried."}
+                "detail":"Each destination was requested from the browser; tab/window placement and page load are controlled by the browser. Unconfirmed launches are not retried."}
 
     def execute(self, mission: Mission, cancelled, progress) -> dict:
         if cancelled():
@@ -687,10 +700,12 @@ class MissionExecutor:
             self.tools.open_website(mission.content, cancelled, mission.app)
             progress("open", "reported_done", "Handed the website to the browser")
             source=mission.source
-            summary=("Opened search results for "+mission.label if source=="search"
+            summary=("Requested search results for "+mission.label if source=="site_search"
+                     else "Opened search results for "+mission.label if source=="search"
                      else "Opened directory-listed website for "+mission.label if source=="wikidata"
                      else "Website handed to the browser")
-            detail=("No unique directory website was found. Choose the correct result rather than trusting a guessed address." if source=="search"
+            detail=("Search results requested only; no item purchased and page load is not verified." if source=="site_search"
+                    else "No unique directory website was found. Choose the correct result rather than trusting a guessed address." if source=="search"
                     else "Public directory link; confirm the domain before signing in or entering payment details." if source=="wikidata"
                     else "The OS accepted the launch request; page load is not verified.")
             return {"summary":summary,"app":None,"url":mission.content,"status":"reported_done",

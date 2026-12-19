@@ -276,12 +276,12 @@ class ConversationalAndBatchTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"local Ollama"):
             MissionExecutor(self.tools).execute(parse_mission("What is Python?"),lambda:False,lambda *a:None)
 
-    def test_multiple_tabs_grouped_in_one_native_launch(self):
+    def test_multiple_tabs_each_get_a_native_launch(self):
         with patch("neuroos.missions.subprocess.run") as run:
             result=self.executor.execute(parse_mission("Open YouTube, GitHub and LinkedIn in Chrome"),lambda:False,lambda *a:None)
-            run.assert_called_once()
-            self.assertEqual(run.call_args.args[0],["/usr/bin/open","-b","com.google.Chrome",
-                "https://www.youtube.com/","https://github.com/","https://www.linkedin.com/"])
+            self.assertEqual([c.args[0] for c in run.call_args_list],[
+                ["/usr/bin/open","-b","com.google.Chrome",url] for url in
+                ("https://www.youtube.com/","https://github.com/","https://www.linkedin.com/")])
             self.assertEqual(result["status"],"reported_done")
             self.assertEqual(len(result["outcomes"]),3)
             self.model.request.assert_not_called()

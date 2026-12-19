@@ -44,7 +44,7 @@ Say "Open YouTube", "Open Spotify", "Open Xcode", "Go to example dot com", "Sear
 
 With the local Ollama model running, ask a normal question or request a greeting (e.g. "Give my sister best wishes"). NeuroOS answers in the result panel and, by default, reads responses to voice commands aloud using the browser's speech synthesizer. Uncheck **Speak replies to voice commands** to mute. Browser audio may be unavailable; use **Read aloud** or read the visible response. The last six exchanges are temporary conversation memory (the latest three are offered to the model, with bounded context). Clear session & chat resets that memory. Conversational replies cannot execute actions, access personal files, send messages or retrieve live facts.
 
-Say "Open YouTube, GitHub and LinkedIn in Chrome" to send up to eight websites/apps in one mission. Website URLs are validated and passed together to the browser; the browser decides whether to open them in tabs or windows, and the agent reports dispatch rather than page load. A compound command that mixes website launches with unsupported system actions is rejected before execution.
+Say "Open YouTube, GitHub and LinkedIn in Chrome" to send up to eight websites/apps in one mission. Website URLs are validated and dispatched individually to the browser; the browser decides whether to open them in tabs or windows, and the agent reports dispatch rather than page load. A compound command that mixes website launches with unsupported system actions is rejected before execution.
 
 ## Website name discovery
 
@@ -111,3 +111,21 @@ Use `--vision` only if your local model supports images. Without a model, native
 | Native input dispatched | Verify in the app yourself; only the sandbox gives independently verified goal completion |
 
 Resetting the simulated desktop clears the virtual state, not the audit history. Resetting native mode clears the in-memory preview, not actual desktop state. The audit database defaults to `memory/neuroos.sqlite3`. To use temporary memory, provide `--memory :memory:`. Delete the database manually only if you want to clear your own local history.
+
+
+### Multi-task and shopping commands (v2.3)
+
+Use the existing dashboard launch command with `--auto-plan --native-agent`.
+Say “Open Amazon and I want to buy shirts” to open the product results directly;
+“Open Amazon USA and search for blue shirts” selects the US store. No items are
+ordered. Say “Open Amazon and find shirts, then open YouTube and search for Python”
+to queue both searches. Use “Control Notes: create a new note; Control Calendar:
+show this week” for independently scoped native app tasks. Quoted text remains
+literal, and unquoted note/message bodies are never split into extra commands;
+keep explicit WhatsApp sends separate.
+
+The dashboard reports each task's disposition. Browser dispatch is not evidence
+of a loaded page; tab/window behavior depends on your browser. A failed website
+in a launch list won't prevent other launch requests, while ordered multi-app
+missions stop at unconfirmed failures. Native Accessibility work is sequential
+and requires the app to expose compatible controls.

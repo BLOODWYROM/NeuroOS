@@ -99,7 +99,7 @@ function configure(state) {
     });
     Array.from(examples).slice(3).forEach(b=>b.hidden=b.classList.contains("native-control")&&!state.live.native_agent);
     $("liveInstructions").hidden=false;
-    $("liveInstructions").replaceChildren(item("strong","","One mission, one authorization"),item("p","","Start authorizes supported tasks. Routine AI plans "+(state.live?.auto_plan?"run automatically":"require one review")+". "+(state.live.native_agent?"Control named apps using Accessibility. ":"")+(state.live.personal_whatsapp?"Exact Send WhatsApp commands send through the linked personal account. ":"Personal WhatsApp opens drafts. ")+"Generated message drafts require review."));
+    $("liveInstructions").replaceChildren(item("strong","","One mission, one authorization"),item("p","","Start authorizes supported tasks, including several queued destinations and app actions. Routine AI plans "+(state.live?.auto_plan?"run automatically":"require one review")+". "+(state.live.native_agent?"Control named apps using Accessibility. ":"")+(state.live.personal_whatsapp?"Exact Send WhatsApp commands send through the linked personal account. ":"Personal WhatsApp opens drafts. ")+"Generated message drafts require review."));
     $("step").hidden=true;$("auto").hidden=true;
     $("stop").parentElement.classList.add("live-controls");
     $("safetyCopy").textContent="Scoped workflows only. Exact personal WhatsApp sends require the enabled linked session; verify recipient and message before commanding Send. Stop prevents further actions, not effects already dispatched.";
@@ -201,7 +201,7 @@ function renderLive(state) {
       list.hidden=!result.outcomes?.length;
       list.replaceChildren(...(result.outcomes||[]).map(outcome=>{
         const row=item("div","launch-outcome");
-        row.append(item("span","",outcome.target),item("span","outcome "+(outcome.status==="unconfirmed"?"failed":"success"),outcome.status));
+        row.append(item("span","",outcome.target),item("span","outcome "+(["unconfirmed","not run"].includes(outcome.status)?"failed":"success"),outcome.status));
         return row;
       }));
       $("resultText").hidden=!result.text;$("resultText").textContent=result.text||"";

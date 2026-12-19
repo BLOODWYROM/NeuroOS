@@ -94,3 +94,13 @@ so these two fixture tests were skipped locally; the CI browser-fixture job
 installs a real Chromium binary and requires the fixture tests to run.
 Physical Mac accessibility, real account login, real WhatsApp UI, and live
 delivery have not been tested. Test counts are not a general task success rate.
+
+
+## v2.3 Multi-task coordinator
+
+Headless regressions cover website shopping URLs and encoded terms, browser
+selection, one launch request per destination, partial launch failure, stopping
+a queue, domain-scoped search, named-app routing, combined local-AI/native
+missions, literal-message boundaries, and the validated planner search tool.
+These mock desktop adapters: live tab creation, site layouts, and local-model
+Accessibility success still need validation on a Mac.

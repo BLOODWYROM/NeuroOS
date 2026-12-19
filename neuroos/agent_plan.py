@@ -14,6 +14,7 @@ TOOLS={
     "open_website":"Open a named website or a user-provided HTTPS URL",
     "web_search":"Open Google search results for a query",
     "youtube_search":"Open YouTube search results for a query",
+    "site_search":"Open search results on Amazon, Amazon India, Amazon USA, Flipkart, YouTube, Google, GitHub, or Wikipedia; content is the search query. Browsing only, never place an order",
     "write_document":"Create a new Markdown document in the assistant's private workspace",
     "make_presentation":"Create a new HTML slide deck and open it in the default browser",
     "make_todo":"Create a new Markdown checklist in the assistant's private workspace",
@@ -23,7 +24,7 @@ TOOLS={
 }
 MESSAGE_TOOLS={"whatsapp_draft","whatsapp_business_send"}
 ARTIFACT_TOOLS={"write_document","make_presentation","make_todo"}
-OPEN_TOOLS={"open_app","open_website","web_search","youtube_search"}
+OPEN_TOOLS={"open_app","open_website","web_search","youtube_search","site_search"}
 SCHEMA={"type":"object","properties":{
     "summary":{"type":"string"},
     "steps":{"type":"array","minItems":1,"maxItems":MAX_STEPS,"items":{"type":"object","properties":{
@@ -61,7 +62,7 @@ def validate_plan(plan,requested_goal="",messaging=None):
             raise ValueError("Unknown or malformed tool")
         tool=item["tool"]
         target=_text(item["target"],1000,empty=tool=="answer")
-        content=_text(item["content"],8000,empty=tool not in ARTIFACT_TOOLS|MESSAGE_TOOLS|{"answer"})
+        content=_text(item["content"],8000,empty=tool not in ARTIFACT_TOOLS|MESSAGE_TOOLS|{"answer","site_search"})
         if tool=="open_app":
             app_name(target)
         elif tool=="open_website":
@@ -71,6 +72,11 @@ def validate_plan(plan,requested_goal="",messaging=None):
             # explicitly supplied by the user (known aliases remain supported).
             elif target.casefold() not in WEBSITES and target.casefold() not in requested_goal.casefold():
                 raise ValueError("Use the website name rather than inventing an address")
+        elif tool=="site_search":
+            from .multi_agent import make_site_search, SITE_SEARCH
+            if target.casefold() not in SITE_SEARCH and target.casefold() not in WEBSITES and target.casefold() not in requested_goal.casefold():
+                raise ValueError("Use a supported site name or a domain explicitly supplied by the user")
+            make_site_search(target,content)
         elif tool in MESSAGE_TOOLS:
             if sum(s["tool"] in MESSAGE_TOOLS for s in validated):
                 raise ValueError("Only one WhatsApp recipient per mission")
@@ -89,7 +95,7 @@ def validate_plan(plan,requested_goal="",messaging=None):
         elif tool in ARTIFACT_TOOLS:
             _text(target,120)
             if tool=="make_presentation": parse_slides(content)
-        if tool not in ARTIFACT_TOOLS|MESSAGE_TOOLS|{"answer"} and content:
+        if tool not in ARTIFACT_TOOLS|MESSAGE_TOOLS|{"answer","site_search"} and content:
             raise ValueError("This action does not accept content")
         validated.append({"tool":tool,"target":target,"content":content})
     if sum(len(s["content"])+len(s["target"]) for s in validated)>24000:
@@ -127,7 +133,7 @@ def plan_request(model,goal,cancelled,progress,messaging=None):
         "You are NeuroOS, a local desktop task planner. Return one JSON object with summary, steps and remaining. "
         "Every step has exactly tool, target, content. Allowed tools: "+json.dumps(TOOLS)+". "
         "Plan actual useful outputs, using at most eight steps. For app/website/search/calculation, provide target and empty content. "
-        "Use website names rather than invented URLs. Use search tools only if the user wants to open search results; "
+        "Use website names rather than invented URLs. For site_search use the site name in target and the search terms in content. For shopping, browse search results only; never purchase. Use search tools only if the user wants to open search results; "
         "they do not read or analyze search results. For write_document and make_todo use a short title and full Markdown content; use - [ ] for each checklist item. "
         "For make_presentation use a title and 3–12 slide sections: each starts with '# Slide title' on its own line, then bullet points. "
         "For whatsapp_draft use exactly one contact name or full international phone number explicitly stated by the user, with the full message in content. Never invent a number. The user must press Send in personal WhatsApp. "
@@ -231,6 +237,11 @@ def execute_plan(executor,plan,goal,cancelled,progress,artifacts=None):
                 base="https://www.google.com/search?q=" if tool=="web_search" else "https://www.youtube.com/results?search_query="
                 executor.tools.open_website(base+quote_plus(target),cancelled)
                 detail=f"Search page dispatched: {target}"
+            elif tool=="site_search":
+                from .multi_agent import make_site_search
+                result=executor.execute(make_site_search(target,content),cancelled,progress)
+                if result["status"] not in {"completed","reported_done"}: raise RuntimeError(result["summary"])
+                detail=result["summary"]
             elif tool in MESSAGE_TOOLS:
                 result=(executor.messaging.draft(executor.tools,target,content,cancelled) if tool=="whatsapp_draft"
                         else executor.messaging.send_business(target,content,cancelled))

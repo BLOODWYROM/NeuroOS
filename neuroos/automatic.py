@@ -5,7 +5,6 @@ review by default; optional app-scoped Accessibility and exact personal sends us
 """
 from __future__ import annotations
 import io
-import re
 from copy import deepcopy
 from pathlib import Path
 from dataclasses import replace
@@ -13,11 +12,12 @@ import threading
 import time
 import uuid
 from .memory import Memory
-from .missions import Cancelled, Mission, MissionExecutor, MacTools, parse_mission
-from .agent_plan import MESSAGE_TOOLS, should_plan, plan_request, execute_plan
+from .missions import Cancelled, Mission, MissionExecutor, MacTools
+from .agent_plan import MESSAGE_TOOLS, plan_request, execute_plan
 from .whatsapp import parse_command
-from .native_agent import parse_native, execute_native
+from .native_agent import execute_native
 from .personal_whatsapp import explicit_send, PersonalSender
+from .multi_agent import route_request, execute_tasks
 
 
 class AutomaticController:
@@ -146,6 +146,8 @@ class AutomaticController:
         try:
             if mission.kind=="native_gui":
                 result=execute_native(self.executor,mission.app,mission.content,self.cancel.is_set,self._event)
+            elif mission.kind=="multi_task":
+                result=execute_tasks(self.executor,mission,self.local_model,self.cancel.is_set,self._event,execute_native)
             elif mission.kind=="personal_send":
                 result=self.personal_sender.send(mission.app,mission.content,self.cancel.is_set,self._event)
             else:
@@ -245,18 +247,11 @@ class AutomaticController:
                     else:
                         mission=Mission("agent_plan",goal) if kind=="whatsapp_business_send" else Mission(kind,content,app=target)
                 else:
-                    native=parse_native(goal) if self.native_agent else None
-                    if native:
-                        app,task=native
-                        mission=Mission("native_gui",task,app=app)
-                    elif re.match(r"^control\s+.+:",goal,re.I) and not self.native_agent:
-                        raise ValueError("Launch with --native-agent to control an accessible macOS app")
-                    else:
-                        mission = Mission("agent_plan",goal) if should_plan(goal) else parse_mission(goal)
+                    mission=route_request(goal,native_agent=self.native_agent,auto_plan=self.auto_plan)
                 if mission.kind == "answer":
                     mission = replace(mission, history=tuple((x["question"],x["reply"]) for x in self.conversation))
                 self.intent = "answer" if mission.kind == "answer" else "task"
-                self.max_steps = 12 if mission.kind=="native_gui" else max(5, 2*len(mission.actions)+2)
+                self.max_steps = 12 if mission.kind=="native_gui" else 12*len(mission.actions)+2 if mission.kind=="multi_task" else max(5, 2*len(mission.actions)+2)
                 self.cancel.clear()
                 self.run_id = uuid.uuid4().hex[:12]
                 self.goal,self.status,self.busy = goal,"running",True

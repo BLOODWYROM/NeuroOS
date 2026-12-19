@@ -59,6 +59,31 @@ flowchart LR
 | Dashboard | Responsive loopback-only web interface; simulator by default, optional supervised desktop mode |
 | Evaluation | Headless unit/integration tests, deterministic workload benchmark and multi-version CI |
 
+## NeuroOS v2.3 — multi-task coordinator and contextual shopping navigation
+
+Give one spoken or typed request containing up to eight explicit tasks. NeuroOS
+routes each clause to a browser navigator, a native macOS app controller, a
+local AI planning worker, or another supported desktop tool. It executes the
+queue in order: native GUI work cannot safely compete for one foreground window.
+With `--auto-plan --native-agent`, supported mixed plans need no per-step approval.
+The existing WhatsApp integration still uses standalone explicit commands.
+
+Examples:
+- `Open YouTube, Amazon, GitHub and LinkedIn in Chrome`
+- `Open Amazon and I want to buy shirts` (opens Amazon India search results)
+- `Open Amazon and search for shirts, then open YouTube and search for Python tutorials`
+- `Control Notes: create a new note; Control Calendar: show this week; Open Amazon and find shirts`
+- `Create a to-do list for tomorrow and open Calendar`
+
+Every website receives its own OS launch request; a failed website does not
+drop later destinations. The browser determines tab/window placement and page
+load; neither is verified by dispatch alone. Direct search routes cover Amazon,
+Flipkart, YouTube, Google, GitHub and Wikipedia. Other known sites or an explicit
+domain use a domain-limited Google search. Shopping is browsing only; no
+checkout or purchase. Native tasks remain app-scoped and depend on accessible
+controls and model reliability, not universal device automation. Ordered
+multi-app missions stop on an unconfirmed failure and report tasks not run.
+
 ## NeuroOS v2.2 — native macOS app control and personal WhatsApp
 
 The new opt-in Accessibility loop lets a local model perform a bounded sequence
@@ -152,7 +177,7 @@ Voice uses the browser's Web Speech recognition service; depending on the browse
 
 NeuroOS distinguishes explicit desktop tasks from normal questions and creative requests. With Ollama configured, ask "What is machine learning?", "Give my sister best wishes", or "Write three lines about Python". The answer appears in the dashboard rather than opening TextEdit. Follow-up questions can use the last three conversational exchanges, within the small local model's context budget. The last six exchanges are held in process memory for display, not persisted in SQLite. **Clear session & chat** removes them. The model cannot browse the web or read personal files in this mode; it may make mistakes or have outdated knowledge.
 
-For website/app lists, say "Open YouTube, GitHub and LinkedIn", "Open Spotify and VS Code", or "Open YouTube in one tab and GitHub in another tab". Up to eight targets per mission are accepted. Website URLs are sent together to the default browser or named browser (e.g. "in Chrome"). The browser determines tab/window placement and site loading; NeuroOS reports dispatch, not verified web content. No additional mission authorization is needed.
+For website/app lists, say "Open YouTube, GitHub and LinkedIn", "Open Spotify and VS Code", or "Open YouTube in one tab and GitHub in another tab". Up to eight targets per mission are accepted. Each website URL is dispatched individually to the default browser or named browser (e.g. "in Chrome"). The browser determines tab/window placement and site loading; NeuroOS reports dispatch, not verified web content. No additional mission authorization is needed.
 
 Replies to spoken requests are read aloud when **Speak replies to voice commands** is checked. You can mute speech, or use **Read aloud** on a result. Browser speech synthesis availability and voice providers vary; local voices are preferred where available. Text always remains available even if audio fails.
 
