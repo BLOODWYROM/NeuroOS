@@ -59,12 +59,28 @@ flowchart LR
 | Dashboard | Responsive loopback-only web interface; simulator by default, optional supervised desktop mode |
 | Evaluation | Headless unit/integration tests, deterministic workload benchmark and multi-version CI |
 
+## NeuroOS v2.2 — native macOS app control and personal WhatsApp
+
+The new opt-in Accessibility loop lets a local model perform a bounded sequence
+of actions inside the named macOS app's focused window without per-action
+approval. Use `Control Notes: Create a new note and write NeuroOS is online`.
+It stops on changed targets, unsafe/unsupported controls, dialogs, or uncertain
+outcomes. This is an experimental app-scoped agent, not arbitrary control of
+every application.
+
+A separate opt-in personal WhatsApp sender uses a dedicated linked WhatsApp Web
+session to send one exact user-commanded message if the recipient and UI controls
+can be verified. Sign in once with `python -m neuroos whatsapp-login`; use
+`--personal-whatsapp` at dashboard launch. The Business API and click-to-chat
+draft workflows remain available. Read [native agent setup](docs/native-agent.md)
+and [WhatsApp setup](docs/whatsapp.md). Live Mac/WhatsApp tests remain required.
+
 ## NeuroOS v2.1 — automatic task plans and WhatsApp
 
 Launch the desktop dashboard with `--auto-plan` to run supported routine AI
 plans without a second approval. Save WhatsApp contact aliases locally, then
 open a pre-filled chat for an exact recipient or ask the AI to compose a draft.
-Personal WhatsApp still requires the user to press Send. An optional official
+In the original draft-only workflow, the user presses Send; v2.2 adds the optional personal sender above. An optional official
 Business Cloud API integration supports actual single-message sends from a
 configured business number to authorized recipients, with review by default
 or explicit opt-in for exact commands. See [WhatsApp setup and examples](docs/whatsapp.md).
@@ -174,7 +190,7 @@ python -m neuroos dashboard --mode desktop --supervised --model qwen2.5:3b --por
 
 This uses vision/OCR target selection, a focus-switch countdown, freshness checks and per-action human approval. The terminal command interface (`python -m neuroos run ... --mode desktop`) also remains supervised. Add `--vision` only with `--supervised` and a local image-capable model. Native results remain experimental and must be tested on your Mac.
 
-Automatic mode is deliberately limited to the supported application workflows. It does not execute arbitrary commands, modify preexisting documents, delete files, transact online or change security settings. Messaging is limited to personal WhatsApp drafts and the explicitly configured Business integration described above. Unsupported direct operations are rejected; generated plans explicitly list unfulfilled parts of a request.
+Automatic mode is deliberately limited to the supported application workflows. It does not execute arbitrary commands, modify preexisting documents, delete files, transact online or change security settings. Messaging is limited to personal WhatsApp drafts, the opt-in one-recipient personal Web sender, and the explicitly configured Business integration described above. Unsupported direct operations are rejected; generated plans explicitly list unfulfilled parts of a request.
 
 ## Evaluation
 

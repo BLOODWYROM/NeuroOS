@@ -1,4 +1,4 @@
-# WhatsApp and automatic plans (v2.1)
+# WhatsApp and automatic plans (v2.2)
 
 ## Run routine task plans automatically
 
@@ -13,7 +13,60 @@ search-result navigation, arithmetic, and new local documents, without a
 second approval. Remove `--auto-plan` to review generated plans first.
 This does not enable unrestricted shell/GUI control.
 
-## Personal WhatsApp
+## Personal WhatsApp: exact automatic single-message sends (v2.2)
+
+The optional personal sender operates the WhatsApp Web interface in a dedicated
+local Chrome profile. It does not require a Business API account or token.
+Install Playwright and have Google Chrome installed:
+
+```sh
+python -m pip install playwright
+python -m neuroos whatsapp-login
+```
+
+Link your own account with WhatsApp's QR code once, wait for the chat list,
+then press Enter in Terminal. Keep the local profile private: it contains an
+authenticated linked-device session. It is stored at
+`memory/whatsapp_browser/`, which is gitignored. Do not upload the directory.
+Sign out/revoke the linked device in WhatsApp when you no longer want it active.
+
+Run the dashboard with the personal send capability enabled:
+
+```sh
+python -m neuroos dashboard --mode desktop --model qwen2.5:3b --port 8767 --auto-plan --personal-whatsapp
+```
+
+Save a contact with its full international number, then give one explicit
+verbatim command (replace the name and number with your intended recipient):
+
+```text
+Save WhatsApp contact Riya: +12025550123
+Send WhatsApp to Riya: Hey, how are you?
+```
+
+Start (or an automatically submitted voice command) authorizes one exact
+message. The sender opens the public web chat UI using the specified number,
+checks the number in one-to-one Contact info, verifies the exact message in
+the empty composer, and clicks the visible Send control once. It checks whether
+a matching new outgoing message appears, not whether it was delivered or read.
+It never presses Enter blindly, overwrites an existing unmatched draft, sends
+a batch, guesses a recipient or retries an uncertain click. User-defined
+contact aliases are resolved locally. Only exact commands beginning with
+Send (or Open WhatsApp and send...) enter this route; generated message
+content is not automatically sent.
+
+This is UI automation, not an official WhatsApp personal messaging API.
+WhatsApp Web may change, require a fresh QR link, restrict automated access,
+or not expose the exact contact number or Send control. In those cases the
+agent stops. Use it only for intended single messages on your own account and
+in accordance with WhatsApp's terms. No real account has been tested in the
+development workspace. If an outcome is unknown, inspect the chat before
+repeating the command.
+
+## Personal WhatsApp: draft mode
+
+Without `--personal-whatsapp`, or when you explicitly say Write/Draft,
+the default click-to-chat workflow still applies.
 
 Save one contact by its verified international number. Here, replace the
 example name and number with your intended recipient's actual details:
@@ -33,7 +86,7 @@ drafts show the recipient's full number and message for one review.
 If you prefer, provide the full international number instead of a saved name.
 Unknown or ambiguous names fail rather than guessing phone numbers.
 
-The user must verify the recipient and press Send in WhatsApp. NeuroOS cannot
+In draft mode, the user must verify the recipient and press Send in WhatsApp. NeuroOS cannot
 claim that the browser/app opened successfully, the recipient is registered,
 or that the message was sent. This works with the official app or WhatsApp Web
 depending on the OS/browser's link handling and sign-in state. The URL contains

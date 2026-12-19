@@ -89,7 +89,7 @@ not prove that an app actually became visible or a site loaded.
 ## Platform details and limitations
 
 - macOS uses native app launching and the existing optional permission-aware
-  visual adapter. Supervised screen control is still macOS-only.
+  visual adapter. Supervised screen control and the optional v2.2 native Accessibility agent are macOS-only; see [native setup](native-agent.md).
 - Windows discovers registered Start apps through the native Start catalog.
   Unregistered portable executables may not appear. It uses the OS app launcher
   and default browser, with limited named-browser selection.

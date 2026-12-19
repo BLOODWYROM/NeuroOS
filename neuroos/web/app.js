@@ -97,12 +97,12 @@ function configure(state) {
     [["Write note","Write a note: Hello, I am NeuroOS"],["Calculate","Calculate 12 * 8 + 5"],["Open Finder","Open Finder"]].forEach(([label,goal],i)=>{
       examples[i].textContent=label;examples[i].dataset.goal=goal;
     });
-    Array.from(examples).slice(3).forEach(b=>b.hidden=false);
+    Array.from(examples).slice(3).forEach(b=>b.hidden=b.classList.contains("native-control")&&!state.live.native_agent);
     $("liveInstructions").hidden=false;
-    $("liveInstructions").replaceChildren(item("strong","","One mission, one authorization"),item("p","","Start runs supported commands. Routine AI plans "+(state.live?.auto_plan?"run automatically":"require one review")+"; generated message drafts require review. Personal WhatsApp opens a draft; optional Business sends use your configured authorization."));
+    $("liveInstructions").replaceChildren(item("strong","","One mission, one authorization"),item("p","","Start authorizes supported tasks. Routine AI plans "+(state.live?.auto_plan?"run automatically":"require one review")+". "+(state.live.native_agent?"Control named apps using Accessibility. ":"")+(state.live.personal_whatsapp?"Exact Send WhatsApp commands send through the linked personal account. ":"Personal WhatsApp opens drafts. ")+"Generated message drafts require review."));
     $("step").hidden=true;$("auto").hidden=true;
     $("stop").parentElement.classList.add("live-controls");
-    $("safetyCopy").textContent="Scoped local workflows. Personal WhatsApp drafts require Send in WhatsApp; optional Business API sends use scoped recipient authorization. Stop prevents further actions; completed effects remain.";
+    $("safetyCopy").textContent="Scoped workflows only. Exact personal WhatsApp sends require the enabled linked session; verify recipient and message before commanding Send. Stop prevents further actions, not effects already dispatched.";
     $("reset").textContent="Clear session & chat";
     return;
   }

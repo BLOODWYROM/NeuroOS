@@ -78,3 +78,19 @@ declining generated messages, opt-in exact-command sending and automatic
 routine plans. Total: 117 Python tests plus 10 JavaScript tests. No real account
 or recipient was contacted in testing; device/browser UX and live Business
 credentials still require local validation.
+
+
+## v2.2 Native Accessibility and personal WhatsApp
+
+17 additional mocked unit/integration tests exercise scoped AX snapshots,
+credential-field exclusion, native presses and text entry, modal detection,
+window/process/permission changes, stale controls, no overwrites, model action
+validation, multi-step operation, cancellation, exact personal-send intent,
+phone matching, outgoing evidence, no retry on uncertainty, and dashboard
+routing with one authorization. The optional Chromium fixture tests exercise
+DOM contact-info/composer/Send controls with intercepted offline pages. The
+local Chromium wrapper was present but its browser executable was missing,
+so these two fixture tests were skipped locally; the CI browser-fixture job
+installs a real Chromium binary and requires the fixture tests to run.
+Physical Mac accessibility, real account login, real WhatsApp UI, and live
+delivery have not been tested. Test counts are not a general task success rate.

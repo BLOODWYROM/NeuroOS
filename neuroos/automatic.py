@@ -1,10 +1,11 @@
 """Single-consent automatic desktop controller.
 
 Start authorizes deterministic missions. Generated multi-tool plans require one
-review before execution; arbitrary model-controlled GUI input is not exposed.
+review by default; optional app-scoped Accessibility and exact personal sends use dedicated adapters.
 """
 from __future__ import annotations
 import io
+import re
 from copy import deepcopy
 from pathlib import Path
 from dataclasses import replace
@@ -15,10 +16,12 @@ from .memory import Memory
 from .missions import Cancelled, Mission, MissionExecutor, MacTools, parse_mission
 from .agent_plan import MESSAGE_TOOLS, should_plan, plan_request, execute_plan
 from .whatsapp import parse_command
+from .native_agent import parse_native, execute_native
+from .personal_whatsapp import explicit_send, PersonalSender
 
 
 class AutomaticController:
-    def __init__(self, memory_path, backend, planner=None, *, executor=None, auto_plan=False):
+    def __init__(self, memory_path, backend, planner=None, *, executor=None, auto_plan=False, native_agent=False, personal_whatsapp=False, personal_sender=None):
         self.lock = threading.RLock()
         self.cancel = threading.Event()
         self.memory = Memory(memory_path)
@@ -33,6 +36,9 @@ class AutomaticController:
         self.executor=executor
         self.local_model=planner
         self.auto_plan=auto_plan
+        self.native_agent=native_agent
+        self.personal_whatsapp=personal_whatsapp
+        self.personal_sender=(personal_sender or PersonalSender()) if personal_whatsapp else None
         self.pending_plan=None
         self.planner_name = "Automatic workflows + local model" if planner else "Automatic native workflows"
         self.worker = None
@@ -75,7 +81,7 @@ class AutomaticController:
                             "preview_available":bool(self.preview),"notice":self.notice,
                             "permissions":getattr(self.backend,"permission_status",None),
                             "platform":getattr(self.backend,"platform_label","macOS"),
-                            "auto_plan":self.auto_plan,
+                            "auto_plan":self.auto_plan,"native_agent":self.native_agent,"personal_whatsapp":self.personal_whatsapp,
                             "cancel_requested":self.cancel.is_set() and self.busy}}
 
     def artifact(self,run_id,index):
@@ -138,8 +144,13 @@ class AutomaticController:
         status = "failed"
         message = "Mission failed"
         try:
-            result = (execute_plan(self.executor,plan,mission.content,self.cancel.is_set,self._event)
-                      if plan is not None else self.executor.execute(mission,self.cancel.is_set,self._event))
+            if mission.kind=="native_gui":
+                result=execute_native(self.executor,mission.app,mission.content,self.cancel.is_set,self._event)
+            elif mission.kind=="personal_send":
+                result=self.personal_sender.send(mission.app,mission.content,self.cancel.is_set,self._event)
+            else:
+                result = (execute_plan(self.executor,plan,mission.content,self.cancel.is_set,self._event)
+                          if plan is not None else self.executor.execute(mission,self.cancel.is_set,self._event))
             with self.lock:
                 result.setdefault("intent", self.intent)
                 self.result = result
@@ -228,13 +239,24 @@ class AutomaticController:
                 direct = parse_command(goal)
                 if direct:
                     kind,target,content=direct
-                    mission=Mission("agent_plan",goal) if kind=="whatsapp_business_send" else Mission(kind,content,app=target)
+                    if kind=="whatsapp_draft" and self.personal_whatsapp and explicit_send(goal):
+                        number=self.executor.messaging.resolve(target)
+                        mission=Mission("personal_send",content,app=number)
+                    else:
+                        mission=Mission("agent_plan",goal) if kind=="whatsapp_business_send" else Mission(kind,content,app=target)
                 else:
-                    mission = Mission("agent_plan",goal) if should_plan(goal) else parse_mission(goal)
+                    native=parse_native(goal) if self.native_agent else None
+                    if native:
+                        app,task=native
+                        mission=Mission("native_gui",task,app=app)
+                    elif re.match(r"^control\s+.+:",goal,re.I) and not self.native_agent:
+                        raise ValueError("Launch with --native-agent to control an accessible macOS app")
+                    else:
+                        mission = Mission("agent_plan",goal) if should_plan(goal) else parse_mission(goal)
                 if mission.kind == "answer":
                     mission = replace(mission, history=tuple((x["question"],x["reply"]) for x in self.conversation))
                 self.intent = "answer" if mission.kind == "answer" else "task"
-                self.max_steps = max(5, 2*len(mission.actions)+2)
+                self.max_steps = 12 if mission.kind=="native_gui" else max(5, 2*len(mission.actions)+2)
                 self.cancel.clear()
                 self.run_id = uuid.uuid4().hex[:12]
                 self.goal,self.status,self.busy = goal,"running",True

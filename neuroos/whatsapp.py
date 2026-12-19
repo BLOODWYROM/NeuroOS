@@ -52,6 +52,7 @@ def parse_command(goal):
         return "whatsapp_business_send",match[1].strip(),message_text(match[2])
     patterns=(
         r"(?:open whatsapp and\s+)?(?:send|write|draft|type)\s+(?:a\s+)?(?:whatsapp\s+(?:message\s+)?|message\s+(?:(?:on|via)\s+whatsapp\s+)?)(?:to\s+)(.+?)\s*(?::|\bsaying\b|\bthat says\b)\s*(.+)",
+        r"send\s+(?:a\s+)?message\s+to\s+(.+?)\s+(?:on|via) whatsapp\s*(?::|\bsaying\b|\bthat says\b)\s*(.+)",
         r"(?:message|text)\s+(.+?)\s+(?:on|via) whatsapp\s*(?::|\bsaying\b|\bthat says\b)\s*(.+)",
         r"whatsapp\s+(?:message\s+)?(.+?)\s*(?::|\bsaying\b|\bthat says\b)\s*(.+)",
     )
