@@ -21,5 +21,31 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - run: python -m compileall -q neuroos
       - run: python -m unittest discover -s neuroos_tests -v
+      - run: node --test neuroos_tests/test_voice.js
+      - run: node --check neuroos/web/app.js
       - run: |
           python -m neuroos run "Calculate 12 * 8 + 5" --memory :memory:
+
+
+  browser-fixture:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r requirements.txt playwright
+      - run: python -m playwright install --with-deps chromium
+      - run: python -m unittest neuroos_tests.test_personal_whatsapp.WebFixtureTests neuroos_tests.test_web_media.PlayerFixtures -v
+        env:
+          NEUROOS_REQUIRE_BROWSER_TESTS: "1"
+
+  native-voice-panel:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r requirements.txt
+      - run: python -m unittest neuroos_tests.test_menubar -v

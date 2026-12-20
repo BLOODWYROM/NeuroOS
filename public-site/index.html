@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="NeuroOS is a local-first desktop AI agent. Try the browser sandbox or install the macOS beta.">
+  <meta name="theme-color" content="#0c131d">
+  <title>NeuroOS — Your desktop, on command</title>
+  <link rel="stylesheet" href="./site.css">
+  <script src="./demo.js" defer></script>
+</head>
+<body>
+  <header class="nav">
+    <a class="wordmark" href="#" aria-label="NeuroOS home"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span><span>Neuro<span class="mint">OS</span></span></a>
+    <nav aria-label="Main navigation"><a href="#demo">Demo</a><a href="#capabilities">Capabilities</a><a href="#install">Install</a></nav>
+    <a class="button outline small" href="https://github.com/BLOODWYROM/NeuroOS/tree/neuroos-v1-1-desktop">GitHub <span aria-hidden="true">↗</span></a>
+  </header>
+  <main>
+    <section class="hero" id="demo">
+      <div class="hero-copy">
+        <div class="release"><span></span> macOS personal assistant beta · v3.0.0</div>
+        <h1>Your desktop,<br><span class="mint">on command.</span></h1>
+        <p class="lead">Tell NeuroOS what you want to do. Its local agent can open apps, navigate websites, and carry out supported desktop workflows.</p>
+        <div class="actions"><a class="button primary" href="#install">Get NeuroOS for Mac <span aria-hidden="true">↓</span></a><a class="button outline" href="#sandbox">Try the sandbox</a></div>
+        <p class="fine">Your Mac stays in control. The public site never accesses your device, files, screen or accounts.</p>
+      </div>
+      <section class="sandbox" id="sandbox" aria-labelledby="sandbox-title">
+        <div class="window-top"><span class="traffic" aria-hidden="true"><i></i><i></i><i></i></span><strong id="sandbox-title">Agent sandbox</strong><span class="status"><span></span> Browser demo</span></div>
+        <div class="workspace">
+          <div class="screen" aria-label="Virtual workspace">
+            <div class="screenbar"><span>Virtual desktop</span><span id="focus-status">Focus off</span></div>
+            <div class="virtual-window">
+              <div class="virtual-title"><i aria-hidden="true"></i><span id="app-title">Workspace</span></div>
+              <p id="virtual-label" class="virtual-label">Ready for a mission</p>
+              <div id="virtual-result" class="virtual-result" aria-live="polite">Choose an example or enter one of the supported commands.</div>
+            </div>
+            <div class="dock" aria-hidden="true"><div>✎</div><div>÷</div><div>◐</div></div>
+          </div>
+          <div class="control">
+            <form id="mission-form">
+              <label for="goal">Give the agent a goal</label>
+              <textarea id="goal" rows="2" maxlength="300" spellcheck="false">Calculate 12 * 8 + 5</textarea>
+              <div class="samples" aria-label="Example goals">
+                <button type="button" class="sample" data-goal="Create a note: NeuroOS is online">Write note</button>
+                <button type="button" class="sample" data-goal="Calculate 12 * 8 + 5">Calculate</button>
+                <button type="button" class="sample" data-goal="Enable focus mode">Focus mode</button>
+              </div>
+              <button class="button primary dispatch" type="submit" id="run">Run mission <span aria-hidden="true">→</span></button>
+            </form>
+            <div class="trace-heading"><span>Execution trace</span><button type="button" id="reset">Reset</button></div>
+            <ol class="trace" id="trace" aria-live="polite"><li><span class="step-icon">○</span><span>Waiting for a goal</span></li></ol>
+            <p id="demo-message" class="demo-message">Simulated actions only — no desktop access.</p>
+          </div>
+        </div>
+      </section>
+    </section>
+    <section class="features" id="capabilities" aria-labelledby="features-title">
+      <div class="section-title"><h2 id="features-title">Built for real workflows.</h2><p>Available in the local desktop beta, not in the hosted sandbox.</p></div>
+      <div class="feature-grid">
+        <article><span class="feature-icon" aria-hidden="true">↗</span><h3>App & web navigation</h3><p>Discover installed apps, open multiple destinations, and run supported tasks in sequence.</p></article>
+        <article><span class="feature-icon" aria-hidden="true">♫</span><h3>Apple Music control</h3><p>Play library tracks by title and artist, pause, resume, and verify the reported player state.</p></article>
+        <article><span class="feature-icon" aria-hidden="true">⌁</span><h3>Voice & local AI</h3><p>Dictate a mission, ask a question, and use an on-device Ollama model with optional browser voice.</p></article>
+        <article><span class="feature-icon" aria-hidden="true">◈</span><h3>Research & documents</h3><p>Gather public sources, create drafts, and work with explicitly selected files and preferences.</p></article>
+      </div>
+    </section>
+    <section class="install" id="install">
+      <div class="install-copy">
+        <h2>Make it yours.</h2>
+        <p>Install the local macOS companion to control your own apps. This beta installs from source, not from a signed DMG.</p>
+        <div class="requirements"><strong>Before installing</strong><ul><li>macOS with Python 3.10–3.12</li><li><a href="https://ollama.com/download">Ollama</a> for local AI tasks</li><li>Internet for dependency and model downloads</li></ul></div>
+        <a class="button primary" href="https://github.com/BLOODWYROM/NeuroOS/archive/refs/heads/neuroos-v1-1-desktop.zip">Download source ZIP <span aria-hidden="true">↓</span></a>
+      </div>
+      <div class="install-steps">
+        <div class="step"><div class="step-no">1</div><div><h3>Extract the download</h3><p>Open Terminal in the extracted NeuroOS directory.</p></div></div>
+        <div class="step"><div class="step-no">2</div><div><h3>Run the installer</h3><div class="command"><code id="install-command">bash install-mac.command</code><button type="button" data-copy="install-command">Copy</button></div><p>Follow the first-run setup. Choose which permissions to grant.</p></div></div>
+        <div class="step"><div class="step-no">3</div><div><h3>Open your local control center</h3><p>Use the installed launcher when you return. Keep it running while issuing missions.</p><a class="button outline" href="http://127.0.0.1:8767/" target="_blank" rel="noopener noreferrer">Open local NeuroOS <span aria-hidden="true">↗</span></a></div></div>
+        <p class="fine">Native in-app and Apple Music catalog automation remain experimental. Mac permissions, installed apps, and linked accounts determine what works.</p>
+      </div>
+    </section>
+  </main>
+  <footer><a class="wordmark" href="#"><span>Neuro<span class="mint">OS</span></span></a><span>Desktop agent by Aditya Rao</span><a href="https://github.com/BLOODWYROM/NeuroOS/blob/neuroos-v1-1-desktop/docs/public-beta.md">Setup guide ↗</a></footer>
+</body>
+</html>

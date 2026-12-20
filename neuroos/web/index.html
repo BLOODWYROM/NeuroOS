@@ -6,51 +6,117 @@
   <meta name="neuroos-token" content="__SESSION_TOKEN__">
   <title>NeuroOS · Agent Control Center</title>
   <link rel="stylesheet" href="/style.css">
+  <script src="/voice.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
 <header class="topbar">
   <div class="brand"><div class="logo" aria-hidden="true"><span></span><span></span><span></span></div><div><strong>Neuro<span>OS</span></strong><small>Agent control center</small></div></div>
-  <div class="head-right"><span class="pill"><i></i> Local sandbox</span><span class="version">v1.0</span></div>
+  <div class="head-right"><span class="pill" id="modePill"><i></i> Local sandbox</span><span class="version">v3.0.0</span></div>
 </header>
 <main>
   <section class="intro">
-    <div><p class="eyebrow">AUTONOMOUS DESKTOP AGENT</p><h1>From intent to action.</h1><p>Watch the agent observe, plan, execute, and verify a goal in a safe virtual workspace.</p></div>
+    <div><p class="eyebrow">AUTONOMOUS DESKTOP AGENT</p><h1>From intent to action.</h1><p id="introDescription">Watch the agent observe, plan, execute, and verify a goal in a safe virtual workspace.</p></div>
     <div class="status" id="status" role="status" aria-live="polite">Idle</div>
   </section>
   <section class="stats" aria-label="Runtime metrics">
     <article><span>Agent steps</span><strong id="steps">0 <small>/ 15</small></strong></article>
     <article><span>Visual targets</span><strong id="targets">—</strong></article>
     <article><span>Perception latency</span><strong id="latency">—</strong></article>
-    <article><span>Verified sessions</span><strong id="completed">0</strong></article>
+    <article><span id="completedLabel">Verified sessions</span><strong id="completed">0</strong></article>
   </section>
   <div class="workgrid">
     <section class="card viewport">
-      <div class="card-heading"><div><h2>Desktop perception</h2><p>Live view of the virtual environment</p></div><label class="checkbox"><input id="overlay" type="checkbox" checked> Target boxes</label></div>
-      <div class="screen"><img id="screen" src="/api/screen" alt="Virtual desktop"><div id="boxes" aria-hidden="true"></div></div>
-      <div class="screen-footer"><span><i class="dot"></i> Primary display</span><span id="resolution">1000 × 620</span><span>Simulated input · no real OS control</span></div>
+      <div class="card-heading"><div><h2>Desktop perception</h2><p id="previewDescription">Live view of the virtual environment</p></div><label class="checkbox"><input id="overlay" type="checkbox" checked> Target boxes</label></div>
+      <div class="screen" id="screenFrame"><img id="screen" alt="Desktop preview" hidden><div id="emptyPreview" class="preview-empty"><strong>No capture yet</strong><span>Start a mission to see the current desktop.</span></div><div id="boxes" aria-hidden="true"></div></div>
+      <div class="screen-footer"><span><i class="dot"></i> Primary display</span><span id="resolution">1000 × 620</span><span id="displayMode">Simulated input · no real OS control</span></div>
       <div class="card-heading elements-heading"><div><h2>Recognized elements</h2><p>Current action candidates</p></div><span id="elementCount" class="muted">0 detected</span></div>
       <div id="elements" class="element-list"></div>
     </section>
     <aside class="right">
       <section class="card controls">
-        <div class="card-heading"><div><h2>Mission</h2><p>Choose an objective to give the planner.</p></div></div>
-        <label for="goal">Goal</label>
+        <div class="card-heading"><div><h2 id="missionHeading">Mission</h2><p id="missionSubtitle">Choose an objective to give the planner.</p></div><span id="intentBadge" class="intent-badge" hidden></span></div>
+        <label for="goal" id="goalLabel">Goal</label>
         <textarea id="goal" maxlength="1100" rows="3" placeholder="Create a note: Ship NeuroOS" spellcheck="false">Create a note: NeuroOS is online</textarea>
-        <div class="examples" aria-label="Example goals">
+        <div class="voice-bar" id="voiceBar">
+          <div class="voice-main">
+            <button id="voiceMic" type="button" class="mic-button" disabled aria-label="Start voice command" aria-pressed="false">
+              <span class="mic-icon" aria-hidden="true">🎙</span>
+              <span id="micLabel">Speak command</span>
+            </button>
+            <div class="voice-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+            <span id="voiceState" role="status" aria-live="polite">Ready</span>
+          </div>
+          <label class="voice-auto" id="voiceAutoLabel" hidden><input id="voiceAuto" type="checkbox" checked> Run automatically after speech</label>
+          <label class="voice-auto" id="longLabel" hidden><input id="longVoice" type="checkbox"> Pause between tasks until I tap Finish</label>
+          <button type="button" id="finishVoice" hidden>Finish command</button>
+          <label class="voice-auto" id="wakeLabel" hidden><input id="wakeMode" type="checkbox"> Listen for “Hey Floki” or “Floki” while this dashboard is visible</label>
+          <label class="voice-auto" id="speakLabel" hidden><input id="speakReplies" type="checkbox" checked> Speak replies to voice commands</label>
+          <p id="voicePrivacy">English speech recognition uses your browser's service, which may send audio to its provider. Microphone is on only while listening. Wake mode is opt-in and stops when the dashboard is hidden.</p>
+        </div>
+        <div class="examples" id="examples" aria-label="Example goals">
           <button class="sample" data-goal="Create a note: NeuroOS is online">Write note</button>
           <button class="sample" data-goal="Calculate 12 * 8 + 5">Calculate</button>
           <button class="sample" data-goal="Enable focus mode">Focus mode</button>
+          <button class="sample" data-goal="Open YouTube" hidden>Open YouTube</button>
+          <button class="sample" data-goal="Search the web for AI internships in India" hidden>Web search</button>
+          <button class="sample" data-goal="Research AI internships in India" hidden>Live research</button>
+          <button class="sample" data-goal="Find AI internships in India and compare with my resume" hidden>Match resume</button>
+          <button class="sample" data-goal="List my preferences" hidden>Saved preferences</button>
+          <button class="sample" data-goal="Give my sister best wishes" hidden>Ask a question</button>
+          <button class="sample" data-goal="Open YouTube, GitHub and LinkedIn in Chrome" hidden>Open 3 tabs</button>
+          <button class="sample" data-goal="Open Amazon and search for shirts" hidden>Shop for shirts</button>
+          <button class="sample" data-goal="Open Amazon and search for shirts, then open YouTube and search for Python tutorials, then calculate 12 * 8" hidden>Run 3 tasks</button>
+          <button class="sample" data-goal="List installed apps" hidden>Installed apps</button>
+          <button class="sample" data-goal="Prepare a presentation about the history of computer science" hidden>Make presentation</button>
+          <button class="sample" data-goal="Create a to-do list for tomorrow and open Calendar" hidden>Plan a task</button>
+          <button class="sample" data-goal="Open WhatsApp and send a message to Riya saying Hello" hidden>Send WhatsApp</button>
+          <button class="sample" data-goal="List app actions" hidden>Linked actions</button>
+          <button class="sample native-control" data-goal="Show controls in Notes" hidden>Inspect controls</button>
+          <button class="sample" data-goal="List WhatsApp contacts" hidden>WhatsApp contacts</button>
+          <button class="sample native-control" data-goal="Open Notes and create a note then write Study AI, then switch to Calendar and show this week, then return to Notes and show the note" hidden>Switch apps</button>
+          <button class="sample native-control" data-goal="Control Notes: Create a new note and write NeuroOS is online" hidden>Control Notes</button>
+        </div>
+        <div id="liveInstructions" class="live-instructions" hidden>
+          <strong>Focus a harmless target app</strong>
+          <p>Close sensitive windows. After starting or approving, switch to the same target app before the countdown ends. Return here to review proposals.</p>
         </div>
         <button id="start" class="primary">Start mission <span>→</span></button>
         <div class="step-buttons"><button id="step" disabled>Single step</button><button id="auto" disabled>Auto-run</button><button id="stop" class="danger" disabled>Stop</button></div>
         <p id="error" role="alert" class="error" hidden></p>
+        <div class="countdown" id="countdown" role="status" aria-live="polite" hidden><strong id="countdownNumber"></strong><span id="countdownText"></span></div>
+        <div class="notice" id="notice" role="status" hidden></div>
+      </section>
+      <section class="card approval" id="planCard" hidden>
+        <div class="card-heading"><div><h2>Review task plan</h2><p>Authorize the entire plan once. No additional per-step prompts.</p></div></div>
+        <p id="planSummary" class="plan-summary"></p>
+        <div id="planSteps" class="plan-steps"></div>
+        <div id="planRemaining" class="plan-remaining" hidden></div>
+        <div class="approval-buttons"><button id="planRun" class="primary">Run approved plan</button><button id="planDecline" class="danger">Decline</button></div>
+      </section>
+      <section class="card result" id="missionResult" hidden>
+        <div class="card-heading"><div><h2 id="resultHeading">Mission result</h2><p id="resultSummary"></p></div><button id="readAloud" class="subtle" hidden>Read aloud</button></div>
+        <pre id="resultText" hidden></pre><p id="resultPath" class="result-path" hidden></p>
+        <p id="resultDetail" class="result-detail" hidden></p>
+        <div id="launchOutcomes" class="launch-outcomes" hidden></div>
+        <div id="artifactList" class="launch-outcomes" hidden></div>
+        <p id="speechNotice" class="muted speech-notice" role="status" hidden></p>
+      </section>
+      <section class="card" id="conversationCard" hidden>
+        <div class="card-heading"><div><h2>Recent conversation</h2><p>Temporary context for follow-up questions.</p></div></div>
+        <div class="conversation" id="conversation"></div>
+      </section>
+      <section class="card approval" id="approval" hidden>
+        <div class="card-heading"><div><h2>Review next action</h2><p>Only the exact approved input will be dispatched.</p></div></div>
+        <div class="approval-kind" id="approvalKind"></div>
+        <dl><dt>Target app</dt><dd id="approvalApp"></dd><dt>Action details</dt><dd id="approvalDetails"></dd><dt>Planner explanation</dt><dd id="approvalReason"></dd></dl>
+        <div class="approval-buttons"><button id="approve" class="primary">Approve and switch app</button><button id="deny" class="danger">Decline</button></div>
       </section>
       <section class="card pipeline">
         <div class="card-heading"><div><h2>Execution loop</h2><p id="planner">Deterministic baseline</p></div></div>
         <ol><li id="phase-observe"><b></b><span>Observe<small>Capture desktop and targets</small></span></li><li id="phase-plan"><b></b><span>Plan<small>Choose one action</small></span></li><li id="phase-act"><b></b><span>Act<small>Validate and dispatch</small></span></li><li id="phase-verify"><b></b><span>Verify<small>Check the resulting state</small></span></li></ol>
       </section>
-      <section class="card safety"><div><h2>Safety controls</h2><p>Sandbox execution only. No real desktop access, credentials, or external requests.</p></div><button id="reset" class="subtle">Reset sandbox</button></section>
+      <section class="card safety"><div><h2>Safety controls</h2><p id="safetyCopy">Sandbox execution only. No real desktop access, credentials, or external requests.</p></div><button id="reset" class="subtle">Reset sandbox</button></section>
     </aside>
   </div>
   <div class="bottomgrid">
@@ -58,6 +124,6 @@
     <section class="card"><div class="card-heading"><div><h2>Session memory</h2><p>Local SQLite audit history</p></div></div><div id="history" class="history"><p class="muted empty">No sessions yet.</p></div></section>
   </div>
 </main>
-<footer>NeuroOS v1.0 <span>Local-first AI agent research project</span></footer>
+<footer>NeuroOS v3.0.0 <span>Local-first AI agent research project</span></footer>
 </body>
 </html>

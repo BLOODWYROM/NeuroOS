@@ -25,3 +25,5 @@ dist/
 .pytest_cache/
 *.sqlite3
 *.sqlite3-*
+
+.vercel/
