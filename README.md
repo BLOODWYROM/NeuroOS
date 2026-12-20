@@ -23,8 +23,9 @@ See [Vercel deployment instructions](docs/vercel.md) for more detail.
 
 ## NeuroOS 3.0 — native personal assistant beta
 
-The Mac menu bar assistant now offers an optional on-device **Hey Neuro** wake
-phrase, spoken follow-ups, a native animated orb, opt-in conversation memory,
+Right-click the Mac menu bar waveform and choose **Enable Hey Floki**. Say “Floki, open Notes” directly or say “Hey Floki” to bring up the listening panel. [Set up hands-free voice control](docs/menu-bar.md#wake-floki-hands-free).
+
+Floki supports spoken follow-ups, a native animated orb, opt-in conversation memory,
 screen and project explanations, saved routines, reminders, Calendar briefings,
 public internship search watches and device status. Optional Home Assistant light
 control and a TLS-protected read-only mobile briefing extend the desktop agent.

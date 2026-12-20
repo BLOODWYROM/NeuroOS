@@ -244,6 +244,50 @@ class MenuBarTests(unittest.TestCase):
             app = menubar.create_app(Path(tmp), Path.cwd(), Path(sys.executable), 8767)
             subprocess.run(["/usr/bin/codesign", "--verify", "--strict", str(app)],check=True)
 
+    @unittest.skipUnless(sys.platform == "darwin", "needs Swift on macOS")
+    def test_floki_native_utterances(self):
+        # Run the actual native state machine with partial and final updates.
+        source = next(path for path in menubar.NATIVE_SOURCES if path.name == "FlokiWake.swift")
+        checks = """
+var idle = FlokiWake(.standby)
+precondition(idle.read("I saw Floki open Safari", final: true) == .idle)
+precondition(idle.read("Flokiverse open Notes", final: true) == .idle)
+precondition(idle.read("Hey", final: false) == .ignore)
+precondition(idle.read("Hey Floki", final: false) == .preview(""))
+precondition(idle.read("Hey Floki, open", final: false) == .preview("open"))
+precondition(idle.read("Hey Floki, open Notes", final: true) == .command("open Notes"))
+var one = FlokiWake(.standby)
+precondition(one.read("FLOKI open YouTube", final: true) == .command("open YouTube"))
+var two = FlokiWake(.standby)
+precondition(two.read("Hey, Floki!", final: true) == .listen)
+var follow = FlokiWake(.followUp)
+precondition(follow.read("Open Finder", final: true) == .command("Open Finder"))
+var revised = FlokiWake(.standby)
+precondition(revised.read("Floki open Mail", final: false) == .preview("open Mail"))
+precondition(revised.read("Loki open Mail", final: true) == .idle)
+precondition(FlokiWake.command(in: "Floki open it") == "")
+precondition(FlokiWake.command(in: "Hey Floki, open this") == "")
+precondition(FlokiWake.command(in: "Hey NeuroOS, open Calendar") == "open Calendar")
+precondition(FlokiWake.command(in: "Floki, write a note: Hey Floki!") == "write a note: Hey Floki!")
+"""
+        subprocess.run(["/usr/bin/xcrun","swift","-"], input=source.read_text()+checks, text=True, check=True)
+
+    def test_native_source_change_rebuilds_same_version(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            source=root/"voice.swift"
+            builds=[]
+            def compile_fixture(bundle):
+                exe=bundle/"Contents/MacOS/NeuroOSMenuBar"
+                exe.write_text(source.read_text())
+                exe.chmod(0o700)
+                builds.append(exe.read_text())
+            with patch.object(menubar,"NATIVE_SOURCES",(source,)):
+                for content in ["old","Floki","Floki"]:
+                    source.write_text(content)
+                    menubar.create_app(root,root,Path(sys.executable),8767,compiler=compile_fixture)
+            self.assertEqual(builds,["old","Floki"])
+
     def test_install_platform_guard(self):
         with patch("neuroos.menubar.sys.platform", "linux"), self.assertRaisesRegex(ValueError, "macOS only"):
             menubar.install(8767)

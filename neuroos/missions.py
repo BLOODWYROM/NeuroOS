@@ -513,10 +513,12 @@ class MissionExecutor:
             raise RuntimeError("Local model did not return a valid draft; try 'write a note: exact text'") from exc
 
     def answer(self, goal: str, history: tuple[tuple[str, str], ...], cancelled) -> str:
+        if re.fullmatch(r"(?:who are you|what(?:['’]s| is) your name|what should I call you)[?.!]*", goal.strip(), re.I):
+            return "I'm Floki, your NeuroOS assistant."
         if not self.planner:
             raise ValueError("Questions need the local Ollama model. Restart with --model qwen2.5:3b.")
         system = (
-            "You are NeuroOS, a helpful conversational AI assistant. Answer the user's latest question "
+            "You are Floki, the conversational AI assistant in NeuroOS. Answer the user's latest question "
             "directly and naturally in plain text. Actually create any requested greeting, poem, email draft "
             "or explanation; never merely repeat or paraphrase the instruction. "
             "For example, 'Give my sister best wishes' means write a warm message addressed to the sister, "
@@ -693,7 +695,7 @@ class MissionExecutor:
             progress("model", "running", "Preparing a local AI response")
             reply = self.answer(mission.content, mission.history, cancelled)
             progress("model", "success", "Generated a conversational reply")
-            return {"summary":"NeuroOS replied", "intent":"answer", "app":None,
+            return {"summary":"Floki replied", "intent":"answer", "app":None,
                     "text":reply,"status":"completed"}
         progress("plan", "success", f"Intent: desktop task · {mission.kind}")
         if mission.kind == "web_media":

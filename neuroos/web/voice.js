@@ -10,9 +10,17 @@ class VoiceInput {
     this.session = null;
   }
 
+  // null means background speech. Empty means listen for the next utterance.
+  static wakeTail(text) {
+    const prefix=/^(?:(?:hey[\s,]+)?floki|hey\s+neuro(?:\s*os)?)(?=$|[\s,.:;!?\-–—])[\s,.:;!?\-–—]*/i;
+    const value=text.trim();
+    if(!prefix.test(value)) return null;
+    const tail=value.replace(prefix,"");
+    return /^(?:open (?:it|this|yourself|the panel)|listen(?: to me)?|wake up)[.!?]*$/i.test(tail) ? "" : tail;
+  }
+
   static wakeCommand(text) {
-    const match=/^hey neuro\s*os[\s,:.-]+(.+)$/i.exec(text.trim());
-    return match ? match[1].trim() : "";
+    return VoiceInput.wakeTail(text) || "";
   }
 
   static safeWakeAuto(command) {

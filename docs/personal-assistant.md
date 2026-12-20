@@ -35,11 +35,7 @@ same host process for Accessibility and Screen Recording permissions. The
 
 Click the waveform in the menu bar to speak; no dashboard needs to open.
 The new dark panel shows an animated state indicator and the mission result.
-Right-click the waveform to enable **Hey Neuro** (off at launch) and optionally
-**Conversation mode**. Say "Hey Neuro", wait for the listening indicator, then
-speak your command. Wake phrase recognition requires on-device Apple speech
-recognition and is disabled if that is unavailable. Manual dictation may use
-Apple's online recognition if the on-device service is unavailable.
+Right-click the waveform and choose **Enable Hey Floki**. Say “Floki, open Notes” in one breath or say “Hey Floki” and wait for the panel before speaking. The native wake listener uses on-device recognition only. **Enable Hey Floki at launch** is optional and off by default. See [menu bar setup](menu-bar.md#wake-floki-hands-free) for controls and microphone behavior. Manual dictation may use Apple’s speech service.
 Conversation mode listens again after a spoken reply. Press Stop or Listen
 to interrupt, disable Conversation mode when finished, and use Quit to stop
 the assistant's microphone. No wake audio or passive transcripts are saved.

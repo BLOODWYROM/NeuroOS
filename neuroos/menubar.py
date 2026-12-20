@@ -124,8 +124,11 @@ def serve_background(port: int) -> None:
             launch(port, open_browser=False, interactive=False)
 
 
+NATIVE_SOURCES = tuple(Path(__file__).with_name("macos") / name
+                       for name in ("VoicePanel.swift", "FlokiWake.swift"))
+
+
 def compile_native(bundle: Path) -> None:
-    source = Path(__file__).with_name("macos") / "VoicePanel.swift"
     executable = bundle / "Contents/MacOS/NeuroOSMenuBar"
     try:
         subprocess.run(["/usr/bin/xcrun", "--find", "swiftc"], check=True,
@@ -133,9 +136,9 @@ def compile_native(bundle: Path) -> None:
     except (OSError, subprocess.CalledProcessError) as exc:
         raise RuntimeError("Install Apple Command Line Tools once with xcode-select --install, then rerun neuroos menubar.") from exc
     try:
-        subprocess.run(["/usr/bin/xcrun", "swiftc", "-swift-version", "5", "-O",
+        subprocess.run(["/usr/bin/xcrun", "swiftc", "-swift-version", "5", "-parse-as-library", "-O",
                         "-framework", "AppKit", "-framework", "Speech",
-                        "-framework", "AVFoundation", "-framework", "ApplicationServices", "-framework", "UserNotifications", str(source), "-o", str(executable)],
+                        "-framework", "AVFoundation", "-framework", "ApplicationServices", "-framework", "UserNotifications", *map(str, NATIVE_SOURCES), "-o", str(executable)],
                        check=True, capture_output=True, text=True)
         subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", str(bundle)],
                        check=True, capture_output=True, text=True)
@@ -149,6 +152,7 @@ def create_app(home: Path, workspace: Path, python: Path, port: int, *, compiler
         raise ValueError("Choose a port between 1 and 65535.")
     if not workspace.is_dir() or not python.is_file():
         raise ValueError("The existing NeuroOS workspace or Python is missing.")
+    source_id = hashlib.sha256(b"\0".join(path.read_bytes() for path in NATIVE_SOURCES)).hexdigest()
     original_workspace = workspace
     workspace = workspace.resolve()
     applications = home / "Applications"
@@ -173,7 +177,9 @@ def create_app(home: Path, workspace: Path, python: Path, port: int, *, compiler
             matching = False
         if not matching:
             raise ValueError(f"{destination} belongs to another setup. Move it to Trash yourself and retry.")
-        if old_config.is_file() and info.get("CFBundleShortVersionString") == __version__ and (destination / "Contents/MacOS/NeuroOSMenuBar").is_file():
+        if (old_config.is_file() and info.get("CFBundleShortVersionString") == __version__
+                and info.get("NeuroOSNativeSource") == source_id
+                and (destination / "Contents/MacOS/NeuroOSMenuBar").is_file()):
             return destination
     compiler = compiler or compile_native
     with tempfile.TemporaryDirectory(prefix=".neuroos-menubar-", dir=applications) as temp:
@@ -192,10 +198,11 @@ def create_app(home: Path, workspace: Path, python: Path, port: int, *, compiler
                 "CFBundlePackageType": "APPL",
                 "CFBundleShortVersionString": __version__,
                 "CFBundleVersion": __version__,
+                "NeuroOSNativeSource": source_id,
                 "LSUIElement": True,
                 "LSMinimumSystemVersion": "12.0",
                 "NSHighResolutionCapable": True,
-                "NSMicrophoneUsageDescription": "Listen when you use voice input or explicitly enable on-device wake phrase detection.",
+                "NSMicrophoneUsageDescription": "Listen when you use voice input or explicitly enable on-device Hey Floki detection.",
                 "NSSpeechRecognitionUsageDescription": "Recognize the wake phrase locally when enabled and transcribe requested voice commands. Manual dictation may use Apple online recognition.",
                 "NSAppleEventsUsageDescription": "Run supported tasks in apps such as Music when you request them.",
             }, stream)
@@ -253,7 +260,7 @@ def install(port: int) -> None:
     print("Building the native NeuroOS voice panel (first installation may take a moment)…", flush=True)
     bundle = create_app(Path.home(), Path.cwd(), Path(sys.executable), port)
     print(f"Installed: {bundle}")
-    print("Click the waveform to speak without opening the browser. Right-click for options.")
+    print("Click the waveform to speak without opening the browser. Right-click and choose Enable Hey Floki for hands-free commands.")
     try:
         subprocess.run(["/usr/bin/open", str(bundle)], check=True)
     except subprocess.CalledProcessError as exc:

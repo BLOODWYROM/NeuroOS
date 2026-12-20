@@ -4,7 +4,7 @@ const token = document.querySelector('meta[name="neuroos-token"]').content;
 let current = null, runningAuto = false, busy = false, frame = 0, generation = 0;
 let configured = false, lastRevision = null, requestSeq = 0, polling = false;
 let previousGoal = "", lastDictatedText = "", voiceRunId = null, spokenRunId = null;
-let utterance = null, wakeSession = false, wakeRetryAt = 0;
+let utterance = null, wakeSession = false, wakeFollowUp = false, wakeRetryAt = 0;
 const canSpeak = Boolean(window.speechSynthesis && window.SpeechSynthesisUtterance);
 function stopSpeech() {
   if(canSpeak) window.speechSynthesis.cancel();
@@ -44,7 +44,10 @@ const voice = new VoiceInput(window.SpeechRecognition || window.webkitSpeechReco
     }
     wakeRetryAt=Date.now()+1200;
   },
-  transcript: text => { $("goal").value = text.slice(0,1100); },
+  transcript: text => {
+    if(wakeSession && !wakeFollowUp) text=VoiceInput.wakeCommand(text);
+    $("goal").value=text.slice(0,1100);
+  },
   change: listening => {
     $("voiceBar").classList.toggle("listening",listening);
     $("finishVoice").hidden=!(listening&&voice.session?.continuous);
@@ -57,9 +60,18 @@ const voice = new VoiceInput(window.SpeechRecognition || window.webkitSpeechReco
   },
   complete: (text,execute) => {
     if(wakeSession) {
+      const followUp=wakeFollowUp, tail=VoiceInput.wakeTail(text);
       wakeSession=false;
-      text=VoiceInput.wakeCommand(text);
-      if(!text) { $("voiceState").textContent="Waiting for “Hey NeuroOS”…"; return; }
+      wakeFollowUp=false;
+      if(document.hidden || !$("wakeMode").checked) return;
+      if(tail==="" && !followUp) {
+        wakeSession=true;
+        wakeFollowUp=true;
+        voice.start({lang:"en-IN",execute});
+        return;
+      }
+      text=tail ?? (followUp ? text : "");
+      if(!text) { $("voiceState").textContent="Waiting for “Hey Floki”…"; return; }
       if(!VoiceInput.safeWakeAuto(text)) {
         $("wakeMode").checked=false;
         execute=false;
@@ -71,7 +83,7 @@ const voice = new VoiceInput(window.SpeechRecognition || window.webkitSpeechReco
     if(execute && current?.live?.automatic && !busy && !active) {
       command("start",{goal:text},true);
       lastDictatedText="";
-      $("voiceState").textContent="Command sent to NeuroOS.";
+      $("voiceState").textContent="Command sent to Floki.";
     } else {
       $("voiceState").textContent="Command heard. Press Start when ready.";
     }
@@ -95,11 +107,11 @@ function configure(state) {
     const platform=state.live.platform||"macOS";
     $("modePill").textContent="● "+platform+" companion";
     $("modePill").classList.add("mode-live");
-    $("introDescription").textContent="Ask NeuroOS a question or tell it what to do. It replies using your local model or runs supported tasks on your device.";
+    $("introDescription").textContent="Ask Floki a question or tell it what to do. It replies using your local model or runs supported tasks on your device.";
     $("missionHeading").textContent="Ask or command";
-    $("missionSubtitle").textContent="NeuroOS distinguishes questions from desktop actions.";
+    $("missionSubtitle").textContent="Floki distinguishes questions from desktop actions.";
     $("goalLabel").textContent="What can I help you with?";
-    $("start").replaceChildren(document.createTextNode("Send to NeuroOS "),item("span","","→"));
+    $("start").replaceChildren(document.createTextNode("Send to Floki "),item("span","","→"));
     $("speakLabel").hidden=!canSpeak;
     $("voiceAutoLabel").hidden=false;
     $("longLabel").hidden=!voice.supported;
@@ -203,7 +215,7 @@ function renderLive(state) {
     const result=state.mission_result;
     $("missionResult").hidden=!result;
     if(result){
-      $("resultHeading").textContent=result.intent==="answer"?"NeuroOS response":"Mission result";
+      $("resultHeading").textContent=result.intent==="answer"?"Floki response":"Mission result";
       $("resultSummary").textContent=result.summary;
       $("resultText").classList.toggle("answer-text",result.intent==="answer");
       $("readAloud").hidden=!canSpeak||!responseSpeech(result);
@@ -237,7 +249,7 @@ function renderLive(state) {
       $("conversation").replaceChildren(...prior.map(turn=>{
         const block=item("div","chat-turn");
         block.append(item("p","chat-label","You"),item("p","chat-question",turn.question),
-                     item("p","chat-label","NeuroOS"),item("p","chat-reply",turn.reply));return block;
+                     item("p","chat-label","Floki"),item("p","chat-reply",turn.reply));return block;
       }));
     }
     if(result&&!live.busy&&state.id===voiceRunId&&state.id!==spokenRunId){
@@ -342,12 +354,14 @@ async function poll(){
 function disableWake(message) {
   $("wakeMode").checked=false;
   wakeSession=false;
+  wakeFollowUp=false;
   if(voice.active)voice.cancel(message||"Voice input stopped.");
 }
 function rearmWake() {
   if(!$("wakeMode").checked || document.hidden || !current?.live?.automatic || voice.active || busy || utterance || Date.now()<wakeRetryAt || current?.live?.busy || current?.status==="running" || current?.status==="awaiting_approval")return;
   previousGoal=$("goal").value;
   wakeSession=true;
+  wakeFollowUp=false;
   voice.start({lang:"en-IN",execute:Boolean($("voiceAuto").checked)});
 }
 $("wakeMode").addEventListener("change",()=>{

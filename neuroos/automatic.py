@@ -343,6 +343,11 @@ class AutomaticController:
                 # Reject unsupported missions before making any OS changes.
                 if not 1<=len(goal)<=1100:
                     raise ValueError("Enter a goal of 1–1100 characters")
+                # Remove only the direct address before the task routers. Never
+                # modify names or message bodies embedded in a command.
+                goal = re.sub(r"^(?:hey[\s,]+)?floki(?=$|[\s,.:;!?\-–—])[\s,.:;!?\-–—]*", "", goal, count=1, flags=re.I)
+                if not goal:
+                    raise ValueError("Floki is ready. Add a command such as Open Notes.")
                 # Keep deterministic fast paths for simple tasks. Complex
                 # artifact and multi-tool goals are planned and reviewed once.
                 preview=re.fullmatch(r"preview message\s*:\s*(.+)",goal,re.I|re.S)

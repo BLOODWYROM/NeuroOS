@@ -1,4 +1,4 @@
-# Speak to NeuroOS from the macOS menu bar
+# Speak to Floki from the NeuroOS menu bar
 
 Click the waveform once. A floating panel appears below the menu bar and listens for one command. Pause for about three seconds or click **Finish**. A finalized transcript starts a task automatically. The panel shows progress, answers and any plan that requires approval. You can turn off **Speak replies** to keep results quiet.
 
@@ -20,15 +20,28 @@ The installer replaces a matching copy at `~/Applications/NeuroOS Menu Bar.app`.
 
 3. Click the icon and allow **Microphone** and **Speech Recognition** when macOS prompts. Wait for **Listening** and say “Open Notes”. Only Notes and the small panel should appear. Next try “Calculate twelve times eight” or “What is a neural network?” For a task requiring Accessibility or Automation, macOS may request permission again for the new app or Python process. Check **System Settings → Privacy & Security** if needed.
 
+## Wake Floki hands-free
+
+Right-click the waveform and select **Enable Hey Floki**. Allow microphone and speech recognition when macOS asks. The waveform gains a circle when wake mode is enabled. You can close the panel and keep the menu bar app running.
+
+- Say **“Hey Floki”** and wait for the panel, then say **“Open Notes”**. You have about nine seconds to start speaking.
+- Or say **“Floki, open YouTube”** in one breath. Floki opens the requested destination directly.
+- Try **“Hey Floki, what's your name?”** with **Speak replies** selected.
+- **“Floki, open it”** and **“Floki, open this”** bring up the assistant to hear a command.
+
+Standby listens on device. It requires local Apple speech recognition. If unavailable, use **Listen** or type. The wake phrase must start the utterance. Floki drops unrelated speech, uses only finalized commands, and pauses standby while working or speaking. A nearby speaker can also trigger it. Linked messaging commands can send real messages. Use **Stop** to cancel the current recording and **Disable Hey Floki** to turn off standby.
+
+**Enable Hey Floki at launch** is a separate opt-in that enables wake mode now and when the app next starts, including at login if you added it to Login Items. Turning off standby also clears this preference.
+
 ## Using the panel
 
-- **Listen** starts another command. **Stop** cancels listening or asks the active mission to stop. It cannot undo actions already completed. Closing the panel ends listening and speech. A submitted mission can continue after the panel closes.
+- **Listen** starts another command. **Stop** cancels listening or asks the active mission to stop. It cannot undo actions already completed. Closing the panel cancels current dictation and speech. Enabled standby resumes. A submitted mission can continue after the panel closes.
 - After a speech error or denied microphone permission, type or edit the command and click **Run**. A failed or partial transcript never automatically runs. Speech recognition can mishear a finalized command. Exact sends to linked chats can run directly. Use typed input for messages that need precise wording.
 - **Status** reads the current session. If a result is uncertain, check it before repeating a command, especially a send. Review generated plans and messages directly in the panel.
 - A normal click never opens the dashboard. Right-click the icon and choose **Open web dashboard** to open it explicitly. Websites and browser-based tasks still open their destination when requested.
 - Apple speech recognition favors on-device support among Indian English, your current locale and US English. Where unavailable, Apple may process speech online. NeuroOS does not save raw audio. Each listening session ends after a final result, cancellation, or a 55-second recording limit. A long pause can finish the command early.
 - The runtime starts on demand at 127.0.0.1 and uses the existing NeuroOS settings. The panel can also reuse an updated runtime launched with `python -m neuroos launch --no-browser`. Quitting the panel interrupts only the runtime it started. Look in `~/Library/Logs/NeuroOS-runtime.log` for startup errors. If an old server occupies the port, stop it before trying again.
-- To keep the icon after login, check **System Settings → General → Login Items & Extensions** for the app. Add it if missing. Login alone does not activate the microphone. Hold Command while dragging the icon to reposition it. To uninstall, quit the companion, remove its login item, and move the menu bar app to Trash.
+- To keep the icon after login, check **System Settings → General → Login Items & Extensions** for the app. Add it if missing. The microphone stays off at launch unless you opted into wake at launch. Hold Command while dragging the icon to reposition it. To uninstall, quit the companion, remove its login item, and move the menu bar app to Trash.
 
 ## Apple Music catalog and Accessibility
 

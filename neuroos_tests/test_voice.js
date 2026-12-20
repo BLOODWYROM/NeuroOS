@@ -131,17 +131,17 @@ function dashboardFixture() {
 }
 test("spoken answer is read once, not repeated on polling",()=>{
   const f=dashboardFixture();
-  const result={intent:"answer",summary:"NeuroOS replied",text:"Happy birthday, dear sister!",status:"completed"};
+  const result={intent:"answer",summary:"Floki replied",text:"Happy birthday, dear sister!",status:"completed"};
   f.render("run1",result);
   f.render("run1",result);
   assert.equal(f.spoken.length,1);
   assert.equal(f.spoken[0].text,result.text);
   assert.equal(f.node("resultText").textContent,result.text);
-  assert.equal(f.node("resultHeading").textContent,"NeuroOS response");
+  assert.equal(f.node("resultHeading").textContent,"Floki response");
 });
 test("typed or muted replies remain visible without audio; task speaks summary",()=>{
   const f=dashboardFixture();
-  const result={intent:"answer",summary:"NeuroOS replied",text:"A neural network learns patterns.",status:"completed"};
+  const result={intent:"answer",summary:"Floki replied",text:"A neural network learns patterns.",status:"completed"};
   f.render("run2",result,false);
   assert.equal(f.spoken.length,0);
   assert.equal(f.node("resultText").textContent,result.text);
@@ -155,7 +155,7 @@ test("typed or muted replies remain visible without audio; task speaks summary",
 });
 test("reply is not spoken before completion or after stop",()=>{
   const f=dashboardFixture();
-  const result={intent:"answer",summary:"NeuroOS replied",text:"A reply.",status:"completed"};
+  const result={intent:"answer",summary:"Floki replied",text:"A reply.",status:"completed"};
   f.render("run5",result,true,true,"running");
   assert.equal(f.spoken.length,0);
   f.render("run5",result,true,false,"stopped");
@@ -187,4 +187,31 @@ test("long speech waits for Finish and keeps every final segment",()=>{
   Recognition.latest.onend();
   assert.equal(f.completed.length,1);
   assert.equal(VoiceInput.safeWakeAuto("Open Telegram, message Pat saying Hello"),false);
+});
+
+test("Floki recognizes one breath, a wake alone, and preserves the body",()=>{
+  assert.equal(VoiceInput.wakeCommand("Floki open Notes"),"open Notes");
+  assert.equal(VoiceInput.wakeCommand("HEY, FLOKI! Open YouTube"),"Open YouTube");
+  assert.equal(VoiceInput.wakeCommand("Floki write a note: Hey Floki!"),"write a note: Hey Floki!");
+  for (const wake of ["Hey Floki", "Floki.", "Floki open it", "Hey Floki, open this"])
+    assert.equal(VoiceInput.wakeTail(wake),"");
+  for (const noise of ["talk to Floki open Notes","Flokiverse", "Loki open Notes", "Open Notes"])
+    assert.equal(VoiceInput.wakeTail(noise),null);
+});
+
+test("a standalone Floki starts just one follow-up and keeps review rules",()=>{
+  const f=dashboardFixture();
+  vm.runInContext('current={status:"idle",live:{automatic:true}}; rearmWake()',f.context);
+  const first=Recognition.latest;
+  first.result("background conversation",false);
+  assert.equal(f.node("goal").value,"");
+  first.result("Hey Floki");
+  first.onend();
+  const second=Recognition.latest;
+  assert.notEqual(first,second);
+  second.result("Send WhatsApp to Riya: hi");
+  second.onend();
+  assert.equal(f.node("goal").value,"Send WhatsApp to Riya: hi");
+  assert.equal(f.node("wakeMode").checked,false);
+  assert.match(f.node("voiceState").textContent,/Press Start/);
 });

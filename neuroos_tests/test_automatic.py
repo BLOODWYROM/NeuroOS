@@ -227,6 +227,13 @@ class ConversationalAndBatchTests(unittest.TestCase):
         self.model.request=Mock(return_value={"message":{"content":"Wishing you happiness and success, dear sister!"}})
         self.executor=MissionExecutor(self.tools,self.model)
 
+    def test_floki_name_needs_no_model(self):
+        for goal in ["What's your name?", "Who are you?"]:
+            mission=parse_mission(goal)
+            self.assertEqual(mission.kind,"answer")
+            self.assertIn("Floki",MissionExecutor(self.tools).answer(goal,(),lambda:False))
+        self.model.request.assert_not_called()
+
     def test_wish_answer_does_not_touch_native_tools(self):
         with patch("neuroos.missions.subprocess.run") as run:
             answer=self.executor.execute(parse_mission("Give my sister best wishes"),lambda:False,lambda *a:None)
@@ -370,6 +377,16 @@ class AutomaticControllerTests(unittest.TestCase):
         self.ctrl=AutomaticController(":memory:",self.backend,executor=self.executor)
     def tearDown(self):
         self.ctrl.close()
+
+    def test_floki_address_routes_once_before_task_parsing(self):
+        for text in ("Hey Floki, open YouTube", "Floki open Notes", "Hey Floki! Write a note: Floki rocks"):
+            self.ctrl.command("/api/start",{"goal":text})
+            self.assertEqual(wait_finished(self.ctrl)["status"],"completed")
+        self.assertEqual(self.executor.calls,[Mission("website","https://www.youtube.com/"),
+                                              Mission("open",app="notes"),Mission("draft","Floki rocks","textedit")])
+        with self.assertRaisesRegex(ValueError,"Floki is ready"):
+            self.ctrl.command("/api/start",{"goal":"Hey Floki!"})
+        self.assertEqual(len(self.executor.calls),3)
 
     def test_start_is_only_approval_and_runs_once(self):
         self.assertEqual(self.backend.captures,0)

@@ -97,8 +97,8 @@ final class LocalAPI {
     }
 }
 
-// One click starts one bounded recognition session. No listening at login,
-// no saved audio, no automatic retry of a partial or failed recognition.
+// Keep the same audio stream across the wake word and its command. Standby,
+// addressed speech and wake-only follow-ups always stay on device.
 final class VoiceCapture {
     private var sessionID: UUID?
     private var engine: AVAudioEngine?
@@ -110,22 +110,32 @@ final class VoiceCapture {
     private var finalWait: Timer?
     private var transcript = ""
     private var ending = false
-    var active: Bool { sessionID != nil }
+    private var state = FlokiWake(.manual)
+    var busy: Bool { sessionID != nil }
+    var active: Bool { busy && state.mode != .standby }
     var onStatus: (String) -> Void = { _ in }
     var onText: (String) -> Void = { _ in }
     var onComplete: (String) -> Void = { _ in }
     var onIdle: () -> Void = {}
+    var onWake: () -> Void = {}
+    var onWakeFailure: (String) -> Void = { _ in }
 
-    func begin() {
-        cancel()
+    func begin(_ mode: FlokiWake.Mode = .manual) {
+        if busy { cancel() }
         let id = UUID()
+        state = FlokiWake(mode)
         sessionID = id
+        if SFSpeechRecognizer.authorizationStatus() == .authorized &&
+            AVCaptureDevice.authorizationStatus(for: .audio) == .authorized {
+            record(id)
+            return
+        }
         onStatus("Allow microphone and speech recognition if prompted.")
         SFSpeechRecognizer.requestAuthorization { authorization in
             DispatchQueue.main.async {
                 guard self.sessionID == id else { return }
                 guard authorization == .authorized else {
-                    self.fail("Speech recognition permission is off. You can still type."); return
+                    self.fail("Speech Recognition access is off. You can still type."); return
                 }
                 AVCaptureDevice.requestAccess(for: .audio) { allowed in
                     DispatchQueue.main.async {
@@ -143,8 +153,11 @@ final class VoiceCapture {
     private func record(_ id: UUID) {
         let candidates = [Locale(identifier: "en-IN"), Locale.current, Locale(identifier: "en-US")]
             .compactMap { SFSpeechRecognizer(locale: $0) }.filter { $0.isAvailable }
-        guard let recognizer = candidates.first(where: { $0.supportsOnDeviceRecognition }) ?? candidates.first else {
-            fail("Speech recognition is unavailable. Type your command."); return
+        let local = candidates.first(where: { $0.supportsOnDeviceRecognition })
+        guard let recognizer = local ?? (state.mode == .manual ? candidates.first : nil) else {
+            fail(state.mode == .manual ? "Speech recognition is unavailable. Type your command." :
+                 "On-device speech recognition unavailable. Hey Floki is off. Try Listen.")
+            return
         }
         self.recognizer = recognizer
         let engine = AVAudioEngine()
@@ -155,8 +168,8 @@ final class VoiceCapture {
         }
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
-        request.contextualStrings = ["NeuroOS", "WhatsApp", "YouTube", "JioHotstar", "Prime Video", "Netflix", "TextEdit", "Finder", "Apple Music", "Calendar", "Notes"]
-        request.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition
+        request.contextualStrings = ["Hey Floki", "Floki", "NeuroOS", "WhatsApp", "YouTube", "JioHotstar", "Prime Video", "Netflix", "TextEdit", "Finder", "Apple Music", "Calendar", "Notes"]
+        request.requiresOnDeviceRecognition = state.mode != .manual || recognizer.supportsOnDeviceRecognition
         self.engine = engine
         self.request = request
         node.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
@@ -165,34 +178,75 @@ final class VoiceCapture {
         engine.prepare()
         do { try engine.start() }
         catch { fail("Microphone could not start: \(error.localizedDescription)"); return }
-        onStatus(request.requiresOnDeviceRecognition ? "Listening on-device…" : "Listening with Apple speech recognition…")
-        limit = Timer.scheduledTimer(withTimeInterval: 55, repeats: false) { [weak self] _ in self?.finish() }
+        if state.mode != .standby {
+            onStatus(request.requiresOnDeviceRecognition ? "Listening on-device…" : "Listening with Apple speech recognition…")
+        }
+        limit = Timer.scheduledTimer(withTimeInterval: state.mode == .standby ? 45 : 55, repeats: false) { [weak self] _ in
+            guard let self = self, self.sessionID == id else { return }
+            if self.state.mode == .standby { self.cancel() } else { self.finish() }
+        }
+        if state.mode == .followUp { scheduleSilence(id, seconds: 9) }
         task = recognizer.recognitionTask(with: request) { [weak self] result, error in
             DispatchQueue.main.async {
                 guard let self = self, self.sessionID == id else { return }
-                if let result = result {
-                    let text = result.bestTranscription.formattedString
-                    if text != self.transcript {
-                        self.transcript = text
-                        self.onText(text)
-                        if !self.ending {
-                            self.silence?.invalidate()
-                            self.silence = Timer.scheduledTimer(withTimeInterval: 2.6, repeats: false) { [weak self] _ in self?.finish() }
-                        }
-                    }
-                    if result.isFinal && error == nil {
-                        let final = self.transcript.trimmingCharacters(in: .whitespacesAndNewlines)
-                        self.cancel()
-                        if final.isEmpty { self.onStatus("Nothing heard. Try again.") }
-                        else { self.onComplete(final) }
-                        return
-                    }
-                }
                 if let error = error {
-                    self.fail(self.transcript.isEmpty ? "Recognition ended: \(error.localizedDescription)" :
-                              "Speech was not finalized. Review the text and press Run.")
+                    if (error as NSError).code == 1110 {
+                        if self.active { self.onStatus("Nothing heard. Try again.") }
+                        self.cancel()
+                    } else {
+                        self.fail("Speech recognition stopped. No command ran. \(error.localizedDescription)")
+                    }
+                    return
+                }
+                if let result = result {
+                    self.receive(result.bestTranscription.formattedString, final: result.isFinal, id: id)
                 }
             }
+        }
+    }
+
+    private func receive(_ text: String, final: Bool, id: UUID) {
+        let wasWaiting = state.mode == .standby
+        let event = state.read(text, final: final)
+        if wasWaiting && state.mode == .addressed {
+            onWake()
+            onStatus("Floki is listening on-device…")
+        }
+        switch event {
+        case .ignore:
+            // Start a fresh utterance after unrelated conversation ends.
+            if wasWaiting { scheduleSilence(id, seconds: 1.4) }
+        case .idle:
+            if active { onText(""); onStatus("No complete command heard.") }
+            cancel()
+        case .preview(let command):
+            if wasWaiting || command != transcript {
+                transcript = command
+                onText(command)
+                scheduleSilence(id, seconds: command.isEmpty ? 9 : 2.6)
+            }
+        case .listen:
+            // Some devices finalize the wake word before the next sentence.
+            let allowFollowUp = !ending
+            cancel()
+            onText("")
+            if allowFollowUp { begin(.followUp) }
+            else { onStatus("No command heard. Say Hey Floki to try again.") }
+        case .command(let command):
+            cancel()
+            onComplete(command)
+        }
+    }
+
+    private func scheduleSilence(_ id: UUID, seconds: TimeInterval) {
+        guard !ending else { return }
+        silence?.invalidate()
+        silence = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { [weak self] _ in
+            guard let self = self, self.sessionID == id else { return }
+            if self.state.mode == .standby { self.cancel() }
+            else if self.transcript.isEmpty {
+                self.cancel(); self.onStatus("No command heard. Say Hey Floki to try again.")
+            } else { self.finish() }
         }
     }
 
@@ -218,7 +272,14 @@ final class VoiceCapture {
         }
     }
 
+    func stopStandby() {
+        if busy && state.mode == .standby { cancel() }
+    }
+    func disableWake() {
+        if busy && state.mode != .manual { cancel() }
+    }
     func cancel() {
+        guard busy else { return }
         sessionID = nil
         silence?.invalidate(); limit?.invalidate(); finalWait?.invalidate()
         silence = nil; limit = nil; finalWait = nil
@@ -230,89 +291,9 @@ final class VoiceCapture {
     }
 
     private func fail(_ message: String) {
+        let fromWake = state.mode != .manual
         cancel()
-        onStatus(message)
-    }
-}
-
-// Passive wake detection uses only on-device speech. The wake phrase opens
-// the normal one-command capture; passive audio never becomes a task.
-final class WakeCapture {
-    var onWake: () -> Void = {}
-    var onRetry: () -> Void = {}
-    var onFailure: (String) -> Void = { _ in }
-    private var engine: AVAudioEngine?
-    private var request: SFSpeechAudioBufferRecognitionRequest?
-    private var task: SFSpeechRecognitionTask?
-    private var timer: Timer?
-    private var recognizer: SFSpeechRecognizer?
-    private var generation: UUID?
-    var active: Bool { generation != nil }
-
-    func start() {
-        guard !active else { return }
-        guard SFSpeechRecognizer.authorizationStatus() == .authorized,
-              AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
-            onFailure("Use Listen once to grant speech and microphone access."); return
-        }
-        let choices = [Locale(identifier:"en-IN"),Locale.current,Locale(identifier:"en-US")]
-        guard let recog = choices.compactMap({ SFSpeechRecognizer(locale:$0) })
-                .first(where: { $0.isAvailable && $0.supportsOnDeviceRecognition }) else {
-            onFailure("On-device recognition unavailable. Wake mode stays off."); return
-        }
-        let id = UUID()
-        generation = id
-        recognizer = recog
-        let audio = AVAudioEngine()
-        let node = audio.inputNode
-        let format = node.outputFormat(forBus: 0)
-        guard format.sampleRate > 0, format.channelCount > 0 else {
-            stop(); onFailure("No microphone for wake mode."); return
-        }
-        let req = SFSpeechAudioBufferRecognitionRequest()
-        req.shouldReportPartialResults = true
-        req.requiresOnDeviceRecognition = true
-        req.contextualStrings = ["Hey Neuro", "Hey NeuroOS"]
-        request = req
-        engine = audio
-        node.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in req.append(buffer) }
-        audio.prepare()
-        do { try audio.start() }
-        catch { stop(); onFailure("Wake microphone failed: \(error.localizedDescription)"); return }
-        task = recog.recognitionTask(with:req) { [weak self] result,error in
-            DispatchQueue.main.async {
-                guard let self = self, self.generation == id else { return }
-                if let result = result {
-                    let spoken = result.bestTranscription.formattedString.lowercased()
-                    if spoken.range(of: #"\bhey\s+neuro(?:\s*os)?\b"#, options:.regularExpression) != nil {
-                        self.stop()
-                        self.onWake()
-                        return
-                    }
-                    if result.isFinal {
-                        self.stop(); self.onRetry(); return
-                    }
-                }
-                if let error = error {
-                    let code = (error as NSError).code
-                    self.stop()
-                    if code == 1110 { self.onRetry() }
-                    else { self.onFailure("Wake recognition stopped. Enable it again when ready.") }
-                }
-            }
-        }
-        timer = Timer.scheduledTimer(withTimeInterval: 45, repeats:false) { [weak self] _ in
-            self?.stop(); self?.onRetry()
-        }
-    }
-    func stop() {
-        generation = nil
-        timer?.invalidate(); timer = nil
-        if let engine = engine { engine.stop(); engine.inputNode.removeTap(onBus:0) }
-        engine = nil
-        request?.endAudio()
-        task?.cancel()
-        task = nil; request = nil; recognizer = nil
+        if fromWake { onWakeFailure(message) } else { onStatus(message) }
     }
 }
 
@@ -367,12 +348,16 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpee
     let installation: Installation
     let api: LocalAPI
     let voice = VoiceCapture()
-    let wake = WakeCapture()
     let orb = PulseOrb()
     var wakeEnabled = false
     var followups = false
     var proactive = false
     var wakeItem: NSMenuItem?
+    var launchWakeItem: NSMenuItem?
+    var wakeAtLaunch: Bool {
+        get { UserDefaults.standard.bool(forKey: "FlokiWakeAtLaunch") }
+        set { UserDefaults.standard.set(newValue, forKey: "FlokiWakeAtLaunch") }
+    }
     var followItem: NSMenuItem?
     var alertItem: NSMenuItem?
     var reminderPoll: Timer?
@@ -415,15 +400,15 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpee
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = statusItem.button {
-            let image = NSImage(systemSymbolName: "waveform", accessibilityDescription: "NeuroOS")
+            let image = NSImage(systemSymbolName: "waveform", accessibilityDescription: "Floki")
             image?.isTemplate = true
-            if let image = image { button.image = image } else { button.title = "N" }
-            button.toolTip = "NeuroOS — click to speak; right-click for options"
+            if let image = image { button.image = image } else { button.title = "F" }
+            button.toolTip = "Floki — click to speak; right-click for options"
             button.target = self
             button.action = #selector(clicked(_:))
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         }
-        for (title, selector) in [("Talk to NeuroOS", #selector(showVoice)),
+        for (title, selector) in [("Talk to Floki", #selector(showVoice)),
                                   ("Check app access", #selector(checkAccess)),
                                   ("Accessibility Settings…", #selector(showAccess)),
                                   ("Open web dashboard", #selector(showWeb)),
@@ -432,21 +417,32 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpee
             item.target = self
             menu.addItem(item)
         }
-        let w = NSMenuItem(title:"Enable Hey Neuro",action:#selector(toggleWake),keyEquivalent:"")
+        let w = NSMenuItem(title:"Enable Hey Floki",action:#selector(toggleWake),keyEquivalent:"")
+        let launchWake = NSMenuItem(title:"Enable Hey Floki at launch",action:#selector(toggleLaunchWake),keyEquivalent:"")
+        launchWakeItem = launchWake
         let f = NSMenuItem(title:"Conversation mode",action:#selector(toggleFollowups),keyEquivalent:"")
         let a = NSMenuItem(title:"Reminder notifications",action:#selector(toggleAlerts),keyEquivalent:"")
-        for (index,item) in [w,f,a].enumerated() { item.target=self; menu.insertItem(item,at:index+1) }
+        for (index,item) in [w,launchWake,f,a].enumerated() { item.target=self; menu.insertItem(item,at:index+1) }
         wakeItem=w; followItem=f; alertItem=a
         synthesizer.delegate=self
         UNUserNotificationCenter.current().delegate=self
-        wake.onWake = { [weak self] in self?.showVoice() }
-        wake.onRetry = { [weak self] in
-            DispatchQueue.main.asyncAfter(deadline:.now()+1.2) { self?.refreshWake() }
+        voice.onWake = { [weak self] in
+            guard let self = self else { return }
+            self.positionPanel()
+            self.panel.makeKeyAndOrderFront(nil)
+            self.goal.string = ""
+            self.result.string = "Listening for one command. Pause to run it or press Stop to cancel."
+            self.updateButtons()
         }
-        wake.onFailure = { [weak self] text in
-            guard let self=self else { return }
-            self.wakeEnabled=false; self.wake.stop(); self.updateButtons()
-            self.positionPanel(); self.panel.makeKeyAndOrderFront(nil); self.status.stringValue=text
+        voice.onWakeFailure = { [weak self] text in
+            guard let self = self else { return }
+            self.wakeEnabled = false
+            self.wakeAtLaunch = false
+            self.updateButtons()
+            self.positionPanel()
+            self.panel.makeKeyAndOrderFront(nil)
+            self.status.stringValue = "Hey Floki is off."
+            self.result.string = text
         }
         buildPanel()
         if UserDefaults.standard.bool(forKey:"NeuroOSReminders") {
@@ -454,14 +450,16 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpee
         }
         voice.onStatus = { [weak self] text in self?.status.stringValue = text }
         voice.onText = { [weak self] text in self?.goal.string = text }
-        voice.onIdle = { [weak self] in
-            self?.updateButtons()
-            DispatchQueue.main.asyncAfter(deadline: .now()+0.6) { self?.refreshWake() }
-        }
+        voice.onIdle = { [weak self] in self?.updateButtons() }
         voice.onComplete = { [weak self] text in
             guard let self = self, self.panel.isVisible else { return }
             self.goal.string = text
             self.submit(text)
+        }
+        if wakeAtLaunch {
+            wakeEnabled = true
+            updateButtons()
+            refreshWake()
         }
     }
 
@@ -469,7 +467,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpee
         panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 450, height: 510),
                         styleMask: [.titled, .closable, .utilityWindow, .nonactivatingPanel],
                         backing: .buffered, defer: false)
-        panel.title = "NeuroOS"
+        panel.title = "Floki · NeuroOS"
         panel.appearance = NSAppearance(named:.darkAqua)
         panel.isReleasedWhenClosed = false
         panel.isFloatingPanel = true
@@ -481,7 +479,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpee
         content.layer?.backgroundColor=NSColor(red:0.055,green:0.088,blue:0.125,alpha:1).cgColor
         panel.contentView = content
 
-        let heading = NSTextField(labelWithString:"NEUROOS")
+        let heading = NSTextField(labelWithString:"FLOKI")
         heading.font = .monospacedSystemFont(ofSize:14,weight:.semibold)
         heading.textColor=NSColor(red:0.53,green:0.93,blue:0.88,alpha:1)
         heading.alignment = .center
@@ -496,7 +494,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpee
         content.addSubview(status)
         addText(goal,to:content,frame:NSRect(x:18,y:275,width:414,height:62),editable:true)
         addText(result,to:content,frame:NSRect(x:18,y:44,width:414,height:190),editable:false)
-        result.string = "Ready. Click Listen or enable Hey Neuro in the menu. Your commands run on this Mac."
+        result.string = "Click Listen or right-click the waveform and enable Hey Floki. Try “Floki, open Notes.”"
         configure(listen,action:#selector(listenClick),frame:NSRect(x:18,y:240,width:98,height:28),content:content)
         configure(run,action:#selector(runClick),frame:NSRect(x:123,y:240,width:98,height:28),content:content)
         configure(stop,action:#selector(stopClick),frame:NSRect(x:228,y:240,width:98,height:28),content:content)
@@ -556,13 +554,14 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpee
         decline.isEnabled = !working
         let mode = working ? "working" : voice.active ? "listening" : "idle"
         orb.setMode(panel.isVisible ? mode : "idle")
-        wakeItem?.title = wakeEnabled ? "Disable Hey Neuro" : "Enable Hey Neuro"
+        wakeItem?.title = wakeEnabled ? "Disable Hey Floki" : "Enable Hey Floki"
         wakeItem?.state = wakeEnabled ? .on : .off
+        launchWakeItem?.state = wakeAtLaunch ? .on : .off
         followItem?.state = followups ? .on : .off
         alertItem?.state = proactive ? .on : .off
         if let button=statusItem.button {
-            button.toolTip=wakeEnabled ? "NeuroOS · Hey Neuro enabled (on-device)" : "NeuroOS — click to speak"
-            button.image=NSImage(systemSymbolName:wakeEnabled ? "waveform.circle.fill" : "waveform",accessibilityDescription:"NeuroOS")
+            button.toolTip=wakeEnabled ? "NeuroOS · Hey Floki enabled (on-device)" : "Floki — click to speak"
+            button.image=NSImage(systemSymbolName:wakeEnabled ? "waveform.circle.fill" : "waveform",accessibilityDescription:"Floki")
             button.image?.isTemplate=true
         }
         if wakeEnabled {
@@ -592,7 +591,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpee
 
     func startListening() {
         guard !working && !checking && reviewID == nil else { return }
-        wake.stop()
+        voice.stopStandby()
         synthesizer.stopSpeaking(at: .immediate)
         goal.string = ""
         result.string = "Pause when you finish speaking. Your final words run automatically. Use Stop to cancel."
@@ -666,11 +665,14 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpee
 
     func submit(_ raw: String) {
         guard !working && !checking && reviewID == nil else { return }
-        let command = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let command = FlokiWake.command(in: raw) ?? raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if command.isEmpty && !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            startListening()
+            return
+        }
         guard !command.isEmpty && command.unicodeScalars.count <= 1100 else {
             status.stringValue = "Enter a command of 1–1100 characters."; return
         }
-        wake.stop()
         synthesizer.stopSpeaking(at:.immediate)
         voice.cancel()
         let screenPattern = #"^(?:please\s+)?(?:(?:look at|describe|explain|summarize|analy[sz]e|read)\s+(?:my|the|this)\s+(?:screen|code|error|pdf|window|document)|what(?:'s| is)\s+(?:on|shown on)\s+my screen)"#
@@ -682,7 +684,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpee
         working = true; sent = false; runID = nil
         awaitingStartReply = false; stopRequested = false
         result.string = ""
-        status.stringValue = "Starting NeuroOS…"
+        status.stringValue = "Floki is working…"
         updateButtons()
         ensureBackend(deadline: Date().addingTimeInterval(45)) { response in
             guard self.requestID == id, self.working else { return }
@@ -790,16 +792,25 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpee
     }
 
     func refreshWake() {
-        guard !closing, wakeEnabled, !voice.active, !working, !checking,
+        guard !closing, wakeEnabled, !voice.busy, !working, !checking,
               reviewID == nil, !synthesizer.isSpeaking else { return }
-        wake.start()
+        voice.begin(.standby)
     }
     @objc func toggleWake() {
         wakeEnabled.toggle()
         if wakeEnabled {
             refreshWake()
-        } else { wake.stop() }
+        } else {
+            wakeAtLaunch = false
+            voice.disableWake()
+            status.stringValue = "Hey Floki is off."
+        }
         updateButtons()
+    }
+    @objc func toggleLaunchWake() {
+        wakeAtLaunch.toggle()
+        if wakeAtLaunch && !wakeEnabled { toggleWake() }
+        else { updateButtons() }
     }
     @objc func toggleFollowups() {
         followups.toggle()
@@ -865,10 +876,10 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpee
                 guard let id=alert["id"] as? String,!seen.contains(id) else { continue }
                 seen.append(id)
                 let content=UNMutableNotificationContent()
-                content.title="NeuroOS"
+                content.title="Floki · NeuroOS"
                 content.body = alert["kind"] as? String == "watch" ?
                     "Your internship search has an update. Ask for your daily briefing." :
-                    "A reminder is due. Ask NeuroOS to list your reminders."
+                    "A reminder is due. Ask Floki to list your reminders."
                 content.sound = .default
                 UNUserNotificationCenter.current().add(UNNotificationRequest(identifier:id,content:content,trigger:nil))
             }
@@ -885,7 +896,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpee
     @objc func checkClick() {
         guard !working && !checking && !voice.active else { return }
         checking = true
-        wake.stop()
+        voice.stopStandby()
         updateButtons()
         status.stringValue = "Checking current mission…"
         api.connect { response in
@@ -995,7 +1006,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpee
         positionPanel()
         panel.makeKeyAndOrderFront(nil)
         checking = true
-        wake.stop()
+        voice.stopStandby()
         updateButtons()
         status.stringValue = "Checking runtime access…"
         ensureBackend(deadline: Date().addingTimeInterval(45)) { [weak self] response in
@@ -1056,7 +1067,6 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpee
     func applicationWillTerminate(_ notification: Notification) {
         closing=true
         reminderPoll?.invalidate()
-        wake.stop()
         orb.setMode("idle")
         voice.cancel()
         synthesizer.stopSpeaking(at: .immediate)
@@ -1066,21 +1076,26 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpee
     }
 }
 
-do {
-    guard let url = Bundle.main.url(forResource: "installation", withExtension: "json") else {
-        throw PanelError(message: "Missing NeuroOS installation configuration.")
+@main
+struct FlokiApp {
+    static func main() {
+        do {
+            guard let url = Bundle.main.url(forResource: "installation", withExtension: "json") else {
+                throw PanelError(message: "Missing NeuroOS installation configuration.")
+            }
+            let installation = try JSONDecoder().decode(Installation.self, from: Data(contentsOf: url))
+            guard (1...65535).contains(installation.port) else { throw PanelError(message: "Invalid local port.") }
+            let app = NSApplication.shared
+            app.setActivationPolicy(.accessory)
+            let companion = Companion(installation)
+            app.delegate = companion
+            withExtendedLifetime(companion) { app.run() }
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = "NeuroOS could not start"
+            alert.informativeText = error.localizedDescription
+            alert.runModal()
+            exit(1)
+        }
     }
-    let installation = try JSONDecoder().decode(Installation.self, from: Data(contentsOf: url))
-    guard (1...65535).contains(installation.port) else { throw PanelError(message: "Invalid local port.") }
-    let app = NSApplication.shared
-    app.setActivationPolicy(.accessory)
-    let companion = Companion(installation)
-    app.delegate = companion
-    withExtendedLifetime(companion) { app.run() }
-} catch {
-    let alert = NSAlert()
-    alert.messageText = "NeuroOS could not start"
-    alert.informativeText = error.localizedDescription
-    alert.runModal()
-    exit(1)
 }
