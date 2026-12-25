@@ -86,6 +86,7 @@ def main(argv=None) -> int:
     worker.add_argument("--research", action="store_true", help="Enable opt-in public HTTPS research; optional NEUROOS_BRAVE_API_KEY")
     worker.add_argument("--live-browser-image", help="Trusted locally installed immutable Playwright/Chromium Docker image ID")
     worker.add_argument("--allow-model", action="append", default=[], help="Additional installed local model permitted for explicit selection")
+    worker.add_argument("--vision-model", help="Installed Ollama vision-capable model for attached images and browser screenshots")
     worker.add_argument("--embedding-model", help="Optional installed Ollama embedding model for hybrid memory search")
     worker.add_argument("--github-repo", help="Allow read-only connector for exactly owner/repository")
     worker.add_argument("--github-commit", help="Immutable 40-character Git commit for connector")
@@ -117,7 +118,7 @@ def main(argv=None) -> int:
                 raise ValueError("Configure both --github-repo and --github-commit")
             connector=GitHubReader(args.github_repo,args.github_commit,os.environ.get("NEUROOS_GITHUB_TOKEN")) if args.github_repo else None
             embedding=EmbeddingGateway(args.embedding_model,args.port) if args.embedding_model else None
-            serve_worker(WorkStore(args.work_dir), OllamaGateway(args.model, overrides, args.port,args.allow_model), sandbox,
+            serve_worker(WorkStore(args.work_dir), OllamaGateway(args.model, overrides, args.port,args.allow_model,args.vision_model), sandbox,
                          research_enabled=args.research, search_key=os.environ.get("NEUROOS_BRAVE_API_KEY"),browser_config=browser,embedding=embedding,connector=connector)
             return 0
         from .server import serve

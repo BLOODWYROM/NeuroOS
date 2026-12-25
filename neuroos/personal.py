@@ -38,6 +38,10 @@ class PersonalStore:
                     id TEXT PRIMARY KEY,scope TEXT NOT NULL,content TEXT NOT NULL,
                     created TEXT NOT NULL,updated TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS personal_skills (
+                    id TEXT PRIMARY KEY,name TEXT NOT NULL,instructions TEXT NOT NULL,
+                    created TEXT NOT NULL,updated TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS schedules (
                     id TEXT PRIMARY KEY,agent_id TEXT NOT NULL,goal TEXT NOT NULL,
                     effort TEXT NOT NULL,interval_seconds INTEGER NOT NULL,next_run REAL NOT NULL,
@@ -51,7 +55,8 @@ class PersonalStore:
             return {key:[dict(row) for row in db.execute(query)] for key,query in {
                 "agents":"SELECT * FROM personal_agents ORDER BY created DESC",
                 "memory":"SELECT * FROM personal_memory ORDER BY updated DESC",
-                "schedules":"SELECT * FROM schedules ORDER BY created DESC"}.items()}
+                "schedules":"SELECT * FROM schedules ORDER BY created DESC",
+                "skills":"SELECT * FROM personal_skills ORDER BY updated DESC"}.items()}
 
     def agent(self, agent_id):
         identity(agent_id)
@@ -132,6 +137,33 @@ class PersonalStore:
         ranked=sorted(zip(scores,rows),key=lambda p:p[0],reverse=True)
         # Scope filtering precedes ranking; no memory is retrieved unless opted in.
         return {"mode":mode,"entries":[{**r,"score":round(s,3)} for s,r in ranked[:6] if s>0]}
+
+    def save_skill(self,name,instructions,skill_id=None):
+        name=text(name,80,"skill name");instructions=text(instructions,3000,"skill instructions")
+        with self.store.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if skill_id:
+                identity(skill_id)
+                if not db.execute("UPDATE personal_skills SET name=?,instructions=?,updated=? WHERE id=?",(name,instructions,now(),skill_id)).rowcount:
+                    raise ValueError("Skill not found")
+            else:
+                if db.execute("SELECT count(*) FROM personal_skills").fetchone()[0]>=50:
+                    raise ValueError("Skill limit reached")
+                skill_id=uuid.uuid4().hex
+                db.execute("INSERT INTO personal_skills VALUES(?,?,?,?,?)",(skill_id,name,instructions,now(),now()))
+        return {"id":skill_id,"name":name,"instructions":instructions}
+    def skill(self,skill_id):
+        identity(skill_id)
+        with self.store.connect() as db:
+            row=db.execute("SELECT * FROM personal_skills WHERE id=?",(skill_id,)).fetchone()
+            if row is None:
+                raise ValueError("Skill not found")
+            return dict(row)
+    def delete_skill(self,skill_id):
+        identity(skill_id)
+        with self.store.connect() as db:
+            if not db.execute("DELETE FROM personal_skills WHERE id=?",(skill_id,)).rowcount:
+                raise ValueError("Skill not found")
 
     def create_schedule(self, agent_id, goal, effort, interval_seconds, network_allowed=False,memory_enabled=False):
         agent=self.agent(agent_id)

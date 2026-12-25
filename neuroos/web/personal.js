@@ -1,7 +1,7 @@
 "use strict";
 (()=>{
  const $=id=>document.getElementById(id),token=document.querySelector('meta[name="neuroos-token"]').content;
- let agentId=null,memoryId=null;
+ let agentId=null,memoryId=null,skillId=null;
  async function api(path,data){const options={headers:{"X-NeuroOS-Token":token}};if(data!==undefined){options.method="POST";options.headers["Content-Type"]="application/json";options.body=JSON.stringify(data);}
  const r=await fetch("/api/work/"+path,options),value=await r.json();if(!r.ok)throw Error(value.error);return value;}
  const node=(tag,text)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n;};
@@ -12,10 +12,14 @@
    options("agent-select",[["","Floki"],...choices]);options("memory-scope",[["global","Global"],...choices.map(([id,name])=>["agent:"+id,name])]);options("schedule-agent",choices);
    $("agent-records").replaceChildren(...agents.map(a=>{const r=node("div");r.append(node("strong",a.name),button("Edit",()=>{agentId=a.id;$("agent-name").value=a.name;$("agent-instructions").value=a.instructions;}),button("Disable",async()=>{await api("agents/"+a.id+"/disable",{});await refresh();}));return r;}));
    $("memory-records").replaceChildren(...state.memory.map(m=>{const r=node("div");r.append(node("p",m.content),node("small",m.scope==="global"?"Global":state.agents.find(a=>"agent:"+a.id===m.scope)?.name||"Disabled assistant"),button("Edit",()=>{memoryId=m.id;$("memory-scope").value=m.scope;$("memory-content").value=m.content;}),button("Delete",async()=>{await api("memory/"+m.id+"/delete",{});await refresh();}));return r;}));
+   options("skill-select",[["","None"],...state.skills.map(x=>[x.id,x.name])]);
+   $("skill-records").replaceChildren(...state.skills.map(x=>{const r=node("div");r.append(node("strong",x.name),button("Edit",()=>{skillId=x.id;$("skill-name").value=x.name;$("skill-instructions").value=x.instructions;}),button("Delete",async()=>{await api("skills/"+x.id+"/delete",{});await refresh();}));return r;}));
    $("schedule-records").replaceChildren(...state.schedules.map(s=>{const r=node("div");r.append(node("p",s.goal),node("small",s.enabled?"Next run: "+new Date(s.next_run*1000).toLocaleString():"Paused"),button(s.enabled?"Pause":"Resume",async()=>{await api("schedules/"+s.id+"/toggle",{enabled:!s.enabled});await refresh();}),button("Delete",async()=>{await api("schedules/"+s.id+"/delete",{});await refresh();}));return r;}));
  }
  async function run(fn){$("personal-error").textContent="";try{await fn();}catch(e){$("personal-error").textContent=e.message;}}
  const form=(id,fn)=>$(id).addEventListener("submit",e=>{e.preventDefault();run(fn);});
+ $("skill-clear").onclick=()=>{skillId=null;$("skill-form").reset();};
+ form("skill-form",async()=>{await api("skills",{name:$("skill-name").value,instructions:$("skill-instructions").value,skill_id:skillId});$("skill-clear").click();await refresh();});
  $("agent-clear").onclick=()=>{agentId=null;$("agent-form").reset();};
  $("memory-clear").onclick=()=>{memoryId=null;$("memory-form").reset();};
  form("agent-form",async()=>{await api("agents",{name:$("agent-name").value,instructions:$("agent-instructions").value,agent_id:agentId});$("agent-clear").click();await refresh();});

@@ -114,6 +114,7 @@
     const detail = $("job-detail");
     detail.replaceChildren(node("h2",j.goal),node("p",labels[j.status] || j.status,"job-status"),
       node("p",j.effort.replace("_"," ")+" · "+j.rounds+" model round(s)"+(j.model?" · "+j.model:""),"muted"));
+    if(j.inputs?.length)detail.append(node("p","Attachments: "+j.inputs.map(x=>x.name).join(", "),"muted"));
     if(j.conversation?.length){const history=node("details");history.append(node("summary","Prior conversation"));for(const turn of j.conversation){history.append(node("h3",turn.goal),node("p",turn.output));}detail.append(history);}
     renderComponents(j);
     if(j.repository)detail.append(node("p",(j.repository.commit==="new"?"New source project":"Repository snapshot · "+j.repository.commit.slice(0,12))+" · "+j.repository.files+" files · "+j.repository.excluded_count+" excluded","muted"));
@@ -194,8 +195,10 @@
   $("work-form").addEventListener("submit",async e=>{
     e.preventDefault();if(sending)return;sending=true;$("submit-job").disabled=true;error("");
     try{
-      const j=await request("jobs",{goal:$("objective").value,effort:$("effort").value,approve_writes:$("approve-writes").checked,include_repository:$("include-repo").checked,new_project:$("new-project").checked,network_allowed:$("allow-network").checked,agent_id:$("agent-select").value||null,parent_id:parentId,memory_enabled:$("allow-memory").checked,connector_allowed:$("allow-connector").checked,requested_model:$("model-select").value.trim()||null});
-      $("objective").value="";select(j.id);
+      const files=[...$("attachments").files];if(files.length>3||files.reduce((n,f)=>n+f.size,0)>750000)throw Error("Attach up to three files totaling 750 KB");
+      const attachments=await Promise.all(files.map(file=>new Promise((resolve,reject)=>{const reader=new FileReader();reader.onerror=()=>reject(Error("Attachment read failed"));reader.onload=()=>resolve({name:file.name,base64:reader.result.split(",")[1]});reader.readAsDataURL(file);})));
+      const j=await request("jobs",{goal:$("objective").value,effort:$("effort").value,approve_writes:$("approve-writes").checked,include_repository:$("include-repo").checked,new_project:$("new-project").checked,network_allowed:$("allow-network").checked,agent_id:$("agent-select").value||null,parent_id:parentId,memory_enabled:$("allow-memory").checked,connector_allowed:$("allow-connector").checked,requested_model:$("model-select").value.trim()||null,skill_id:$("skill-select").value||null,attachments});
+      $("objective").value="";$("attachments").value="";select(j.id);
     }catch(err){error(err.message);}finally{sending=false;$("submit-job").disabled=false;}
   });
   $("allow-network").addEventListener("change",()=>{if($("allow-network").checked)$("allow-connector").checked=false;});

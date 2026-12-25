@@ -25,6 +25,20 @@ round/token budget, not a guarantee of model intelligence.
   chart data alongside its answer. A strict server-side schema rejects arbitrary
   markup, executable code, unknown keys, and invalid values. DOM rendering uses
   text nodes. Numeric/factual claims are not independently verified by the schema.
+- **Attachments:** up to three local-only UTF-8 text or PNG/JPEG files (750 KB
+  combined) can be submitted. Text is bounded to 24 KB per file; images are
+  decoded, dimension-capped and normalized to JPEG without original metadata.
+  Inputs are stored separately from generated files and passed as untrusted
+  model context. Configure `--vision-model YOUR_INSTALLED_VISION_MODEL` for
+  image objectives and visual reasoning over the most recent verified browser
+  screenshot. Without a configured vision model, image tasks block rather than
+  invent image observations. A text-only model may still use DOM observations.
+  Attachments cannot be combined with public web or GitHub tools; follow-ups
+  containing private input-derived context cannot enable network permissions.
+  Attachments persist in the local database; do not upload sensitive data.
+- **Skills:** create, edit, select or delete reusable instruction-only workflows.
+  A job snapshots the selected skill and it cannot grant tools or privileges.
+  This is not an executable third-party plugin or MCP marketplace.
 - **Assistants:** create named assistants with instructions. Each job snapshots
   its assistant instructions; disabling an assistant prevents future submissions
   and schedules, but does not cancel existing or already scheduled jobs.
@@ -68,7 +82,7 @@ complete data-loss prevention system: never explicitly copy confidential data
 into public research objectives, and only authorize trusted local models.
 
 OAuth, managed secret storage, Gmail/Drive/Calendar/Slack/Notion/Microsoft 365,
-webhooks, MCP and multi-tenant authentication require additional infrastructure
+webhooks, executable third-party skills, MCP and multi-tenant authentication require additional infrastructure
 and implementation. Operator-provided environment credentials are not an OAuth
 vault. No simulated connectors are offered.
 
@@ -79,7 +93,7 @@ embedding client contract and fallback (test transport), conversation isolation,
 allowlisted model selection, durable schedule enqueue/duplicate prevention,
 structured component validation and rendering contract, GitHub commit/blob
 scope and authorization (test transport), local authenticated HTTP/SSE, and
-the previous phases' real file/repository behavior. The suite does not test a
+the previous phases' real file/repository behavior. Attachment validation and image routing are tested using real image bytes and a local HTTP model test endpoint; reusable skill snapshots are tested across edit/deletion. The final local suite contains 71 tests (70 pass, one optional OCI integration skipped). The suite does not test a
 live Ollama, GitHub token, Brave API, or Docker/Chromium instance. UI browser
 rendering still needs a compatible Chromium installation. This implementation
 is not ready for public hosting: local credentials/data, single process

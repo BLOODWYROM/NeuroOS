@@ -39,12 +39,16 @@ class WorkStore:
                     FOREIGN KEY(job_id) REFERENCES jobs(id)
                 );
                 CREATE INDEX IF NOT EXISTS work_events_job ON work_events(job_id, seq);
+                CREATE TABLE IF NOT EXISTS work_inputs(
+                    job_id TEXT NOT NULL,name TEXT NOT NULL,kind TEXT NOT NULL,content BLOB NOT NULL,sha256 TEXT NOT NULL,
+                    PRIMARY KEY(job_id,name)
+                );
             """)
             # In-place migration for existing Phase 1/2 local databases.
             db.execute("BEGIN IMMEDIATE")
             columns={row[1] for row in db.execute("PRAGMA table_info(jobs)")}
             migrations={"network_allowed":"INTEGER NOT NULL DEFAULT 0","memory_enabled":"INTEGER NOT NULL DEFAULT 0",
-                        "parent_id":"TEXT","agent_id":"TEXT","agent_instructions":"TEXT","schedule_id":"TEXT","requested_model":"TEXT","connector_allowed":"INTEGER NOT NULL DEFAULT 0"}
+                        "parent_id":"TEXT","agent_id":"TEXT","agent_instructions":"TEXT","schedule_id":"TEXT","requested_model":"TEXT","connector_allowed":"INTEGER NOT NULL DEFAULT 0","skill_id":"TEXT","skill_instructions":"TEXT"}
             for name,definition in migrations.items():
                 if name not in columns:
                     db.execute(f"ALTER TABLE jobs ADD COLUMN {name} {definition}")
@@ -74,11 +78,15 @@ class WorkStore:
         job["pending"] = json.loads(job["pending"]) if job["pending"] else None
         return job
 
-    def create(self, goal: str, effort: str = "medium", approve_writes: bool = False, *, repo_path: Path | None = None, new_project: bool = False, network_allowed: bool = False, memory_enabled: bool = False, parent_id: str | None = None, agent_id: str | None = None, requested_model: str | None = None, connector_allowed: bool = False) -> dict:
+    def create(self, goal: str, effort: str = "medium", approve_writes: bool = False, *, repo_path: Path | None = None, new_project: bool = False, network_allowed: bool = False, memory_enabled: bool = False, parent_id: str | None = None, agent_id: str | None = None, requested_model: str | None = None, connector_allowed: bool = False, attachments=None, skill_id=None) -> dict:
         if not isinstance(goal, str) or not goal.strip() or len(goal) > 6000:
             raise ValueError("Goal must contain 1–6000 characters")
         if not isinstance(effort, str) or effort not in EFFORTS or type(approve_writes) is not bool or type(network_allowed) is not bool or type(memory_enabled) is not bool or type(connector_allowed) is not bool:
             raise ValueError("Invalid execution settings")
+        from .inputs import validate_inputs
+        input_records=validate_inputs([] if attachments is None else attachments)
+        if input_records and (network_allowed or connector_allowed):
+            raise ValueError("Attachments are local-only; use a separate objective for network access")
         if connector_allowed and network_allowed:
             raise ValueError("GitHub connector and public web access cannot be combined in one objective")
         if parent_id is not None:
@@ -87,9 +95,9 @@ class WorkStore:
                 raise ValueError("Continue only a finished objective")
             ancestor=parent
             # Do not send prior connector-derived conversation content to public web tools.
-            while network_allowed and ancestor:
-                if ancestor["connector_allowed"]:
-                    raise ValueError("Start a new conversation before enabling public web after GitHub access")
+            while (network_allowed or connector_allowed) and ancestor:
+                if (network_allowed and ancestor["connector_allowed"]) or self.inputs(ancestor["id"]):
+                    raise ValueError("Start a new conversation before enabling network access after private inputs or GitHub access")
                 ancestor=self.get(ancestor["parent_id"],events=False) if ancestor["parent_id"] else None
             if agent_id != parent["agent_id"]:
                 raise ValueError("A conversation must remain within its assistant scope")
@@ -102,6 +110,11 @@ class WorkStore:
             if not agent["enabled"]:
                 raise ValueError("Assistant disabled")
             instructions=agent["instructions"]
+        skill_instructions=None
+        if skill_id is not None:
+            from .personal import PersonalStore
+            skill=PersonalStore(self).skill(skill_id)
+            skill_instructions=skill["instructions"]
         job_id = uuid.uuid4().hex
         timestamp = now()
         repo_dir = self.root / "repositories" / job_id
@@ -121,9 +134,11 @@ class WorkStore:
                     raise RuntimeError("Active queue is full")
                 if agent_id is not None and not db.execute("SELECT 1 FROM personal_agents WHERE id=? AND enabled=1",(agent_id,)).fetchone():
                     raise ValueError("Assistant disabled")
-                db.execute("""INSERT INTO jobs(id,goal,effort,status,created,updated,approve_writes,network_allowed,memory_enabled,parent_id,agent_id,agent_instructions,requested_model,connector_allowed)
-                              VALUES(?,?,?,'queued',?,?,?,?,?,?,?,?,?,?)""",
-                           (job_id, goal.strip(), effort, timestamp, timestamp, approve_writes, network_allowed,memory_enabled,parent_id,agent_id,instructions,requested_model,connector_allowed))
+                db.execute("""INSERT INTO jobs(id,goal,effort,status,created,updated,approve_writes,network_allowed,memory_enabled,parent_id,agent_id,agent_instructions,requested_model,connector_allowed,skill_id,skill_instructions)
+                              VALUES(?,?,?,'queued',?,?,?,?,?,?,?,?,?,?,?,?)""",
+                           (job_id, goal.strip(), effort, timestamp, timestamp, approve_writes, network_allowed,memory_enabled,parent_id,agent_id,instructions,requested_model,connector_allowed,skill_id,skill_instructions))
+                for name,kind,content,sha in input_records:
+                    db.execute("INSERT INTO work_inputs VALUES(?,?,?,?,?)",(job_id,name,kind,content,sha))
                 self._event(db, job_id, "queued", {"message": "Objective queued for the work service"})
                 if repo_info:
                     self._event(db, job_id, "repository", {"message": "Source workspace prepared" if new_project else "Authorized committed source snapshot imported", **repo_info})
@@ -261,3 +276,8 @@ class WorkStore:
                            "status":row["status"]})
             parent=row["parent_id"]
         return list(reversed(result))
+
+    def inputs(self,job_id):
+        self.get(job_id,events=False)
+        with self.connect() as db:
+            return [dict(r) for r in db.execute("SELECT name,kind,content,sha256 FROM work_inputs WHERE job_id=? ORDER BY name",(job_id,))]

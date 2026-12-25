@@ -180,6 +180,7 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_p
                             return self.send(ws.read(filename), content_type="application/octet-stream", filename=filename)
                         job["artifacts"] = ws.list()
                         job["conversation"] = work.conversation(job_id)
+                        job["inputs"]=[{"name":x["name"],"kind":x["kind"],"sha256":x["sha256"],"bytes":len(x["content"])} for x in work.inputs(job_id)]
                         repo_dir = work.repository_dir(job_id)
                         job["repository"] = Repository(repo_dir).summary() if repo_dir else None
                         return self.json_response(job)
@@ -203,7 +204,7 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_p
                 if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
                     raise ValueError("JSON required")
                 size = int(self.headers.get("Content-Length", "0"))
-                if not 2 <= size <= 65_536:
+                if not 2 <= size <= (1_100_000 if urlsplit(self.path).path=="/api/work/jobs" else 65_536):
                     raise ValueError("Request body size invalid")
                 data = json.loads(self.rfile.read(size))
                 if not isinstance(data, dict):
@@ -214,15 +215,19 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_p
                         return self.json_response({"error": "Work service not configured"}, 503)
                     if path == "/api/work/agents" and set(data)<= {"name","instructions","agent_id"} and {"name","instructions"}<=set(data):
                         return self.json_response(personal.save_agent(**data))
+                    if path == "/api/work/skills" and set(data)<={"name","instructions","skill_id"} and {"name","instructions"}<=set(data):
+                        return self.json_response(personal.save_skill(**data))
                     if path == "/api/work/memory" and set(data)<= {"scope","content","memory_id"} and {"scope","content"}<=set(data):
                         return self.json_response(personal.save_memory(**data))
                     if path == "/api/work/schedules" and set(data)<= {"agent_id","goal","effort","interval_seconds","network_allowed","memory_enabled"} and {"agent_id","goal","effort","interval_seconds"}<=set(data):
                         return self.json_response(personal.create_schedule(**data),201)
-                    personal_action=re.fullmatch(r"/api/work/(agents|memory|schedules)/([0-9a-f]{32})/(disable|delete|toggle)",path)
+                    personal_action=re.fullmatch(r"/api/work/(agents|memory|schedules|skills)/([0-9a-f]{32})/(disable|delete|toggle)",path)
                     if personal_action:
                         category,record,command=personal_action.groups()
                         if (category,command)==("agents","disable") and not data:
                             personal.disable_agent(record)
+                        elif (category,command)==("skills","delete") and not data:
+                            personal.delete_skill(record)
                         elif (category,command)==("memory","delete") and not data:
                             personal.delete_memory(record)
                         elif (category,command)==("schedules","delete") and not data:
@@ -236,7 +241,7 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_p
                         include_repo = data.pop("include_repository", False)
                         new_project = data.pop("new_project", False)
                         network_allowed = data.pop("network_allowed", False)
-                        extras={key:data.pop(key) for key in ("parent_id","agent_id","requested_model","memory_enabled","connector_allowed") if key in data}
+                        extras={key:data.pop(key) for key in ("parent_id","agent_id","requested_model","memory_enabled","connector_allowed","attachments","skill_id") if key in data}
                         if set(data) != {"goal", "effort", "approve_writes"} or type(include_repo) is not bool or type(new_project) is not bool or (include_repo and new_project) or type(network_allowed) is not bool:
                             raise ValueError("Goal, effort and approval preference required")
                         if include_repo and repository is None:
