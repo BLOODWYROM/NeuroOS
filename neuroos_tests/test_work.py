@@ -169,6 +169,28 @@ class WorkTests(unittest.TestCase):
         self.assertEqual(book.active["B2"].value,42)
         book.close()
 
+    def test_repeated_calculation_reuses_receipt_without_skipping_next_step(self):
+        first = tool("calculate", expression="17*3")
+        def follow_up(job, context):
+            self.assertIn("already succeeded", context["recent_errors"][-1])
+            self.assertEqual(len(context["prior_receipt_ids"]), 1)
+            self.assertEqual(context["observations_untrusted"][0]["expression"], "17*3")
+            return calls(first, tool("calculate", expression="51+6"))
+        job = self.run_job(calls(first), calls(first), follow_up,
+                           calls(tool("create_artifact", name="answer.txt", content="57")), finish)
+        self.assertEqual(job["status"], "delivered")
+        calculations = [e["result"]["value"] for e in job["events"]
+                        if e["kind"] == "receipt" and e["tool"] == "calculate"]
+        self.assertEqual(calculations, ["51", "57"])
+        self.assertEqual(Workspace(self.store.artifact_dir(job["id"])).read("answer.txt"), b"57")
+
+    def test_repeating_model_cannot_claim_unfinished_objective(self):
+        same = calls(tool("calculate", expression="9+4"))
+        job = self.run_job(*([same] * 4), effort="instant")
+        self.assertEqual(job["status"], "failed")
+        self.assertEqual(sum(e["kind"] == "receipt" for e in job["events"]), 1)
+        self.assertFalse(any(e["kind"] == "verification" for e in job["events"]))
+
     def test_gateway_routes_and_runs_real_http_contract(self):
         requests = []
         class Handler(BaseHTTPRequestHandler):
@@ -194,6 +216,11 @@ class WorkTests(unittest.TestCase):
             final=self.store.get(j["id"])
             self.assertEqual((final["status"],final["model"],final["output"]),("delivered","large","42"))
             self.assertEqual(len(requests),2)
+            messages = requests[1][1]["messages"]
+            self.assertEqual(json.loads(messages[-2]["content"])["calls"][0]["arguments"], {"expression":"7*6"})
+            receipt = next(e for e in final["events"] if e["kind"] == "receipt")
+            self.assertEqual(json.loads(messages[-1]["content"])["completed_calculation"],
+                             {"value":"42","receipt_id":receipt["seq"]})
             self.assertTrue(all(path=="/api/chat" and req["model"]=="large" for path,req in requests))
         finally:
             server.shutdown();server.server_close();thread.join()

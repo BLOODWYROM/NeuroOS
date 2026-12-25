@@ -158,4 +158,6 @@ class ReleaseGates(unittest.TestCase):
             WorkRuntime(store,gateway).run(store.claim())
             result=store.get(job["id"])
             self.assertEqual(result["status"],"delivered",[(e["kind"],e.get("message"),e.get("tool")) for e in result["events"]])
+            self.assertRegex(result["output"], r"\b42\b")
+            self.assertEqual(sum(e["kind"]=="receipt" and e["tool"]=="calculate" and e["ok"] for e in result["events"]),1)
             self.assertTrue(any(x["kind"]=="receipt" and x["tool"]=="calculate" and x["ok"] and x["result"]["value"]=="42" for x in result["events"]))

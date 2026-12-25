@@ -95,10 +95,28 @@ class OllamaGateway:
         user={"role":"user","content":json.dumps({k:v for k,v in context.items() if k!="_images"},ensure_ascii=False,allow_nan=False)}
         if context.get("_images"):
             user["images"]=context["_images"]
+        messages = [{"role": "system", "content": SYSTEM}, user]
+        # The JSON workspace snapshot contains both the original objective and
+        # the history. Separate the last successful calculation from the initial
+        # request so a small model can see that the tool already ran.
+        observations = context.get("observations_untrusted", [])
+        if observations:
+            last = observations[-1]
+            if (last.get("tool") == "calculate" and last.get("ok")
+                    and last.get("seq") in context["prior_receipt_ids"]
+                    and "expression" in last):
+                call = {"tool": "calculate", "arguments": {"expression": last["expression"]}}
+                messages.append({"role": "assistant", "content": json.dumps({"kind":"tools","calls":[call]})})
+                messages.append({"role": "user", "content": json.dumps({
+                    "completed_calculation": {"receipt_id": last["seq"], "value": last["result"]["value"]},
+                    "next_step": "Use this result. Do not repeat the calculation. If the objective is satisfied, "
+                                 "return an answer with the actual value and its receipt ID in evidence. "
+                                 "Otherwise continue with the next unfinished step.",
+                    "answer_format": {"kind": "answer", "text": "Your answer", "evidence": [last["seq"]]},
+                })})
         response = planner.request({
             "model": planner.model, "stream": False, "format": "json",
-            "messages": [{"role": "system", "content": SYSTEM},
-                         user],
+            "messages": messages,
             "options": {"temperature": 0.1, "num_predict": {"instant": 1024, "medium": 4096, "high": 6144, "extra_high": 8192}[job["effort"]]},
         })
         usage={k:response[k] for k in ("prompt_eval_count","eval_count","total_duration") if type(response.get(k)) is int and response[k]>=0}
@@ -213,7 +231,11 @@ class WorkRuntime:
                 results = list(pool.map(lambda call: self._invoke(ws, call), calls))
         else:
             results = [self._invoke(ws, calls[0])]
-        for receipt in results:
+        for call, receipt in zip(calls, results):
+            # Retain only the bounded arithmetic input. Other tools can
+            # contain sensitive arguments and must not be captured here.
+            if receipt["ok"] and call["tool"] == "calculate":
+                receipt["expression"] = call["arguments"]["expression"]
             self.store.event(job_id, "receipt", receipt)
         self.active(job_id)
 
@@ -463,6 +485,24 @@ class WorkRuntime:
                     self.store.update(job_id, "running", status, message, output=decision["text"])
                     return
                 calls = decision["calls"]
+                completed = {r["expression"].strip(): r["seq"] for r in receipts
+                             if r["tool"] == "calculate" and r.get("ok") and "expression" in r}
+                # Pure arithmetic is deterministic. Do not redispatch an
+                # identical successful expression, even after a pause/restart.
+                # Never infer completion of the rest of a multi-step goal.
+                fresh = []
+                for call in calls:
+                    if call["tool"] == "calculate":
+                        seq = completed.get(call["arguments"]["expression"].strip())
+                        if seq is not None:
+                            self.store.event(job_id, "invalid_decision", {
+                                "message": f"Calculation already succeeded. Use receipt {seq} and continue or answer."
+                            })
+                            continue
+                    fresh.append(call)
+                if not fresh:
+                    continue
+                calls = fresh
                 proposed = validate_call(calls[0], ws)
                 if calls[0]["tool"] in ("repo_write", "repo_edit"):
                     args = calls[0]["arguments"]
