@@ -37,6 +37,7 @@ hosting are automatically activated.
   and validate that digest before dispatch. Server-side tool effects are outside
   Floki's control, so configure only trusted least-privilege tools. No local
   third-party process execution, arbitrary HTTP or automatic plugin installation.
+- Encrypted authenticated offline backups, SQLite integrity verification, restore to a new data root, session and pending-approval revocation, disabled schedules/webhooks after restore, and cooperative maintenance locks. Persisted daily model call quotas and operator-priced estimated spending reservations. See [operations](operations.md).
 - Light/dark workspace theme, explicit browser dictation when available, and
   user-triggered local speech synthesis when the browser exposes a local voice.
   Dictation may use the browser vendor's recognition service after opt-in.
@@ -69,9 +70,7 @@ public tool context. No private attachments, repository imports, connected
 apps, personal instructions, project memory or private inherited context are
 allowed in remote-model jobs. Provider retention policies still apply;
 `store: false` is sent but is not a guarantee of zero retention.
-The optional `--openai-price MODEL:INPUT_USD:OUTPUT_USD` records operator-supplied
-USD per million tokens, using actual returned usage. A cost estimate is not
-the provider bill. Local models' hosting costs are not estimated.
+Remote model configuration requires `--openai-price MODEL:INPUT_USD:OUTPUT_USD` for each remote model and `--daily-remote-usd` for conservative estimated admission. Prices are operator-supplied USD per million tokens, with actual returned usage estimates reported separately. See [operations](operations.md). A cost estimate is not the provider bill. Local models' hosting costs are not estimated.
 
 ### MCP (optional)
 
@@ -101,14 +100,15 @@ subscription service.
 
 | Gate | Status in this workspace |
 |---|---|
-| Unit/integration headless suite | 85 passed, 4 optional integration gates skipped |
+| Unit/integration headless suite | 94 passed, 5 optional integration gates skipped |
 | Real HTTPS multi-account and access isolation | Exercised with real local TLS sockets |
 | Real worker concurrency and persisted queue | Exercised with independent worker process and model protocol fixture |
 | Real Office/PDF/Git/ZIP files | Exercised locally |
 | OAuth/MCP/cloud model protocols | Contract tests with deterministic provider transport fixtures; external credentials and consent not available |
-| Docker code execution | CI gate; local Docker socket/CLI unavailable |
-| Live isolated Chromium + browser UI | CI gates provided; local browser binary unavailable |
-| Live Ollama model reasoning and verified tool delivery | Explicit optional acceptance test; local Ollama unavailable |
+| Docker code execution | Real CI passed (run 51698644557); local Docker unavailable |
+| Live isolated Chromium + browser UI | Both real CI gates passed (run 51698644557); public network citation gate added |
+| Live Ollama model reasoning and verified tool delivery | Real CPU inference CI gate added; local Ollama unavailable |
+| Disaster recovery and request/cost controls | Actual encrypted backup/restore round trips and concurrent durable quota tests passed |
 | Actual Brave search and OAuth consent/account read | Requires keys, app registration, test accounts and explicit user authorization |
 | External deployment | Not performed; certificate, host, DNS, authenticated workers and reviewed operations plan required |
 | Multi-host leasing, VM isolation, penetration testing, sustained load/cost limits, disaster recovery | Not completed; required before production launch |
@@ -128,14 +128,14 @@ account sessions and uploads/downloads, advanced rich document editors and
 interactive applications, provider-write permissions, cloud push notifications,
 full OAuth app review/revocation, MCP compatibility beyond the defined subset,
 distributed workers and database leases, strong tenant/OS isolation,
-encrypted work data, security review, resource and billing controls, monitoring,
-backup/restore drills, and live provider/load/UX testing remain release
+encrypted live work data, security review, provider-side billing controls, infrastructure monitoring,
+large-deployment disaster recovery, and live provider/load/UX testing remain release
 requirements. The local/hosted implementation is not an internet-facing service
 ready for unrestricted use.
 
 ### Latest local verification
 
-- 89 tests discovered: 85 passed and 4 skipped (real OCI shell, real OCI Chromium, real Playwright UI, live Ollama).
+- 99 tests discovered: 94 passed and 5 skipped (real OCI shell, real OCI Chromium, real Playwright UI, actual public web browser/citations, live Ollama).
 - Python compilation, all JavaScript syntax checks, wheel build with bundled UI assets, and Git diff whitespace validation passed.
 - `neuroos doctor --require-model --require-docker --require-ui` exited 1 as expected: no reachable Ollama install or model, no Docker socket/CLI, no usable local Chromium. OpenAI and Brave credentials were absent. This is a genuine release blocker rather than a passing acceptance gate.
-- No live third-party OAuth consent or provider tests or deployment were verified in this workspace. The preceding GitHub CI run passed all three Python versions and real UI; the OCI gates initially failed on Docker containerd image-ID resolution. Immutable repository digest support is now implemented and tested locally. The next CI run passed the real isolated shell and UI gates and all three Python versions. The browser OCI gate reached actual Chromium startup but disconnected; startup diagnostics identified a Chromium zygote chroot denial. The CI profile now permits the chroot syscall while keeping all container capabilities dropped, no-new-privileges, and deny-default policy. Real Chromium verification remains required.
+- No live third-party OAuth consent or provider tests or deployment were verified in this workspace. The preceding GitHub CI run passed all three Python versions and real UI; the OCI gates initially failed on Docker containerd image-ID resolution. Immutable repository digest support is now implemented and tested locally. The next CI run passed the real isolated shell and UI gates and all three Python versions. The browser OCI gate reached actual Chromium startup but disconnected; startup diagnostics identified a Chromium zygote chroot denial. The corrected deny-default CI profile permits chroot in the Chromium user namespace without adding container capabilities. All six real CI jobs passed at run 51698644557. The expanded CI adds actual public-network research and a real local open-weight model gate; their outcomes must be observed separately.

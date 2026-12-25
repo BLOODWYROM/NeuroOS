@@ -66,14 +66,43 @@ class ReleaseGates(unittest.TestCase):
             finally:manager.close()
 
 
+    @unittest.skipUnless(os.environ.get("NEUROOS_TEST_BROWSER_IMAGE") and os.environ.get("NEUROOS_TEST_PUBLIC_WEB")=="1","Public network browser gate requires configured OCI image and network")
+    def test_public_web_and_citations(self):
+        from neuroos.research import PublicHTTP
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder);store=WorkStore(root/"work")
+            job=store.create("Read the public IANA example domain",network_allowed=True)
+            research=Research(store.research_dir(job["id"]),PublicHTTP())
+            direct=research.open("https://example.com/")
+            self.assertIn("Example Domain",direct["content"])
+            config=DockerConfig(os.environ["NEUROOS_TEST_BROWSER_IMAGE"],os.environ.get("NEUROOS_TEST_DOCKER_SOCKET","/var/run/docker.sock"),seccomp_profile=os.environ.get("NEUROOS_TEST_BROWSER_SECCOMP"))
+            manager=BrowserManager(config,root/"recovery")
+            try:
+                ws=Workspace(store.artifact_dir(job["id"]))
+                page=manager.act(job["id"],research,lambda:False,ws,"navigate",{"url":"https://example.com/"})
+                self.assertIn("Example Domain",page["content"])
+                self.assertTrue(ws.read(page["artifact"]["name"]).startswith(b"\x89PNG"))
+                source=page["web_source"]
+                citation=research.verify_citations([{"source_id":source["id"],"claim":"The page is titled Example Domain","quote":"Example Domain"}],{source["id"]})
+                self.assertEqual(citation[0]["url"],"https://example.com/")
+                self.assertEqual(citation[0]["method"],"browser_dom")
+            finally:manager.close()
+
     @unittest.skipUnless(os.environ.get("NEUROOS_TEST_LIVE_OLLAMA_MODEL"),"Live Ollama model gate requires installed model")
     def test_live_model_acceptance(self):
         from neuroos.work_runtime import OllamaGateway,WorkRuntime
         with tempfile.TemporaryDirectory() as root:
             store=WorkStore(root)
-            job=store.create("Use the calculate tool to compute 6*7, then answer with the actual result and cite its receipt.","medium")
             gateway=OllamaGateway(os.environ["NEUROOS_TEST_LIVE_OLLAMA_MODEL"],port=int(os.environ.get("NEUROOS_TEST_OLLAMA_PORT","11434")))
+            chat=store.create("Reply with a brief greeting.","instant",direct_chat=True)
+            WorkRuntime(store,gateway).run(store.claim())
+            answer=store.get(chat["id"])
+            self.assertEqual(answer["status"],"answered",answer["status"])
+            self.assertTrue(answer["output"].strip())
+            self.assertTrue(any(e["kind"]=="answer_delta" for e in answer["events"]))
+            self.assertTrue(any(e["kind"]=="usage" and e.get("eval_count",0)>0 for e in answer["events"]))
+            job=store.create("Use the calculate tool to compute 6*7, then answer with the actual result and cite its receipt.","medium")
             WorkRuntime(store,gateway).run(store.claim())
             result=store.get(job["id"])
-            self.assertEqual(result["status"],"delivered")
+            self.assertEqual(result["status"],"delivered",[(e["kind"],e.get("message"),e.get("tool")) for e in result["events"]])
             self.assertTrue(any(x["kind"]=="receipt" and x["tool"]=="calculate" and x["ok"] and x["result"]["value"]=="42" for x in result["events"]))

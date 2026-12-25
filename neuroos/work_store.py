@@ -39,6 +39,10 @@ class WorkStore:
                     FOREIGN KEY(job_id) REFERENCES jobs(id)
                 );
                 CREATE INDEX IF NOT EXISTS work_events_job ON work_events(job_id, seq);
+                CREATE TABLE IF NOT EXISTS model_budget(
+                    day TEXT PRIMARY KEY, local_calls INTEGER NOT NULL DEFAULT 0,
+                    remote_calls INTEGER NOT NULL DEFAULT 0, reserved_usd TEXT NOT NULL DEFAULT '0'
+                );
                 CREATE TABLE IF NOT EXISTS work_inputs(
                     job_id TEXT NOT NULL,name TEXT NOT NULL,kind TEXT NOT NULL,content BLOB NOT NULL,sha256 TEXT NOT NULL,
                     PRIMARY KEY(job_id,name)
@@ -402,4 +406,8 @@ class WorkStore:
                 if "estimated_usd" in item:
                     try:cost+=Decimal(item["estimated_usd"]);estimated=True
                     except InvalidOperation:pass
-            return {"statuses":statuses,"usage":usage,"estimated_usd":str(cost) if estimated else None}
+            from .quota import ModelBudget
+            day=ModelBudget.day()
+            daily=db.execute("SELECT day,local_calls,remote_calls,reserved_usd FROM model_budget WHERE day=?",(day,)).fetchone()
+            return {"statuses":statuses,"usage":usage,"estimated_usd":str(cost) if estimated else None,
+                    "today":dict(daily) if daily else {"day":day,"local_calls":0,"remote_calls":0,"reserved_usd":"0"}}

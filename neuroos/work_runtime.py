@@ -20,6 +20,7 @@ from .browser import BrowserManager
 from .personal import PersonalStore, EmbeddingGateway
 from .components import validate_components
 from .inputs import normalize_image
+from .quota import ModelBudget,QuotaExceeded
 
 SYSTEM = """You are Floki, the NeuroOS work agent. Help the user achieve their objective.
 Choose a direct answer or execute real tools based on the objective. Only the listed tools exist.
@@ -159,7 +160,8 @@ def validate_decision(raw: dict, ws: Workspace | None = None) -> dict:
 
 class WorkRuntime:
     def __init__(self, store: WorkStore, model: Model, sandbox: DockerConfig | None = None,
-                 *, research_enabled=False, search_key=None, browser_manager=None, research_factory=None, embedding=None, connector=None, oauth_service=None,mcp_client=None):
+                 *, research_enabled=False, search_key=None, browser_manager=None, research_factory=None, embedding=None, connector=None, oauth_service=None,mcp_client=None,budget=None):
+        self.budget=budget or ModelBudget()
         self.store, self.model, self.sandbox_config = store, model, sandbox
         self.research_enabled, self.search_key = research_enabled, search_key
         self.browser_manager, self.research_factory = browser_manager, research_factory
@@ -240,6 +242,12 @@ class WorkRuntime:
         except ValueError as exc:
             self.store.update(job_id,"running","blocked",str(exc),output=str(exc));return
         if not self.store.round(job_id,model):return
+        try:
+            self.budget.reserve_call(self.store,model)
+        except QuotaExceeded as exc:
+            self.store.update(job_id,"running","blocked",str(exc),output=str(exc));return
+        if self.budget.remote_usd is not None:
+            job["_reserve_cost"]=lambda amount:self.budget.reserve_cost(self.store,amount)
         generation=uuid.uuid4().hex
         self.store.event(job_id,"stream_start",{"message":"Streaming direct answer (not tool-verified)","generation":generation})
         full="";batch="";last=time.monotonic();done=False
@@ -259,6 +267,8 @@ class WorkRuntime:
                     self.store.event(job_id,"usage",{"message":"Model usage","model":model,**frame.get("usage",{})})
             if not done or not full.strip():raise RuntimeError("Incomplete or empty model answer")
             if self.active(job_id):self.store.update(job_id,"running","answered","Direct model answer; not tool-verified",output=full)
+        except QuotaExceeded as exc:
+            self.store.update(job_id,"running","blocked",str(exc),output=str(exc))
         except (OSError,ValueError,RuntimeError,KeyError,TypeError):
             self.store.update(job_id,"running","failed","Response stream interrupted or invalid; partial draft is not a completed answer")
 
@@ -379,7 +389,13 @@ class WorkRuntime:
                 job["_usage_callback"]=lambda usage:self.store.event(job_id,"usage",{"message":"Model usage","model":model,**usage})
                 self.store.event(job_id, "model", {"message": "Requesting next action", "model": model})
                 try:
+                    self.budget.reserve_call(self.store,model)
+                    if self.budget.remote_usd is not None:
+                        job["_reserve_cost"]=lambda amount:self.budget.reserve_cost(self.store,amount)
                     decision = validate_decision(self.model.decide(job, context), ws)
+                except QuotaExceeded as exc:
+                    self.store.update(job_id,"running","blocked",str(exc),output=str(exc))
+                    return
                 except (ValueError, KeyError, TypeError) as exc:
                     self.store.event(job_id, "invalid_decision", {"message": "Model output rejected: " + type(exc).__name__})
                     continue
@@ -470,7 +486,7 @@ class WorkRuntime:
             self.active(job_id)
 
 
-def serve_worker(store: WorkStore, model: Model, sandbox: DockerConfig | None = None, *, research_enabled=False, search_key=None, browser_config=None,embedding=None,connector=None,oauth_service=None,concurrency=1,mcp_client=None):
+def serve_worker(store: WorkStore, model: Model, sandbox: DockerConfig | None = None, *, research_enabled=False, search_key=None, browser_config=None,embedding=None,connector=None,oauth_service=None,concurrency=1,mcp_client=None,budget=None):
     """Real independent process; exclusive local lock prevents unsafe duplicate recovery."""
     if type(concurrency) is not int or not 1<=concurrency<=4:raise ValueError("Worker concurrency must be 1–4")
     try:
@@ -497,7 +513,7 @@ def serve_worker(store: WorkStore, model: Model, sandbox: DockerConfig | None = 
         elif browser_recovery.exists() and any(browser_recovery.rglob("neuroos-*.json")):
             raise RuntimeError("Unconfirmed browser cleanup; restart with original browser image/socket")
         store.recover_interrupted()
-        runtime = WorkRuntime(store, model, sandbox,research_enabled=research_enabled,search_key=search_key,browser_manager=manager,embedding=embedding,connector=connector,oauth_service=oauth_service,mcp_client=mcp_client)
+        runtime = WorkRuntime(store, model, sandbox,research_enabled=research_enabled,search_key=search_key,browser_manager=manager,embedding=embedding,connector=connector,oauth_service=oauth_service,mcp_client=mcp_client,budget=budget)
         personal=runtime.personal
         stop=threading.Event()
         old_term=signal.getsignal(signal.SIGTERM)

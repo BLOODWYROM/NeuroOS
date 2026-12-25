@@ -123,3 +123,7 @@ The optional HTTPS hosted mode uses operator-provisioned accounts, separate per-
 ### Expanded agent and release gates
 
 Floki includes pause/manual public-browser control, parallel work, explicit streaming chat, optional cloud-model and MCP adapters, project memory, authenticated webhook triggers, Office/PDF reading, immutable revisions and task export. Run `neuroos doctor` to inspect local prerequisites. See [release readiness and setup](docs/release-readiness.md) for verified tests and remaining production gates.
+
+### Operations and disaster recovery
+
+The CLI supports authenticated encrypted offline backups, verified restores with session revocation and paused automation, and persisted per-workspace model-call quotas and estimated remote spend admission. See [operations and recovery](docs/operations.md).

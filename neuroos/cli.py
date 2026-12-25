@@ -90,6 +90,12 @@ def main(argv=None) -> int:
     account.add_argument("username");account.add_argument("--role",choices=["admin","member"],default="member")
     vault=sub.add_parser("vault-key",help="Create an operator-held credential encryption key")
     vault.add_argument("path")
+    backup=sub.add_parser("backup",help="Create an encrypted offline Floki data backup")
+    backup.add_argument("--root",required=True);backup.add_argument("--output",required=True);backup.add_argument("--key",required=True)
+    verify=sub.add_parser("verify-backup",help="Authenticate backup and verify SQLite integrity")
+    verify.add_argument("--input",required=True);verify.add_argument("--key",required=True)
+    restore=sub.add_parser("restore",help="Restore an authenticated backup to a new root without replaying jobs")
+    restore.add_argument("--input",required=True);restore.add_argument("--target",required=True);restore.add_argument("--key",required=True)
     worker = sub.add_parser("worker", help="Run the independent local work queue service")
     worker.add_argument("--work-dir", default="memory/work")
     worker.add_argument("--concurrency",type=int,default=1,help="Parallel independent jobs (1–4)")
@@ -105,7 +111,10 @@ def main(argv=None) -> int:
     worker.add_argument("--mcp-url",help="Authorized public HTTPS MCP endpoint (stateless 2026-07-28)")
     worker.add_argument("--mcp-tool",action="append",default=[],help="Exact allowed MCP tool name; calls require approval")
     worker.add_argument("--openai-model",action="append",default=[],help="Allow an explicitly selected remote Responses API model; requires OPENAI_API_KEY")
-    worker.add_argument("--openai-price",action="append",default=[],help="Optional operator pricing model:inputUSD:outputUSD per million tokens")
+    worker.add_argument("--openai-price",action="append",default=[],help="Operator pricing model:inputUSD:outputUSD per million tokens")
+    worker.add_argument("--daily-model-calls",type=int,default=1000,help="Maximum attempted local model calls per workspace per UTC day")
+    worker.add_argument("--daily-remote-calls",type=int,default=100,help="Maximum attempted remote model calls per workspace per UTC day")
+    worker.add_argument("--daily-remote-usd",help="Required operator-estimated remote spending limit when OpenAI is enabled")
     worker.add_argument("--allow-model", action="append", default=[], help="Additional installed local model permitted for explicit selection")
     worker.add_argument("--vision-model", help="Installed Ollama vision-capable model for attached images and browser screenshots")
     worker.add_argument("--embedding-model", help="Optional installed Ollama embedding model for hybrid memory search")
@@ -113,8 +122,19 @@ def main(argv=None) -> int:
     worker.add_argument("--github-commit", help="Immutable 40-character Git commit for connector")
     for effort in ("instant", "medium", "high", "extra-high"):
         worker.add_argument(f"--{effort}-model", help="Optional installed model override")
+    guard = None
     try:
         args = parser.parse_args(argv)
+        if args.command in ("hosted","account","dashboard","worker"):
+            from .maintenance import service_guard
+            candidate = service_guard(args.root if args.command in ("hosted","account") else args.work_dir)
+            candidate.__enter__()
+            guard = candidate
+        if args.command in ("backup","verify-backup","restore"):
+            from .backup import backup, verify, restore
+            result = backup(args.root,args.output,args.key) if args.command=="backup" else verify(args.input,args.key) if args.command=="verify-backup" else restore(args.input,args.target,args.key)
+            print(json.dumps(result,indent=2))
+            return 0
         if args.command == "run":
             return run(args)
         if args.command=="doctor":
@@ -181,10 +201,13 @@ def main(argv=None) -> int:
                 from .oauth import OAuthConfig,OAuthService
                 from .vault import Vault
                 oauth_service=OAuthService(OAuthConfig.load(args.oauth_config),Vault(store.root,args.vault_key))
+            from decimal import Decimal,InvalidOperation
+            from .quota import ModelBudget
+            try:budget=ModelBudget(args.daily_model_calls,args.daily_remote_calls,Decimal(args.daily_remote_usd) if args.daily_remote_usd is not None else None)
+            except InvalidOperation:raise ValueError("Invalid daily remote spending limit")
             gateway=OllamaGateway(args.model,overrides,args.port,args.allow_model,args.vision_model)
             if args.openai_model:
                 from .cloud_model import ProviderGateway,OpenAITransport
-                from decimal import Decimal,InvalidOperation
                 prices={}
                 for item in args.openai_price:
                     try:
@@ -192,6 +215,8 @@ def main(argv=None) -> int:
                         if name not in args.openai_model or not a.is_finite() or not b.is_finite() or min(a,b)<0:raise ValueError()
                     except (ValueError,InvalidOperation):raise ValueError("Invalid OpenAI model price")
                     prices["openai:"+name]=(a,b)
+                if budget.remote_usd is None or set(prices)!={"openai:"+name for name in args.openai_model}:
+                    raise ValueError("Configure --daily-remote-usd and --openai-price for every remote model")
                 gateway=ProviderGateway(gateway,args.openai_model,OpenAITransport(os.environ.get("OPENAI_API_KEY")),prices)
             mcp_client=None
             if args.mcp_url or args.mcp_tool:
@@ -199,7 +224,7 @@ def main(argv=None) -> int:
                 from .mcp_client import MCPClient,MCPTransport
                 mcp_client=MCPClient(MCPTransport(args.mcp_url,os.environ.get("NEUROOS_MCP_TOKEN")),args.mcp_tool)
             serve_worker(store, gateway, sandbox,
-                         research_enabled=args.research, search_key=os.environ.get("NEUROOS_BRAVE_API_KEY"),browser_config=browser,embedding=embedding,connector=connector,oauth_service=oauth_service,concurrency=args.concurrency,mcp_client=mcp_client)
+                         research_enabled=args.research, search_key=os.environ.get("NEUROOS_BRAVE_API_KEY"),browser_config=browser,embedding=embedding,connector=connector,oauth_service=oauth_service,concurrency=args.concurrency,mcp_client=mcp_client,budget=budget)
             return 0
         from .server import serve
         serve(args.port, args.memory, open_browser=not args.no_browser, work_dir=args.work_dir, repo_path=args.repo)
@@ -207,6 +232,9 @@ def main(argv=None) -> int:
     except (ValueError, RuntimeError, OSError) as exc:
         print(f"NeuroOS: {exc}", file=sys.stderr)
         return 2
+    finally:
+        if guard is not None:
+            guard.__exit__(None,None,None)
 
 
 if __name__ == "__main__":
