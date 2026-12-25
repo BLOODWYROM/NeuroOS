@@ -1,0 +1,86 @@
+# Floki personal workspace (Phases 4–6)
+
+This is a single-user local runtime, not a multi-tenant service. Start a local
+Ollama installation and the NeuroOS worker and dashboard in separate terminals:
+
+```sh
+python -m pip install -e '.[documents]'
+neuroos worker --model YOUR_INSTALLED_MODEL --high-model YOUR_REASONING_MODEL
+neuroos dashboard
+```
+
+An explicit model override must be configured through an effort override or
+`--allow-model INSTALLED_MODEL`; unknown names block the task rather than
+silently selecting a different model. The reasoning selector sets a bounded
+round/token budget, not a guarantee of model intelligence.
+
+- **Conversation:** use Continue conversation on a terminal objective to include
+  the previous six turns, with per-turn length caps, in the next request.
+  Follow-ups stay within their assistant scope. They do not inherit source
+  snapshots, artifacts, privileges, or web/connector authorization.
+- **Activity streaming:** authenticated SSE delivers persisted activity events
+  with sequence cursors and a bounded stream lifetime; periodic polling is a
+  recovery path. This is tool/progress streaming, not model token streaming.
+- **Structured results:** the model can return bounded table and nonnegative bar
+  chart data alongside its answer. A strict server-side schema rejects arbitrary
+  markup, executable code, unknown keys, and invalid values. DOM rendering uses
+  text nodes. Numeric/factual claims are not independently verified by the schema.
+- **Assistants:** create named assistants with instructions. Each job snapshots
+  its assistant instructions; disabling an assistant prevents future submissions
+  and schedules, but does not cancel existing or already scheduled jobs.
+- **Memory:** manually save, edit or delete facts under a global or assistant
+  scope. Explicitly opt in each objective. The worker retrieves at most six
+  entries using bounded weighted term matching. To enable actual local semantic
+  retrieval, install an Ollama embedding model and start with
+  `--embedding-model YOUR_INSTALLED_EMBEDDING_MODEL`. The gateway calls
+  `/api/embed`, validates returned vectors, combines cosine similarity with
+  lexical score, and identifies lexical fallback if the service is unavailable.
+  No automatic extraction or external embedding provider is used. Deleting a
+  memory does not erase facts already present in older answers or receipts.
+- **Schedules:** create a recurring assistant objective with a 15-minute to
+  seven-day interval. Network and memory authorization are explicit at creation.
+  The separately running worker atomically advances the schedule and queues a
+  real job. Downtime coalesces missed runs; overlapping pending/running jobs are
+  skipped. Pause/delete prevent future enqueueing, not execution of existing
+  jobs. Existing exact-operation approval rules still apply. The worker must
+  be running; this is not a hosted cloud scheduler.
+
+## Read-only GitHub connector
+
+Configure a single repository and immutable commit, optionally passing a
+fine-grained, read-only token via the worker's process environment:
+
+```sh
+neuroos worker --model YOUR_INSTALLED_MODEL \
+  --github-repo OWNER/REPO --github-commit EXACT_40_CHARACTER_COMMIT_SHA
+```
+
+For private repositories, set `NEUROOS_GITHUB_TOKEN` securely outside command
+arguments and source files. Only enable "Allow configured GitHub read access"
+for objectives which need this repository. The adapter contacts the fixed GitHub
+API origin over checked HTTPS, checks the exact commit and tree, verifies Git
+blob hashes, rejects symlinks and potential credential paths, and exposes no
+write, token, URL or arbitrary path tools. No token is stored in SQLite.
+Public web tools and GitHub connector authorization are mutually exclusive
+within an objective. A follow-up with inherited connector context cannot turn
+on public-web access; start a separate conversation instead. This is not a
+complete data-loss prevention system: never explicitly copy confidential data
+into public research objectives, and only authorize trusted local models.
+
+OAuth, managed secret storage, Gmail/Drive/Calendar/Slack/Notion/Microsoft 365,
+webhooks, MCP and multi-tenant authentication require additional infrastructure
+and implementation. Operator-provided environment credentials are not an OAuth
+vault. No simulated connectors are offered.
+
+## Validation and limitations
+
+Automated headless tests cover scoped opt-in retrieval/edit/delete, local
+embedding client contract and fallback (test transport), conversation isolation,
+allowlisted model selection, durable schedule enqueue/duplicate prevention,
+structured component validation and rendering contract, GitHub commit/blob
+scope and authorization (test transport), local authenticated HTTP/SSE, and
+the previous phases' real file/repository behavior. The suite does not test a
+live Ollama, GitHub token, Brave API, or Docker/Chromium instance. UI browser
+rendering still needs a compatible Chromium installation. This implementation
+is not ready for public hosting: local credentials/data, single process
+worker, cooperative cancellation and lack of tenant isolation remain.

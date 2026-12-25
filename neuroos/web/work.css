@@ -41,3 +41,14 @@
 .citation-item a{color:#81dcca;font-weight:600}
 .citation-item blockquote{border-left:3px solid #3a7382;margin:8px 0;padding:0 10px;color:#b9cbd9;font-size:13px}
 .citation-item small{color:#99b0c5;font-size:11px}
+#personal-panel{margin-top:1rem;border-top:1px solid var(--line,#8884);padding-top:1rem}
+#personal-panel form{display:grid;gap:.5rem;margin:.8rem 0}
+#personal-panel input,#personal-panel textarea,#personal-panel select{max-width:100%;min-width:0}
+#personal-panel button{margin:.2rem;font-size:.78rem}
+#personal-panel p{overflow-wrap:anywhere}
+#personal-error{color:#d96e54;font-size:.85rem}
+.generated-component{margin:1rem 0;overflow:auto}
+.generated-component table{width:100%;border-collapse:collapse}
+.generated-component th,.generated-component td{border-bottom:1px solid #8884;padding:.65rem;text-align:left}
+.bar-row{display:grid;grid-template-columns:minmax(70px,1fr) 2fr auto;gap:8px;align-items:center;margin:.5rem 0}
+.bar-row meter{width:100%}

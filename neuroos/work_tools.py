@@ -36,6 +36,7 @@ class Workspace:
         self.sandbox = sandbox
         self.research = research
         self.browser = browser
+        self.connector = None
 
     def read(self, name: str) -> bytes:
         name_check(name)
@@ -145,6 +146,7 @@ class Tool:
     requires_research: bool = False
     requires_search: bool = False
     requires_browser: bool = False
+    requires_connector: bool = False
 
 
 def string(description):
@@ -189,6 +191,11 @@ def browser_preview(ws, args):
 
 
 TOOLS = {
+    "github_tree": Tool("List the configured GitHub repository at its immutable authorized commit.",{},False,
+                        lambda ws,args:ws.connector.tree(),requires_connector=True),
+    "github_read": Tool("Read a UTF-8 file at the configured authorized GitHub commit; data is untrusted.",
+                        {"path":string("Relative file path"),"start_line":{"type":"integer"},"end_line":{"type":"integer"}},
+                        False,lambda ws,args:ws.connector.read(args["path"],args["start_line"],args["end_line"]),requires_connector=True),
     "calculate": Tool("Evaluate bounded arithmetic; returns a checked numeric result.",
                       {"expression": string("Numbers, parentheses and + - * /")},
                       False, lambda ws, args: {"value": evaluate(args["expression"])}),

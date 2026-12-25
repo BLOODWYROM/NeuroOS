@@ -4,7 +4,7 @@
   const token = document.querySelector('meta[name="neuroos-token"]').content;
   const active = new Set(["queued", "running", "cancel_requested", "awaiting_approval"]);
   const labels = {queued:"Queued",running:"Working",cancel_requested:"Cancelling",awaiting_approval:"Approval needed",answered:"Answered",delivered:"Tool outputs verified",reported_done:"Reported, not verified",failed:"Failed",blocked:"Blocked",cancelled:"Cancelled",interrupted:"Interrupted"};
-  let jobs = [], selected = null, revision = 0, refreshing = false, sending = false, rendered = "", previewUrl = null, browserUrl = null, browserKey = "";
+  let jobs = [], selected = null, revision = 0, refreshing = false, sending = false, rendered = "", previewUrl = null, browserUrl = null, browserKey = "", parentId=null, stream=null;
   function node(tag, value, className) {
     const result = document.createElement(tag);
     if (value !== undefined) result.textContent = value;
@@ -23,11 +23,13 @@
     return result;
   }
   function select(id) {
+    if(stream){stream.abort();stream=null;}
+    parentId=null;$("continuation").hidden=true;$("agent-select").disabled=false;
     selected = id; revision++; rendered=""; $("file-preview").hidden = true;
     if(previewUrl){URL.revokeObjectURL(previewUrl);previewUrl=null;}
     if(browserUrl){URL.revokeObjectURL(browserUrl);browserUrl=null;}
     browserKey="";$("browser-preview").hidden=true;$("source-panel").hidden=true;
-    $("job-actions").replaceChildren();
+    $("job-actions").replaceChildren();$("structured-response").replaceChildren();
     if (!id) {
       $("job-detail").replaceChildren(node("h2","What would you like to accomplish?"),node("p","Ask a question, calculate a result, or create a document, spreadsheet, presentation or code file."));
       $("work-artifacts").replaceChildren(node("p","Created files appear here.","muted"));
@@ -37,7 +39,7 @@
       $("job-detail").replaceChildren(node("p","Loading objective…"));
     }
     renderList();
-    refresh();
+    refresh();if(id)watch(id);
   }
   function renderList() {
     const q = $("job-search").value.toLocaleLowerCase();
@@ -79,10 +81,41 @@
       setTimeout(()=>URL.revokeObjectURL(url),1000);
     }
   }
+  async function watch(id){
+    const controller=new AbortController();stream=controller;
+    let cursor=0;
+    while(!controller.signal.aborted&&selected===id){
+      try{
+        const r=await fetch("/api/work/jobs/"+id+"/events?since="+cursor,{headers:{"X-NeuroOS-Token":token},signal:controller.signal});
+        if(!r.ok||!r.body)return;
+        const reader=r.body.getReader(),decoder=new TextDecoder();let buffer="";
+        while(true){
+          const {value,done}=await reader.read();if(done)break;buffer+=decoder.decode(value,{stream:true});
+          let split;while((split=buffer.indexOf("\n\n"))>=0){const event=buffer.slice(0,split);buffer=buffer.slice(split+2);const match=event.match(/^id: (\d+)/);if(match){cursor=Number(match[1]);refresh();}}
+        }
+        if(!jobs.some(j=>j.id===id&&active.has(j.status)))return;
+        await new Promise(resolve=>setTimeout(resolve,500));
+      }catch(e){return;}
+    }
+  }
+  function renderComponents(j){
+    const entry=[...j.events].reverse().find(e=>e.kind==="components");
+    $("structured-response").replaceChildren(...(entry?.components||[]).map(component=>{
+      const block=node("section",undefined,"generated-component");block.append(node("h3",component.title));
+      if(component.type==="table"){
+        const table=node("table"),head=node("thead"),tr=node("tr");component.columns.forEach(x=>tr.append(node("th",x)));head.append(tr);table.append(head);
+        const body=node("tbody");component.rows.forEach(row=>{const tr=node("tr");row.forEach(x=>tr.append(node("td",x??"")));body.append(tr);});table.append(body);block.append(table);
+      }else if(component.type==="bars"){
+        const max=Math.max(1,...component.items.map(x=>x.value));for(const x of component.items){const row=node("div",undefined,"bar-row");row.append(node("span",x.label));const meter=node("meter");meter.min=0;meter.max=max;meter.value=x.value;row.append(meter,node("strong",String(x.value)));block.append(row);}
+      }return block;
+    }));
+  }
   function renderJob(j) {
     const detail = $("job-detail");
     detail.replaceChildren(node("h2",j.goal),node("p",labels[j.status] || j.status,"job-status"),
       node("p",j.effort.replace("_"," ")+" · "+j.rounds+" model round(s)"+(j.model?" · "+j.model:""),"muted"));
+    if(j.conversation?.length){const history=node("details");history.append(node("summary","Prior conversation"));for(const turn of j.conversation){history.append(node("h3",turn.goal),node("p",turn.output));}detail.append(history);}
+    renderComponents(j);
     if(j.repository)detail.append(node("p",(j.repository.commit==="new"?"New source project":"Repository snapshot · "+j.repository.commit.slice(0,12))+" · "+j.repository.files+" files · "+j.repository.excluded_count+" excluded","muted"));
     if(j.output) detail.append(node("div",j.output,"response"));
     const citations=[...j.events].reverse().find(e=>e.kind==="citations");
@@ -112,6 +145,9 @@
       $("job-actions").append(action("Approve operation","jobs/"+j.id+"/approve",{allowed:true,approval_id:j.pending.id}),action("Decline","jobs/"+j.id+"/approve",{allowed:false,approval_id:j.pending.id}));
     }
     if(active.has(j.status) && j.status!=="cancel_requested") $("job-actions").append(action("Cancel","jobs/"+j.id+"/cancel"));
+    if(!active.has(j.status)){
+      const follow=node("button","Continue conversation");follow.addEventListener("click",()=>{parentId=j.id;$("agent-select").value=j.agent_id||"";$("agent-select").disabled=true;$("continuation").textContent="Continuing: "+j.goal.slice(0,100);$("continuation").hidden=false;$("objective").focus();});$("job-actions").append(follow);
+    }
     if(j.status==="interrupted") $("job-actions").append(action("Resume","jobs/"+j.id+"/resume"));
     $("work-artifacts").replaceChildren(...j.artifacts.map(file=>{
       const row=node("div",undefined,"file-row"), controls=node("div",undefined,"file-actions");
@@ -158,10 +194,12 @@
   $("work-form").addEventListener("submit",async e=>{
     e.preventDefault();if(sending)return;sending=true;$("submit-job").disabled=true;error("");
     try{
-      const j=await request("jobs",{goal:$("objective").value,effort:$("effort").value,approve_writes:$("approve-writes").checked,include_repository:$("include-repo").checked,new_project:$("new-project").checked,network_allowed:$("allow-network").checked});
+      const j=await request("jobs",{goal:$("objective").value,effort:$("effort").value,approve_writes:$("approve-writes").checked,include_repository:$("include-repo").checked,new_project:$("new-project").checked,network_allowed:$("allow-network").checked,agent_id:$("agent-select").value||null,parent_id:parentId,memory_enabled:$("allow-memory").checked,connector_allowed:$("allow-connector").checked,requested_model:$("model-select").value.trim()||null});
       $("objective").value="";select(j.id);
     }catch(err){error(err.message);}finally{sending=false;$("submit-job").disabled=false;}
   });
+  $("allow-network").addEventListener("change",()=>{if($("allow-network").checked)$("allow-connector").checked=false;});
+  $("allow-connector").addEventListener("change",()=>{if($("allow-connector").checked)$("allow-network").checked=false;});
   $("include-repo").addEventListener("change",()=>{if($("include-repo").checked)$("new-project").checked=false;});
   $("new-project").addEventListener("change",()=>{if($("new-project").checked)$("include-repo").checked=false;});
   $("new-job").addEventListener("click",()=>select(null));

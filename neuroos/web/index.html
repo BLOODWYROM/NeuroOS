@@ -9,6 +9,7 @@
   <script src="/app.js" defer></script>
   <link rel="stylesheet" href="/work.css">
   <script src="/work.js" defer></script>
+  <script src="/personal.js" defer></script>
 </head>
 <body>
 <header class="topbar">
@@ -21,6 +22,13 @@
       <div class="card-heading"><h2>Objectives</h2><button id="new-job">New</button></div>
       <label for="job-search">Search history</label><input id="job-search" type="search" placeholder="Find an objective">
       <div id="job-list" class="job-list"></div>
+      <details id="personal-panel"><summary>Assistants, memory &amp; schedules</summary>
+      <p class="muted">Stored only on this host. Memory and connectors require opt-in per objective.</p>
+      <div id="personal-error" role="alert"></div>
+      <form id="agent-form"><h3>Assistants</h3><input id="agent-name" placeholder="Assistant name" required maxlength="80"><textarea id="agent-instructions" placeholder="Custom instructions" required maxlength="3000"></textarea><button type="submit">Save assistant</button><button type="button" id="agent-clear">Clear</button></form><div id="agent-records"></div>
+      <form id="memory-form"><h3>Memory</h3><label>Scope <select id="memory-scope"><option value="global">Global</option></select></label><textarea id="memory-content" placeholder="Fact or preference" required maxlength="1500"></textarea><button type="submit">Save memory</button><button type="button" id="memory-clear">Clear</button></form><div id="memory-records"></div>
+      <form id="schedule-form"><h3>Scheduled objectives</h3><label>Assistant <select id="schedule-agent" required></select></label><textarea id="schedule-goal" placeholder="Recurring objective" required maxlength="6000"></textarea><label>Interval (minutes) <input id="schedule-min" type="number" min="15" max="10080" value="60" required></label><label><input type="checkbox" id="schedule-web"> Public research</label><label><input type="checkbox" id="schedule-memory"> Saved memory</label><button type="submit">Create schedule</button></form><div id="schedule-records"></div>
+      </details>
     </aside>
     <section class="card work-main">
       <header class="card-heading"><div><h1>Floki workspace</h1><p id="worker-status" role="status">Checking work service…</p></div></header>
@@ -29,12 +37,16 @@
         <p>Ask a question, calculate a result, or create a document, spreadsheet, presentation or code file.</p>
       </div>
       <div id="job-actions" class="work-actions"></div>
-      <section id="source-panel" hidden><h2>Verified sources</h2><div id="source-list"></div></section>
+      <div id="structured-response"></div><section id="source-panel" hidden><h2>Verified sources</h2><div id="source-list"></div></section>
       <form id="work-form">
-        <label for="objective">Your objective</label>
+        <p id="continuation" hidden class="muted"></p><label for="objective">Your objective</label>
         <textarea id="objective" maxlength="6000" rows="4" required placeholder="Create a project roadmap as a Word document…"></textarea>
         <div class="composer-options">
           <label>Reasoning budget <select id="effort"><option value="instant">Instant</option><option value="medium" selected>Medium</option><option value="high">High</option><option value="extra_high">Extra high</option></select></label>
+          <label>Assistant <select id="agent-select"><option value="">Floki</option></select></label>
+          <label>Model <input id="model-select" maxlength="100" placeholder="Automatic (configured)"></label>
+          <label><input type="checkbox" id="allow-memory"> Use saved memory</label>
+          <label><input type="checkbox" id="allow-connector"> Allow configured GitHub read access</label>
           <label><input type="checkbox" id="approve-writes"> Approve each file write</label>
           <label><input type="checkbox" id="new-project"> New source project</label>
           <label><input type="checkbox" id="allow-network"> Allow public web research</label>

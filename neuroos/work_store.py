@@ -41,8 +41,13 @@ class WorkStore:
                 CREATE INDEX IF NOT EXISTS work_events_job ON work_events(job_id, seq);
             """)
             # In-place migration for existing Phase 1/2 local databases.
-            if "network_allowed" not in {row[1] for row in db.execute("PRAGMA table_info(jobs)")}:
-                db.execute("ALTER TABLE jobs ADD COLUMN network_allowed INTEGER NOT NULL DEFAULT 0")
+            db.execute("BEGIN IMMEDIATE")
+            columns={row[1] for row in db.execute("PRAGMA table_info(jobs)")}
+            migrations={"network_allowed":"INTEGER NOT NULL DEFAULT 0","memory_enabled":"INTEGER NOT NULL DEFAULT 0",
+                        "parent_id":"TEXT","agent_id":"TEXT","agent_instructions":"TEXT","schedule_id":"TEXT","requested_model":"TEXT","connector_allowed":"INTEGER NOT NULL DEFAULT 0"}
+            for name,definition in migrations.items():
+                if name not in columns:
+                    db.execute(f"ALTER TABLE jobs ADD COLUMN {name} {definition}")
 
     @contextmanager
     def connect(self):
@@ -64,14 +69,39 @@ class WorkStore:
         job = dict(row)
         job["approve_writes"] = bool(job["approve_writes"])
         job["network_allowed"] = bool(job["network_allowed"])
+        job["memory_enabled"] = bool(job["memory_enabled"])
+        job["connector_allowed"] = bool(job["connector_allowed"])
         job["pending"] = json.loads(job["pending"]) if job["pending"] else None
         return job
 
-    def create(self, goal: str, effort: str = "medium", approve_writes: bool = False, *, repo_path: Path | None = None, new_project: bool = False, network_allowed: bool = False) -> dict:
+    def create(self, goal: str, effort: str = "medium", approve_writes: bool = False, *, repo_path: Path | None = None, new_project: bool = False, network_allowed: bool = False, memory_enabled: bool = False, parent_id: str | None = None, agent_id: str | None = None, requested_model: str | None = None, connector_allowed: bool = False) -> dict:
         if not isinstance(goal, str) or not goal.strip() or len(goal) > 6000:
             raise ValueError("Goal must contain 1–6000 characters")
-        if not isinstance(effort, str) or effort not in EFFORTS or type(approve_writes) is not bool or type(network_allowed) is not bool:
+        if not isinstance(effort, str) or effort not in EFFORTS or type(approve_writes) is not bool or type(network_allowed) is not bool or type(memory_enabled) is not bool or type(connector_allowed) is not bool:
             raise ValueError("Invalid execution settings")
+        if connector_allowed and network_allowed:
+            raise ValueError("GitHub connector and public web access cannot be combined in one objective")
+        if parent_id is not None:
+            parent=self.get(parent_id,events=False)
+            if parent["status"] not in TERMINAL:
+                raise ValueError("Continue only a finished objective")
+            ancestor=parent
+            # Do not send prior connector-derived conversation content to public web tools.
+            while network_allowed and ancestor:
+                if ancestor["connector_allowed"]:
+                    raise ValueError("Start a new conversation before enabling public web after GitHub access")
+                ancestor=self.get(ancestor["parent_id"],events=False) if ancestor["parent_id"] else None
+            if agent_id != parent["agent_id"]:
+                raise ValueError("A conversation must remain within its assistant scope")
+        if requested_model is not None and (not isinstance(requested_model,str) or not 1<=len(requested_model)<=100):
+            raise ValueError("Invalid requested model")
+        instructions=None
+        if agent_id is not None:
+            from .personal import PersonalStore
+            agent=PersonalStore(self).agent(agent_id)
+            if not agent["enabled"]:
+                raise ValueError("Assistant disabled")
+            instructions=agent["instructions"]
         job_id = uuid.uuid4().hex
         timestamp = now()
         repo_dir = self.root / "repositories" / job_id
@@ -89,9 +119,11 @@ class WorkStore:
                 db.execute("BEGIN IMMEDIATE")
                 if db.execute("SELECT count(*) FROM jobs WHERE status IN ('queued','running','awaiting_approval','cancel_requested')").fetchone()[0] >= 50:
                     raise RuntimeError("Active queue is full")
-                db.execute("""INSERT INTO jobs(id,goal,effort,status,created,updated,approve_writes,network_allowed)
-                              VALUES(?,?,?,'queued',?,?,?,?)""",
-                           (job_id, goal.strip(), effort, timestamp, timestamp, approve_writes, network_allowed))
+                if agent_id is not None and not db.execute("SELECT 1 FROM personal_agents WHERE id=? AND enabled=1",(agent_id,)).fetchone():
+                    raise ValueError("Assistant disabled")
+                db.execute("""INSERT INTO jobs(id,goal,effort,status,created,updated,approve_writes,network_allowed,memory_enabled,parent_id,agent_id,agent_instructions,requested_model,connector_allowed)
+                              VALUES(?,?,?,'queued',?,?,?,?,?,?,?,?,?,?)""",
+                           (job_id, goal.strip(), effort, timestamp, timestamp, approve_writes, network_allowed,memory_enabled,parent_id,agent_id,instructions,requested_model,connector_allowed))
                 self._event(db, job_id, "queued", {"message": "Objective queued for the work service"})
                 if repo_info:
                     self._event(db, job_id, "repository", {"message": "Source workspace prepared" if new_project else "Authorized committed source snapshot imported", **repo_info})
@@ -216,3 +248,16 @@ class WorkStore:
         if directory.resolve() != directory:
             raise ValueError("Invalid research directory")
         return directory
+
+    def conversation(self, job_id: str, limit=6):
+        result=[]
+        job=self.get(job_id,events=False)
+        parent=job["parent_id"]
+        while parent and len(result)<limit:
+            row=self.get(parent,events=False)
+            if row["agent_id"]!=job["agent_id"]:
+                break
+            result.append({"id":row["id"],"goal":row["goal"][:2500],"output":(row["output"] or "")[:6000],
+                           "status":row["status"]})
+            parent=row["parent_id"]
+        return list(reversed(result))

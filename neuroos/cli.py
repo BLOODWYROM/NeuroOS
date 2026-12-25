@@ -85,6 +85,10 @@ def main(argv=None) -> int:
     worker.add_argument("--browser-preview", action="store_true", help="Enable offline HTML screenshot tool in a compatible sandbox image")
     worker.add_argument("--research", action="store_true", help="Enable opt-in public HTTPS research; optional NEUROOS_BRAVE_API_KEY")
     worker.add_argument("--live-browser-image", help="Trusted locally installed immutable Playwright/Chromium Docker image ID")
+    worker.add_argument("--allow-model", action="append", default=[], help="Additional installed local model permitted for explicit selection")
+    worker.add_argument("--embedding-model", help="Optional installed Ollama embedding model for hybrid memory search")
+    worker.add_argument("--github-repo", help="Allow read-only connector for exactly owner/repository")
+    worker.add_argument("--github-commit", help="Immutable 40-character Git commit for connector")
     for effort in ("instant", "medium", "high", "extra-high"):
         worker.add_argument(f"--{effort}-model", help="Optional installed model override")
     try:
@@ -107,8 +111,14 @@ def main(argv=None) -> int:
             browser = DockerConfig(args.live_browser_image,args.docker_socket) if args.live_browser_image else None
             if browser:
                 DockerSandbox(browser).preflight()
-            serve_worker(WorkStore(args.work_dir), OllamaGateway(args.model, overrides, args.port), sandbox,
-                         research_enabled=args.research, search_key=os.environ.get("NEUROOS_BRAVE_API_KEY"),browser_config=browser)
+            from .personal import EmbeddingGateway
+            from .connectors import GitHubReader
+            if bool(args.github_repo)!=bool(args.github_commit):
+                raise ValueError("Configure both --github-repo and --github-commit")
+            connector=GitHubReader(args.github_repo,args.github_commit,os.environ.get("NEUROOS_GITHUB_TOKEN")) if args.github_repo else None
+            embedding=EmbeddingGateway(args.embedding_model,args.port) if args.embedding_model else None
+            serve_worker(WorkStore(args.work_dir), OllamaGateway(args.model, overrides, args.port,args.allow_model), sandbox,
+                         research_enabled=args.research, search_key=os.environ.get("NEUROOS_BRAVE_API_KEY"),browser_config=browser,embedding=embedding,connector=connector)
             return 0
         from .server import serve
         serve(args.port, args.memory, open_browser=not args.no_browser, work_dir=args.work_dir, repo_path=args.repo)

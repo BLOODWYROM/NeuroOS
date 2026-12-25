@@ -49,15 +49,15 @@ imply scale, semantic accuracy, or live model validation.
 |---|---|---|---|
 | Model gateway and intent | One local desktop planner | Local model selects direct answer, tool loop, or blocker; configured model by effort; four round budgets | Provider gateway, streaming tokens, automatic capability/cost router, vision for work, real model quality evaluations |
 | Agent execution | Single visual action loop | Durable queue, model-driven tool rounds, parallel independent reads, serial writes, receipts, replanning, cancellation, exact-write approval, explicit crash recovery | General dependency DAG, time/cost quotas across tasks, stronger semantic verification, distributed leases |
-| Unified experience | Desktop demo | Shared Work and Desktop Lab UI, objective history, search, model name, reasoning-budget selector, progress and artifact panel | True multi-turn chat/context, projects, attachments, voice, light theme, streaming and responsive browser QA |
-| Computer use | Virtual desktop + opt-in local macOS | Existing guarded local CLI retained; Phase 2 offline HTML screenshot adapter (infrastructure-gated) | Isolated browser/computer per session, Playwright/CDP, DOM vision, live takeover, safe uploads, downloads and remote desktop |
+| Unified experience | Desktop demo | Shared Work and Desktop Lab UI, objective history, search, model name, reasoning-budget selector, progress and artifact panel | Phase 4 adds bounded parent-thread context, SSE progress and configured model selection; remaining projects, attachments, voice, light theme, token streaming and responsive browser QA |
+| Computer use | Virtual desktop + opt-in local macOS | Existing guarded local CLI retained; Phase 2 offline HTML screenshot adapter (infrastructure-gated) | Phase 3 adds opt-in isolated browser/DOM/screenshot relay; live Docker QA, direct takeover, authenticated session, safe uploads/downloads and remote desktop remain |
 | Research | Absent | Phase 3: public HTTPS reader with pinned-DNS/redirect checks, Wikipedia and optional Brave discovery, preserved source text/hash/URL, exact quote citation verification | Live provider validation, PDF/document parsing, semantic fact checking, research quality evaluations |
 | Artifacts | Virtual note only | Real text/Markdown/CSV/JSON/code/HTML, PDF/DOCX/PPTX/XLSX; immutable job-local files, read-back hashes, text preview and downloads | Image generation, ZIP, rich format previews, editors, revisions, complex layout/Unicode PDF, dashboards, attachment input |
 | Software engineering | Absent | Phase 2: authorized committed Git snapshot, new project, SHA-guarded source reads/edits, patch/ZIP export, approval-gated offline Docker command adapter | Live OCI validation, project dependencies, branch/PR connector, deployment, stronger VM isolation and egress |
-| Memory | Local aggregate audit | Separate durable objective/receipt history, bounded recent observation context | Consent/erase/export, multi-turn semantic/project/user memory, embeddings, hybrid retrieval and tenant isolation |
-| Personal agents | Absent | Worker persists queued/approval jobs across interruptions; separate process runs without tab | Recurring cron/event triggers, personal agent configuration, notifications and durable distributed workers |
-| Connectors / skills | Absent | Tool registry exposes typed schema and rejects unknown calls | OAuth, vault, scoped connector adapters/MCP, skills registry, revocation |
-| Generative UI | Static dashboard | Structured activity, status, approval and artifact components driven by API | Validated general component schemas and renderer, charts, maps, forms, application previews |
+| Memory | Local aggregate audit | Separate durable objective/receipt history, bounded recent observation context | Phase 5 adds editable scoped opt-in memory, optional real embeddings and hybrid retrieval; export, full erasure, automatic extraction, project memory and tenant isolation remain |
+| Personal agents | Absent | Worker persists queued/approval jobs across interruptions; separate process runs without tab | Phase 6 adds persistent assistants and durable interval scheduler; event triggers, notifications and distributed workers remain |
+| Connectors / skills | Absent | Tool registry exposes typed schema and rejects unknown calls | Phase 5 adds read-only commit-pinned GitHub adapter; OAuth, vault, other connectors, MCP and skills registry remain |
+| Generative UI | Static dashboard | Structured activity, status, approval and artifact components driven by API | Phase 4 adds strictly validated table and bar chart components; maps, forms and application previews remain |
 | Security | Loopback Host/Origin/token checks; live approval | Work API token required for private reads/downloads and mutations; flat file namespace, no overwrite/shell/network/HTML execution, receipt hashes, exact approval ID, budgets | Authentication/RBAC, TLS, encryption at rest, robust sandbox isolation, model prompt-injection red teaming, rate limits, cost accounting |
 | Observability | Local audit | Durable work events with actual tool success/error and validation results | Measures, tracing, alerts, privacy/deletion controls, external monitoring |
 
@@ -93,8 +93,7 @@ imply scale, semantic accuracy, or live model validation.
    reopening where applicable. It does not independently establish that model prose,
    a report's factual claims, or the overall objective are correct.
 10. Job count, round count, and artifact sizes are bounded; older jobs are retained
-    without global disk quota/retention policy. The dashboard polls state, not streaming.
-    External content is not fetched and code is not run.
+    without global disk quota/retention policy. The dashboard now streams persisted events with polling fallback. Public content and sandbox execution are opt-in and infrastructure-gated.
 
 ## Prioritized implementation phases and gates
 
@@ -158,3 +157,13 @@ fabricated. The optional isolated live browser relay, DOM action/approval
 protocol, screenshots and session recovery require a compatible trusted Docker
 image and live host validation. No account login, form submission, external
 mutations or continuous video stream is enabled.
+
+## Phase 4–6 implementation record
+
+See [personal workspace](personal-workspace.md). Phase 4 implements bounded
+conversation, configured explicit model routing, SSE activity and validated
+tables/bar charts. Phase 5 implements opt-in global/assistant memory with
+optional local embeddings and a read-only commit-pinned GitHub connector.
+Phase 6 implements reusable persistent assistants and atomic recurring interval
+jobs in the independent worker. Tests cover these paths; production gates
+above remain open. None of these changes imply full commercial feature parity.

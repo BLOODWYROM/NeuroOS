@@ -4,12 +4,14 @@ import io
 import json
 import secrets
 import threading
+import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit, unquote
+from urllib.parse import urlsplit, unquote, parse_qs
 import re
-from .work_store import WorkStore
+from .work_store import WorkStore, TERMINAL
+from .personal import PersonalStore
 from .repository import Repository
 from .work_tools import Workspace
 
@@ -69,6 +71,8 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_p
     controller = Controller(memory_path)
     token = secrets.token_urlsafe(32)
     work = WorkStore(work_dir) if work_dir is not None else None
+    personal = PersonalStore(work) if work else None
+    stream_slots=threading.BoundedSemaphore(8)
     repository = Path(repo_path).expanduser().resolve(strict=True) if repo_path else None
     snapshot_lock = threading.Lock()
 
@@ -107,8 +111,8 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_p
             if path == "/":
                 data = (WEB / "index.html").read_text().replace("__SESSION_TOKEN__", token)
                 return self.send(data.encode(), content_type="text/html; charset=utf-8")
-            if path in ("/style.css", "/app.js", "/work.js", "/work.css"):
-                types = {"/style.css": "text/css", "/app.js": "text/javascript", "/work.js": "text/javascript", "/work.css": "text/css"}
+            if path in ("/style.css", "/app.js", "/work.js", "/work.css", "/personal.js"):
+                types = {"/style.css": "text/css", "/app.js": "text/javascript", "/work.js": "text/javascript", "/work.css": "text/css", "/personal.js":"text/javascript"}
                 return self.send((WEB / path[1:]).read_bytes(), content_type=types[path])
             if path.startswith("/api/work/"):
                 if not secrets.compare_digest(self.headers.get("X-NeuroOS-Token", ""), token):
@@ -116,6 +120,43 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_p
                 if work is None:
                     return self.json_response({"error": "Work service not configured"}, 503)
                 try:
+                    if path == "/api/work/personal":
+                        return self.json_response(personal.list())
+                    stream=re.fullmatch(r"/api/work/jobs/([0-9a-f]{32})/events",path)
+                    if stream:
+                        job_id=stream[1]
+                        work.get(job_id,events=False)
+                        since=int(parse_qs(urlsplit(self.path).query).get("since",["0"])[0])
+                        if since<0:
+                            raise ValueError("Invalid event cursor")
+                        if not stream_slots.acquire(blocking=False):
+                            return self.json_response({"error":"Stream limit reached"},429)
+                        try:
+                            self.send_response(200)
+                            self.send_header("Content-Type","text/event-stream")
+                            self.send_header("Cache-Control","no-store")
+                            self.send_header("X-Content-Type-Options","nosniff")
+                            self.send_header("Connection","close")
+                            self.end_headers()
+                            self.close_connection=True
+                            self.connection.settimeout(5)
+                            until=time.monotonic()+20
+                            while time.monotonic()<until:
+                                job=work.get(job_id)
+                                for ev in job["events"]:
+                                    if ev["seq"]>since:
+                                        # No private model reasoning or credentials are streamed.
+                                        self.wfile.write(("id: "+str(ev["seq"])+"\ndata: "+json.dumps(ev,ensure_ascii=True)+"\n\n").encode())
+                                        since=ev["seq"]
+                                self.wfile.flush()
+                                if job["status"] in TERMINAL:
+                                    break
+                                time.sleep(.5)
+                        except OSError:
+                            pass
+                        finally:
+                            stream_slots.release()
+                        return
                     if path == "/api/work/jobs":
                         online = False
                         try:
@@ -138,6 +179,7 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_p
                             filename = unquote(filename)
                             return self.send(ws.read(filename), content_type="application/octet-stream", filename=filename)
                         job["artifacts"] = ws.list()
+                        job["conversation"] = work.conversation(job_id)
                         repo_dir = work.repository_dir(job_id)
                         job["repository"] = Repository(repo_dir).summary() if repo_dir else None
                         return self.json_response(job)
@@ -170,10 +212,31 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_p
                 if path.startswith("/api/work/"):
                     if work is None:
                         return self.json_response({"error": "Work service not configured"}, 503)
+                    if path == "/api/work/agents" and set(data)<= {"name","instructions","agent_id"} and {"name","instructions"}<=set(data):
+                        return self.json_response(personal.save_agent(**data))
+                    if path == "/api/work/memory" and set(data)<= {"scope","content","memory_id"} and {"scope","content"}<=set(data):
+                        return self.json_response(personal.save_memory(**data))
+                    if path == "/api/work/schedules" and set(data)<= {"agent_id","goal","effort","interval_seconds","network_allowed","memory_enabled"} and {"agent_id","goal","effort","interval_seconds"}<=set(data):
+                        return self.json_response(personal.create_schedule(**data),201)
+                    personal_action=re.fullmatch(r"/api/work/(agents|memory|schedules)/([0-9a-f]{32})/(disable|delete|toggle)",path)
+                    if personal_action:
+                        category,record,command=personal_action.groups()
+                        if (category,command)==("agents","disable") and not data:
+                            personal.disable_agent(record)
+                        elif (category,command)==("memory","delete") and not data:
+                            personal.delete_memory(record)
+                        elif (category,command)==("schedules","delete") and not data:
+                            personal.delete_schedule(record)
+                        elif (category,command)==("schedules","toggle") and set(data)=={"enabled"}:
+                            personal.set_schedule(record,data["enabled"])
+                        else:
+                            raise ValueError("Invalid personal action")
+                        return self.json_response({"ok":True})
                     if path == "/api/work/jobs":
                         include_repo = data.pop("include_repository", False)
                         new_project = data.pop("new_project", False)
                         network_allowed = data.pop("network_allowed", False)
+                        extras={key:data.pop(key) for key in ("parent_id","agent_id","requested_model","memory_enabled","connector_allowed") if key in data}
                         if set(data) != {"goal", "effort", "approve_writes"} or type(include_repo) is not bool or type(new_project) is not bool or (include_repo and new_project) or type(network_allowed) is not bool:
                             raise ValueError("Goal, effort and approval preference required")
                         if include_repo and repository is None:
@@ -182,11 +245,11 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_p
                             if not snapshot_lock.acquire(blocking=False):
                                 raise RuntimeError("A repository snapshot is already being imported")
                             try:
-                                job = work.create(**data, repo_path=repository, network_allowed=network_allowed)
+                                job = work.create(**data, repo_path=repository, network_allowed=network_allowed,**extras)
                             finally:
                                 snapshot_lock.release()
                         else:
-                            job = work.create(**data, new_project=new_project, network_allowed=network_allowed)
+                            job = work.create(**data, new_project=new_project, network_allowed=network_allowed,**extras)
                         return self.json_response(job, 201)
                     match = re.fullmatch(r"/api/work/jobs/([0-9a-f]{32})/(cancel|approve|resume)", path)
                     if not match:

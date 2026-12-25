@@ -103,3 +103,16 @@ python -m neuroos.benchmark --repetitions 10
 
 See the [architecture audit, parity matrix and phased roadmap](docs/autonomous-roadmap.md)
 and [baseline evaluation](docs/evaluation.md).
+
+
+### Floki personal workspace
+
+The Work interface now supports conversational follow-ups, per-objective
+configured model selection, live SSE activity, validated response tables/charts,
+persistent assistants, opt-in editable scoped memory, optional local hybrid
+embeddings, and durable recurring objectives. A separately configured
+commit-pinned read-only GitHub connector is available with explicit per-task
+authorization. See [setup, permissions and limits](docs/personal-workspace.md).
+The independent worker must be running. External infrastructure and actual
+model/browser/provider validation remain required; do not expose the local
+dashboard publicly.
