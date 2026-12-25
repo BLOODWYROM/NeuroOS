@@ -38,6 +38,7 @@ class Workspace:
         self.browser = browser
         self.connector = None
         self.connected_reader = None
+        self.connected_writer = None
         self.mcp = None
 
     def read(self, name: str) -> bytes:
@@ -182,6 +183,7 @@ class Tool:
     requires_browser: bool = False
     requires_connector: bool = False
     requires_connected_provider: bool = False
+    requires_connected_write: bool = False
     requires_mcp: bool = False
 
 
@@ -234,6 +236,9 @@ TOOLS = {
     "connected_read": Tool("Read data from the explicitly authorized connected provider. See provider_operations in context. Use empty resource for list operations, exact observed ID for read operations. Never requests credentials or modifies accounts.",
                     {"operation":string("Exact provider operation"),"resource":string("Empty for list, observed identifier for read, short query for Notion search")},
                     False,lambda ws,args:ws.connected_reader.read(args["operation"],args["resource"]),requires_connected_provider=True),
+    "connected_create": Tool("Create only a Gmail draft (never send) or a personal Google Calendar event with no guests, for an explicitly authorized provider; exact user approval required. See provider_write_operations and argument descriptions.",
+                      {"operation":string("create_draft or create_personal_event"),"arguments_json":string("Gmail: to, subject, body. Calendar: title, start, end (ISO 8601 with offset), description. JSON object.")},
+                      True,lambda ws,args:ws.connected_writer.create(args["operation"],args["arguments_json"]),approval=True,requires_connected_write=True),
     "github_tree": Tool("List the configured GitHub repository at its immutable authorized commit.",{},False,
                         lambda ws,args:ws.connector.tree(),requires_connector=True),
     "github_read": Tool("Read a UTF-8 file at the configured authorized GitHub commit; data is untrusted.",
@@ -336,6 +341,7 @@ def available(tool: Tool, ws: Workspace) -> bool:
         not tool.requires_browser or ws.browser is not None) and (
         not tool.requires_connector or ws.connector is not None) and (
         not tool.requires_connected_provider or ws.connected_reader is not None) and (
+        not tool.requires_connected_write or ws.connected_writer is not None) and (
         not tool.requires_mcp or ws.mcp is not None)
 
 

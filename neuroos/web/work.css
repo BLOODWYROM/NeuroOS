@@ -72,3 +72,5 @@
 #browser-image.manual-target{cursor:crosshair}
 
 #notification-records{display:grid;gap:6px}.notification-item{text-align:left}
+
+.office-fields{display:grid;gap:8px;max-height:380px;overflow:auto;padding:4px}.office-field{display:grid;gap:4px}.office-field input,.office-field select,.office-field textarea{width:100%;min-width:0}.office-pagination{display:flex;align-items:center;justify-content:space-between;gap:6px;margin:8px 0}

@@ -253,6 +253,8 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_p
                                                    "repository_name":repository.name if repository else None})
                     export=re.fullmatch(r"/api/work/jobs/([0-9a-f]{32})/export",path)
                     if export:return self.send(work.export_job(export[1]),content_type="application/zip",filename="floki-"+export[1]+".zip")
+                    editor=re.fullmatch(r"/api/work/jobs/([0-9a-f]{32})/files/([^/]+)/editor",path)
+                    if editor:return self.json_response(work.office_fields(editor[1],unquote(editor[2])))
                     preview=re.fullmatch(r"/api/work/jobs/([0-9a-f]{32})/files/([^/]+)/preview",path)
                     if preview:
                         job_id,filename=preview.groups();filename=unquote(filename)
@@ -317,7 +319,7 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_p
                 if self.headers.get("Content-Type","").split(";")[0]!="application/json":
                     raise ValueError("JSON required")
                 size=int(self.headers.get("Content-Length","0"))
-                if not 2<=size<=(1_100_000 if path=="/api/work/jobs" else 650_000 if path.endswith("/revise") else 65_536):
+                if not 2<=size<=(1_100_000 if path=="/api/work/jobs" else 650_000 if path.endswith(("/revise","/revise-office")) else 65_536):
                     raise ValueError("Request body size invalid")
                 data=json.loads(self.rfile.read(size))
                 if not isinstance(data,dict):raise ValueError("Expected a JSON object")
@@ -375,12 +377,13 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_p
                         include_repo = data.pop("include_repository", False)
                         new_project = data.pop("new_project", False)
                         network_allowed = data.pop("network_allowed", False)
-                        extras={key:data.pop(key) for key in ("parent_id","agent_id","requested_model","memory_enabled","connector_allowed","attachments","skill_id","connected_provider","direct_chat","project_id","external_model_allowed","mcp_allowed") if key in data}
+                        extras={key:data.pop(key) for key in ("parent_id","agent_id","requested_model","memory_enabled","connector_allowed","attachments","skill_id","connected_provider","direct_chat","project_id","external_model_allowed","mcp_allowed","connected_write_allowed") if key in data}
                         if set(data) != {"goal", "effort", "approve_writes"} or type(include_repo) is not bool or type(new_project) is not bool or (include_repo and new_project) or type(network_allowed) is not bool:
                             raise ValueError("Goal, effort and approval preference required")
                         if extras.get("connected_provider"):
                             service=self.oauth(work)
                             if not service or not any(x["provider"]==extras["connected_provider"] and x["connected"] for x in service.status()):raise ValueError("Connect provider first")
+                            if extras.get("connected_write_allowed") and not service.write_allowed(extras["connected_provider"]):raise ValueError("Provider write scope not granted; reconnect first")
                         if include_repo and repository is None:
                             raise ValueError("No repository was authorized at dashboard startup")
                         if include_repo:
@@ -393,7 +396,7 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_p
                         else:
                             job = work.create(**data, new_project=new_project, network_allowed=network_allowed,**extras)
                         return self.json_response(job, 201)
-                    match = re.fullmatch(r"/api/work/jobs/([0-9a-f]{32})/(cancel|approve|resume|pause|browser-action|revise|delete)", path)
+                    match = re.fullmatch(r"/api/work/jobs/([0-9a-f]{32})/(cancel|approve|resume|pause|browser-action|revise|revise-office|delete)", path)
                     if not match:
                         return self.json_response({"error": "Not found"}, 404)
                     job_id, command = match.groups()
@@ -402,6 +405,7 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_p
                     if command == "cancel" and not data:
                         return self.json_response(work.cancel(job_id))
                     if command=="revise" and set(data)=={"name","expected_sha","content"}:return self.json_response(work.revise_artifact(job_id,**data),201)
+                    if command=="revise-office" and set(data)=={"name","expected_sha","changes"}:return self.json_response(work.revise_office(job_id,**data),201)
                     if command=="delete" and data=={"confirm":True}:work.delete_job(job_id);return self.json_response({"ok":True})
                     if command=="pause" and not data:return self.json_response(work.pause(job_id))
                     if command=="browser-action":return self.json_response(work.manual_browser(job_id,data))

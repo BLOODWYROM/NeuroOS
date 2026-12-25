@@ -57,7 +57,7 @@ class WorkStore:
             db.execute("BEGIN IMMEDIATE")
             columns={row[1] for row in db.execute("PRAGMA table_info(jobs)")}
             migrations={"network_allowed":"INTEGER NOT NULL DEFAULT 0","memory_enabled":"INTEGER NOT NULL DEFAULT 0",
-                        "parent_id":"TEXT","agent_id":"TEXT","agent_instructions":"TEXT","schedule_id":"TEXT","requested_model":"TEXT","connector_allowed":"INTEGER NOT NULL DEFAULT 0","skill_id":"TEXT","skill_instructions":"TEXT","connected_provider":"TEXT","direct_chat":"INTEGER NOT NULL DEFAULT 0","project_id":"TEXT","trigger_id":"TEXT","external_model_allowed":"INTEGER NOT NULL DEFAULT 0","mcp_allowed":"INTEGER NOT NULL DEFAULT 0"}
+                        "parent_id":"TEXT","agent_id":"TEXT","agent_instructions":"TEXT","schedule_id":"TEXT","requested_model":"TEXT","connector_allowed":"INTEGER NOT NULL DEFAULT 0","skill_id":"TEXT","skill_instructions":"TEXT","connected_provider":"TEXT","direct_chat":"INTEGER NOT NULL DEFAULT 0","project_id":"TEXT","trigger_id":"TEXT","external_model_allowed":"INTEGER NOT NULL DEFAULT 0","mcp_allowed":"INTEGER NOT NULL DEFAULT 0","connected_write_allowed":"INTEGER NOT NULL DEFAULT 0"}
             for name,definition in migrations.items():
                 if name not in columns:
                     db.execute(f"ALTER TABLE jobs ADD COLUMN {name} {definition}")
@@ -88,10 +88,11 @@ class WorkStore:
         job["direct_chat"]=bool(job["direct_chat"])
         job["external_model_allowed"]=bool(job["external_model_allowed"])
         job["mcp_allowed"]=bool(job["mcp_allowed"])
+        job["connected_write_allowed"]=bool(job["connected_write_allowed"])
         job["pending"] = json.loads(job["pending"]) if job["pending"] else None
         return job
 
-    def create(self, goal: str, effort: str = "medium", approve_writes: bool = False, *, repo_path: Path | None = None, new_project: bool = False, network_allowed: bool = False, memory_enabled: bool = False, parent_id: str | None = None, agent_id: str | None = None, requested_model: str | None = None, connector_allowed: bool = False, attachments=None, skill_id=None, connected_provider=None, direct_chat=False, project_id=None, external_model_allowed=False, mcp_allowed=False) -> dict:
+    def create(self, goal: str, effort: str = "medium", approve_writes: bool = False, *, repo_path: Path | None = None, new_project: bool = False, network_allowed: bool = False, memory_enabled: bool = False, parent_id: str | None = None, agent_id: str | None = None, requested_model: str | None = None, connector_allowed: bool = False, attachments=None, skill_id=None, connected_provider=None, direct_chat=False, project_id=None, external_model_allowed=False, mcp_allowed=False, connected_write_allowed=False) -> dict:
         if not isinstance(goal, str) or not goal.strip() or len(goal) > 6000:
             raise ValueError("Goal must contain 1–6000 characters")
         if effort=="auto":
@@ -112,6 +113,8 @@ class WorkStore:
             from .oauth import PROVIDERS
             if not isinstance(connected_provider,str) or connected_provider not in PROVIDERS or network_allowed or connector_allowed:
                 raise ValueError("Choose exactly one connected provider without public web or GitHub")
+        if type(connected_write_allowed) is not bool or (connected_write_allowed and (connected_provider not in ("gmail","calendar") or agent_id or skill_id or memory_enabled)):
+            raise ValueError("Connector writes require explicit personal authorization without remembered or assistant instructions")
         if input_records and (network_allowed or connector_allowed or connected_provider):
             raise ValueError("Attachments are local-only; use a separate objective for network access")
         if connector_allowed and network_allowed:
@@ -174,9 +177,9 @@ class WorkStore:
                 if project_id is not None and not db.execute("SELECT 1 FROM projects WHERE id=?",(project_id,)).fetchone():raise ValueError("Project not found")
                 if agent_id is not None and not db.execute("SELECT 1 FROM personal_agents WHERE id=? AND enabled=1",(agent_id,)).fetchone():
                     raise ValueError("Assistant disabled")
-                db.execute("""INSERT INTO jobs(id,goal,effort,status,created,updated,approve_writes,network_allowed,memory_enabled,parent_id,agent_id,agent_instructions,requested_model,connector_allowed,skill_id,skill_instructions,connected_provider,direct_chat,project_id,external_model_allowed,mcp_allowed)
-                              VALUES(?,?,?,'queued',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                           (job_id, goal.strip(), effort, timestamp, timestamp, approve_writes, network_allowed,memory_enabled,parent_id,agent_id,instructions,requested_model,connector_allowed,skill_id,skill_instructions,connected_provider,direct_chat,project_id,external_model_allowed,mcp_allowed))
+                db.execute("""INSERT INTO jobs(id,goal,effort,status,created,updated,approve_writes,network_allowed,memory_enabled,parent_id,agent_id,agent_instructions,requested_model,connector_allowed,skill_id,skill_instructions,connected_provider,direct_chat,project_id,external_model_allowed,mcp_allowed,connected_write_allowed)
+                              VALUES(?,?,?,'queued',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                           (job_id, goal.strip(), effort, timestamp, timestamp, approve_writes, network_allowed,memory_enabled,parent_id,agent_id,instructions,requested_model,connector_allowed,skill_id,skill_instructions,connected_provider,direct_chat,project_id,external_model_allowed,mcp_allowed,connected_write_allowed))
                 for name,kind,content,sha in input_records:
                     db.execute("INSERT INTO work_inputs VALUES(?,?,?,?,?)",(job_id,name,kind,content,sha))
                 self._event(db, job_id, "queued", {"message": "Objective queued for the work service"})
@@ -358,6 +361,41 @@ class WorkStore:
             result=text_artifact(ws,{"name":new,"content":content})
             self._event(db,job_id,"artifact_revision",{"message":"User saved immutable artifact revision","parent":name,"parent_sha256":expected_sha,**result})
             return result["artifact"]
+
+    def office_fields(self,job_id,name):
+        from .office_edit import inspect_artifact
+        from .work_tools import Workspace,name_check
+        name=name_check(name)
+        job=self.get(job_id,events=False)
+        if job["status"] not in TERMINAL:
+            raise ValueError("Finish or cancel the objective before editing")
+        ws=Workspace(self.artifact_dir(job_id))
+        raw=ws.read(name)
+        import hashlib
+        return {"name":name,"sha256":hashlib.sha256(raw).hexdigest(),**inspect_artifact(raw,Path(name).suffix.lower())}
+
+    def revise_office(self,job_id,name,expected_sha,changes):
+        from .office_edit import edit_artifact
+        from .work_tools import Workspace,name_check
+        import hashlib
+        name=name_check(name)
+        job=self.get(job_id,events=False)
+        if job["status"] not in TERMINAL:raise ValueError("Finish or cancel the objective before editing")
+        ws=Workspace(self.artifact_dir(job_id))
+        raw=ws.read(name)
+        if hashlib.sha256(raw).hexdigest()!=expected_sha:raise ValueError("Original revision changed; reload")
+        # Parse and verify the new binary outside the SQLite write transaction.
+        path=Path(name)
+        edited=edit_artifact(raw,path.suffix.lower(),changes)
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row=db.execute("SELECT status FROM jobs WHERE id=?",(job_id,)).fetchone()
+            if not row or row["status"] not in TERMINAL:raise ValueError("Objective state changed")
+            if ws.info(name)["sha256"]!=expected_sha:raise ValueError("Original revision changed; reload")
+            new=path.stem[:70]+"-rev-"+uuid.uuid4().hex[:10]+path.suffix
+            result=ws.create(new,edited)
+            self._event(db,job_id,"artifact_revision",{"message":"User saved verified Office revision","parent":name,"parent_sha256":expected_sha,"artifact":result})
+            return result
 
     def delete_job(self,job_id):
         self.get(job_id,events=False)

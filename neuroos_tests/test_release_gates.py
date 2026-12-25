@@ -39,6 +39,18 @@ class ReleaseGates(unittest.TestCase):
                     expect(page.locator("#notification-records")).to_contain_text("Cancelled")
                     page.get_by_role("button",name="Mark all read").click()
                     expect(page.locator("#notifications-title")).to_have_text("Notifications")
+                    from neuroos.work_documents import make_document
+                    store=WorkStore(root);job=store.list()[0]
+                    Workspace(store.artifact_dir(job["id"])).create("report.docx",make_document(".docx","Original title",[{"heading":"Heading","text":"Body"}]))
+                    expect(page.locator("#work-artifacts")).to_contain_text("report.docx")
+                    page.locator("#work-artifacts").get_by_role("button",name="Preview").click()
+                    page.get_by_role("button",name="Edit Office revision").click()
+                    first=page.locator("#artifact-editor textarea").first
+                    expect(first).to_have_value("Original title")
+                    first.fill("Revised from browser")
+                    page.get_by_role("button",name="Save 1 changed field(s)").click()
+                    expect(page.locator("#artifact-editor")).to_contain_text("Saved report-rev-")
+                    expect(page.locator("#work-artifacts")).to_contain_text("report-rev-")
                     page.locator("#theme-toggle").click()
                     expect(page.locator("html")).to_have_attribute("data-theme","light")
                     page.set_viewport_size({"width":390,"height":844})

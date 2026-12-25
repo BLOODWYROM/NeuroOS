@@ -65,7 +65,17 @@
   }
   async function getFile(id, file, preview) {
     $("artifact-editor").replaceChildren();
-    if(preview&&/\.(pdf|docx|xlsx|pptx)$/i.test(file.name)){const result=await request("jobs/"+id+"/files/"+encodeURIComponent(file.name)+"/preview");if(selected!==id)return;$("file-image").hidden=true;$("file-text").hidden=false;$("file-text").textContent=result.text;$("file-preview").hidden=false;return;}
+    if(preview&&/\.(pdf|docx|xlsx|pptx)$/i.test(file.name)){
+      const result=await request("jobs/"+id+"/files/"+encodeURIComponent(file.name)+"/preview");
+      if(selected!==id)return;
+      $("file-image").hidden=true;$("file-text").hidden=false;$("file-text").textContent=result.text;$("file-preview").hidden=false;
+      if(!/\.pdf$/i.test(file.name)&&!active.has(jobs.find(j=>j.id===id)?.status)){
+        const edit=node("button","Edit Office revision");
+        edit.onclick=()=>officeEditor(id,file).catch(e=>error(e.message));
+        $("artifact-editor").append(edit);
+      }
+      return;
+    }
     const response = await fetch("/api/work/jobs/"+id+"/files/"+encodeURIComponent(file.name), {headers:{"X-NeuroOS-Token":token}});
     if (!response.ok) throw Error("Artifact is unavailable");
     const blob = await response.blob();
@@ -91,6 +101,70 @@
       const a = document.createElement("a");a.href=url;a.download=file.name;a.click();
       setTimeout(()=>URL.revokeObjectURL(url),1000);
     }
+  }
+  async function officeEditor(id,file){
+    const data=await request("jobs/"+id+"/files/"+encodeURIComponent(file.name)+"/editor");
+    if(selected!==id)return;
+    const container=$("artifact-editor"),changes=new Map(),invalid=new Set(),limit=data.format===".xlsx"?24:8;
+    const heading=node("h3","Edit "+file.name),message=node("p","Edits save a verified new revision. Original remains unchanged.","muted");
+    const groups=[...new Set(data.fields.map(f=>f.group))],group=node("select");
+    for(const label of groups){const option=node("option",label);option.value=label;group.append(option);}
+    const items=node("div",undefined,"office-fields"),footer=node("div",undefined,"office-pagination");
+    let page=0;
+    const save=node("button","Save Office revision");save.disabled=true;
+    function record(field,value){
+      if(Object.is(value,field.value))changes.delete(field.id);else changes.set(field.id,value);
+      invalid.delete(field.id);save.disabled=changes.size===0||changes.size>100||invalid.size>0;
+      save.textContent=changes.size?"Save "+changes.size+" changed field(s)":"Save Office revision";
+    }
+    function render(){
+      const fields=data.fields.filter(f=>f.group===group.value),total=Math.max(1,Math.ceil(fields.length/limit));
+      page=Math.max(0,Math.min(page,total-1));items.replaceChildren();invalid.clear();save.disabled=changes.size===0||changes.size>100;
+      for(const field of fields.slice(page*limit,(page+1)*limit)){
+        const row=node("label",field.label,"office-field"),value=changes.has(field.id)?changes.get(field.id):field.value;
+        if(data.format!==".xlsx"){
+          const area=node("textarea");area.rows=3;area.maxLength=6000;area.value=value||"";
+          area.addEventListener("input",()=>record(field,area.value));row.append(area);
+        }else{
+          const type=node("select"),input=node("input");
+          for(const name of ["Text","Number","Boolean","Blank"]){const o=node("option",name);o.value=name;type.append(o);}
+          type.value=value===null?"Blank":typeof value==="number"?"Number":typeof value==="boolean"?"Boolean":"Text";
+          input.value=value===null?"":String(value);input.maxLength=2000;input.disabled=type.value==="Blank";
+          const apply=()=>{
+            input.disabled=type.value==="Blank";
+            if(type.value==="Blank")record(field,null);
+            else if(type.value==="Number"){
+              const n=Number(input.value);
+              if(!input.value.trim()||!Number.isFinite(n)||Math.abs(n)>1e15){input.setCustomValidity("Enter a finite number (±10^15)");invalid.add(field.id);save.disabled=true;input.reportValidity();return;}
+              record(field,n);
+            }else if(type.value==="Boolean"){
+              if(!["true","false"].includes(input.value.toLowerCase())){input.setCustomValidity("Enter true or false");invalid.add(field.id);save.disabled=true;input.reportValidity();return;}
+              record(field,input.value.toLowerCase()==="true");
+            }else record(field,input.value===""?null:input.value);
+            input.setCustomValidity("");
+          };
+          type.addEventListener("change",apply);input.addEventListener("change",apply);row.append(type,input);
+        }
+        items.append(row);
+      }
+      const previous=node("button","Previous"),next=node("button","Next");
+      previous.disabled=page===0;next.disabled=page+1===total;
+      previous.onclick=()=>{page--;render();};next.onclick=()=>{page++;render();};
+      footer.replaceChildren(previous,node("span",(page+1)+" / "+total),next);
+    }
+    group.onchange=()=>{page=0;render();};
+    save.onclick=async()=>{
+      if(sending||!changes.size||changes.size>100||invalid.size)return;
+      sending=true;save.disabled=true;
+      try{
+        const result=await request("jobs/"+id+"/revise-office",{name:file.name,expected_sha:data.sha256,changes:[...changes].map(([id,value])=>({id,value}))});
+        if(selected===id){container.replaceChildren(node("p","Saved "+result.name));refresh();}
+      }catch(e){error(e.message);}finally{sending=false;save.disabled=false;}
+    };
+    container.replaceChildren(heading,message);
+    if(data.format!==".xlsx")container.append(node("p","Changed text uses the existing paragraph or shape style; mixed inline formatting may be simplified.","muted"));
+    if(data.truncated)container.append(node("p","Only the bounded editable fields shown are supported.","muted"));
+    container.append(group,items,footer,save);render();
   }
   async function watch(id){
     const controller=new AbortController();stream=controller;
@@ -262,16 +336,16 @@
     try{
       const files=[...$("attachments").files];if(files.length>3||files.reduce((n,f)=>n+f.size,0)>750000)throw Error("Attach up to three files totaling 750 KB");
       const attachments=await Promise.all(files.map(file=>new Promise((resolve,reject)=>{const reader=new FileReader();reader.onerror=()=>reject(Error("Attachment read failed"));reader.onload=()=>resolve({name:file.name,base64:reader.result.split(",")[1]});reader.readAsDataURL(file);})));
-      const j=await request("jobs",{goal:$("objective").value,effort:$("effort").value,approve_writes:$("approve-writes").checked,include_repository:$("include-repo").checked,new_project:$("new-project").checked,network_allowed:$("allow-network").checked,agent_id:$("agent-select").value||null,parent_id:parentId,memory_enabled:$("allow-memory").checked,connector_allowed:$("allow-connector").checked,requested_model:$("model-select").value.trim()||null,skill_id:$("skill-select").value||null,connected_provider:$("connected-select").value||null,direct_chat:$("direct-chat").checked,project_id:$("project-select").value||null,external_model_allowed:$("external-allowed").checked,mcp_allowed:$("allow-mcp").checked,attachments});
+      const j=await request("jobs",{goal:$("objective").value,effort:$("effort").value,approve_writes:$("approve-writes").checked,include_repository:$("include-repo").checked,new_project:$("new-project").checked,network_allowed:$("allow-network").checked,agent_id:$("agent-select").value||null,parent_id:parentId,memory_enabled:$("allow-memory").checked,connector_allowed:$("allow-connector").checked,requested_model:$("model-select").value.trim()||null,skill_id:$("skill-select").value||null,connected_provider:$("connected-select").value||null,connected_write_allowed:!!$("connected-select").value&&$("connected-write").checked,direct_chat:$("direct-chat").checked,project_id:$("project-select").value||null,external_model_allowed:$("external-allowed").checked,mcp_allowed:$("allow-mcp").checked,attachments});
       $("objective").value="";$("attachments").value="";select(j.id);
     }catch(err){error(err.message);}finally{sending=false;$("submit-job").disabled=false;}
   });
   $("model-select").addEventListener("change",()=>{$("external-option").hidden=!$("model-select").value.startsWith("openai:");$("external-allowed").checked=false;});
-  $("allow-mcp").addEventListener("change",()=>{if($("allow-mcp").checked){for(const id of ["direct-chat","allow-network","allow-connector","allow-memory","external-allowed","include-repo"])$(id).checked=false;$("connected-select").value="";}});
-  $("direct-chat").addEventListener("change",()=>{if($("direct-chat").checked){for(const id of ["allow-network","allow-connector","include-repo","new-project","allow-mcp"])$(id).checked=false;$("connected-select").value="";}});
-  $("allow-network").addEventListener("change",()=>{if($("allow-network").checked){$("direct-chat").checked=false;$("allow-connector").checked=false;$("connected-select").value="";}});
-  $("allow-connector").addEventListener("change",()=>{if($("allow-connector").checked){$("direct-chat").checked=false;$("allow-network").checked=false;$("connected-select").value="";}});
-  $("connected-select").addEventListener("change",()=>{if($("connected-select").value){$("direct-chat").checked=false;$("allow-network").checked=false;$("allow-connector").checked=false;}});
+  $("allow-mcp").addEventListener("change",()=>{if($("allow-mcp").checked){for(const id of ["direct-chat","allow-network","allow-connector","allow-memory","external-allowed","include-repo"])$(id).checked=false;$("connected-select").value="";$("connected-write").checked=false;$("connected-write-option").hidden=true;}});
+  $("direct-chat").addEventListener("change",()=>{if($("direct-chat").checked){for(const id of ["allow-network","allow-connector","include-repo","new-project","allow-mcp"])$(id).checked=false;$("connected-select").value="";$("connected-write").checked=false;$("connected-write-option").hidden=true;}});
+  $("allow-network").addEventListener("change",()=>{if($("allow-network").checked){$("direct-chat").checked=false;$("allow-connector").checked=false;$("connected-select").value="";$("connected-write").checked=false;$("connected-write-option").hidden=true;}});
+  $("allow-connector").addEventListener("change",()=>{if($("allow-connector").checked){$("direct-chat").checked=false;$("allow-network").checked=false;$("connected-select").value="";$("connected-write").checked=false;$("connected-write-option").hidden=true;}});
+  $("connected-select").addEventListener("change",()=>{$("connected-write").checked=false;if($("connected-select").value){$("direct-chat").checked=false;$("allow-network").checked=false;$("allow-connector").checked=false;}});
   $("include-repo").addEventListener("change",()=>{if($("include-repo").checked){$("new-project").checked=false;$("direct-chat").checked=false;}});
   $("new-project").addEventListener("change",()=>{if($("new-project").checked){$("include-repo").checked=false;$("direct-chat").checked=false;}});
   $("new-job").addEventListener("click",()=>select(null));

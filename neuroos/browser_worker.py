@@ -66,6 +66,14 @@ def main():
         observation = None
         handles = {}
         current_status = None
+        def navigation_response(response):
+            nonlocal current_status
+            try:
+                if response.request.is_navigation_request() and response.frame==page.main_frame:
+                    current_status=response.status
+            except Exception:
+                pass
+        page.on("response",navigation_response)
         def observe():
             nonlocal observation, handles
             handles = {}
@@ -95,6 +103,18 @@ def main():
             return {"observation_id":observation,"url":page.url,"title":page.title()[:300],
                     "status":current_status,"text":text,"elements":elements,
                     "png":base64.b64encode(png).decode("ascii")}
+
+        def observe_stable():
+            # A click can trigger navigation. Retry only the observation, never
+            # the action itself. The resulting ID belongs to the new DOM.
+            for attempt in range(3):
+                try:
+                    page.wait_for_load_state("domcontentloaded",timeout=4000)
+                    return observe()
+                except Exception as exc:
+                    if attempt==2 or not any(token in str(exc).lower() for token in ("execution context was destroyed","navigation","frame was detached")):
+                        raise
+            raise RuntimeError("Browser observation did not stabilize")
 
         while True:
             cmd = receive()
@@ -152,8 +172,8 @@ def main():
                             raise ValueError("Sensitive or submit input is not permitted")
                         if handle.evaluate("e => !!e.closest('form')"):
                             raise ValueError("Form submission is not supported")
-                        if point is None:handle.click(timeout=4000, no_wait_after=True)
-                        else:handle.click(position=point,timeout=4000,no_wait_after=True)
+                        if point is None:handle.click(timeout=4000)
+                        else:handle.click(position=point,timeout=4000)
                     else:
                         if current["tag"] not in ("input","textarea") or current["type"].lower() not in ("","text","search"):
                             raise ValueError("Only nonsensitive text/search inputs are supported")
@@ -164,7 +184,7 @@ def main():
                     page.mouse.wheel(0,args["pixels"])
                 elif action != "observe":
                     raise ValueError("Unknown browser action")
-                send({"kind":"result","ok":True,"observation":observe()})
+                send({"kind":"result","ok":True,"observation":observe_stable()})
             except Exception as exc:
                 observation = None
                 handles = {}

@@ -2,7 +2,8 @@
 
 Authorization is interactive; no credentials come from a model/tool argument.
 Only configured apps and exact operation names are exposed. Provider responses
-remain untrusted data. No arbitrary HTTP, sends, updates, or file downloads.
+remain untrusted data. Optional separately consented draft and personal-calendar
+creation are exact-approval operations. No arbitrary HTTP, sends or deletions.
 """
 from __future__ import annotations
 import base64
@@ -47,8 +48,12 @@ OPERATIONS={
     "notion":{"search_pages","read_page"},
 }
 
+WRITE_SCOPES={"gmail":"https://www.googleapis.com/auth/gmail.compose",
+              "calendar":"https://www.googleapis.com/auth/calendar.events.owned"}
+WRITE_OPERATIONS={"gmail":{"create_draft"},"calendar":{"create_personal_event"}}
+
 class OAuthConfig:
-    def __init__(self,origin,apps):
+    def __init__(self,origin,apps,write_providers=()):
         parsed=urlsplit(origin)
         if parsed.scheme!="https" or not parsed.hostname or parsed.path or parsed.query or parsed.fragment or parsed.username or parsed.password:
             raise ValueError("OAuth requires exact HTTPS origin")
@@ -56,7 +61,9 @@ class OAuthConfig:
         for name,value in apps.items():
             if not isinstance(value,dict) or set(value)!={"client_id","client_secret"} or any(not isinstance(x,str) or not 1<=len(x)<=1024 or any(ord(c)<33 for c in x) for x in value.values()):
                 raise ValueError("Invalid OAuth app configuration")
-        self.origin=origin;self.apps=apps
+        if not isinstance(write_providers,(tuple,list)) or any(not isinstance(x,str) or x not in WRITE_SCOPES or x not in apps for x in write_providers):
+            raise ValueError("Invalid explicitly enabled write providers")
+        self.origin=origin;self.apps=apps;self.write_providers=set(write_providers)
     @classmethod
     def load(cls,path):
         fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW)
@@ -65,8 +72,8 @@ class OAuthConfig:
             raw=f.read(64_001)
         if len(raw)>64_000:raise ValueError("OAuth config too large")
         data=json.loads(raw)
-        if set(data)!={"origin","apps"}:raise ValueError("OAuth config needs origin and apps")
-        return cls(data["origin"],data["apps"])
+        if not isinstance(data,dict) or not {"origin","apps"}<=set(data) or not set(data)<={"origin","apps","write_providers"}:raise ValueError("OAuth config needs origin and apps")
+        return cls(data["origin"],data["apps"],data.get("write_providers",[]))
     @property
     def callback(self):return self.origin+"/api/oauth/callback"
 
@@ -83,7 +90,7 @@ class ProviderTransport:
             headers={"Accept":"application/json","Accept-Encoding":"identity",**(headers or {})}
             conn.request(method,parts.path+("?"+parts.query if parts.query else ""),body=body,headers=headers)
             response=conn.getresponse()
-            if response.status!=200:raise RuntimeError(f"Provider request failed (HTTP {response.status})")
+            if not 200<=response.status<300:raise RuntimeError(f"Provider request failed (HTTP {response.status})")
             if response.getheader("Content-Encoding","identity").lower() not in ("identity",""):raise RuntimeError("Provider encoding rejected")
             raw=response.read(1_000_001)
             if len(raw)>1_000_000:raise RuntimeError("Provider response exceeds limit")
@@ -103,9 +110,16 @@ class OAuthService:
     def _state_key(self,state):
         if not isinstance(state,str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}",state):raise ValueError("Invalid OAuth state")
         return "state-"+hashlib.sha256(state.encode()).hexdigest()[:48]
+    def scopes(self,name):
+        return (*PROVIDERS[name].scopes,*([WRITE_SCOPES[name]] if name in self.config.write_providers else []))
+    def write_allowed(self,name):
+        if name not in self.config.write_providers:return False
+        record=self.vault.read("provider-"+name)
+        return bool(record and record.get("write_granted") is True)
     def status(self):
         return [{"provider":name,"connected":self.vault.read("provider-"+name) is not None,
-                 "operations":sorted(OPERATIONS[name])} for name in self.config.apps]
+                 "operations":sorted(OPERATIONS[name]),"write_operations":sorted(WRITE_OPERATIONS[name]) if self.write_allowed(name) else [],
+                 "write_configured":name in self.config.write_providers} for name in self.config.apps]
     def begin(self,name,session):
         if not isinstance(name,str) or name not in self.config.apps:raise ValueError("Provider not configured")
         # Keep incomplete authorizations bounded; clear expired state.
@@ -123,13 +137,13 @@ class OAuthService:
         elif p.family=="notion":
             args["owner"]="user"
         else:
-            args["scope"]=" ".join(p.scopes)
+            args["scope"]=" ".join(self.scopes(name))
         if p.pkce:
             args["code_challenge"]=base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
             args["code_challenge_method"]="S256"
         if p.family=="google":args.update(access_type="offline",prompt="consent")
         return p.authorize+"?"+urlencode(args)
-    def _exchange(self,name,params):
+    def _exchange(self,name,params,previous_write=False):
         p=PROVIDERS[name];app=self.config.apps[name]
         headers={"Content-Type":"application/x-www-form-urlencoded"}
         if p.family=="notion":
@@ -145,18 +159,24 @@ class OAuthService:
         if not isinstance(token,str) or not 1<=len(token)<=16000 or any(ord(c)<33 for c in token):
             raise RuntimeError("Provider did not return a usable access token")
         scope=data.get("scope")
+        write_granted=False
         if isinstance(scope,str) and p.scopes:
             granted=set(re.split(r"[,\s]+",scope.casefold()))
             required={s.casefold() for s in p.scopes if s!="offline_access"}
             # Microsoft may return fully qualified scope names.
             granted|={s.split("/")[-1] for s in granted}
             if not required<=granted:raise RuntimeError("Required read permissions were not granted")
+            write_granted=name in self.config.write_providers and WRITE_SCOPES[name].casefold() in granted
+        elif params.get("grant_type")=="refresh_token":
+            # OAuth may omit an unchanged scope on refresh. Never infer a
+            # new write grant from a missing scope or an operator config change.
+            write_granted=name in self.config.write_providers and previous_write is True
         duration=data.get("expires_in",0)
         if type(duration) not in (int,float) or not 0<=duration<=10*365*86400:raise RuntimeError("Invalid token lifetime")
         refresh=data.get("refresh_token")
         if refresh is not None and (not isinstance(refresh,str) or not 1<=len(refresh)<=16000 or any(ord(c)<33 for c in refresh)):
             raise RuntimeError("Invalid refresh credential")
-        return {"access_token":token,"refresh_token":refresh,"expires":time.time()+duration if duration else None}
+        return {"access_token":token,"refresh_token":refresh,"expires":time.time()+duration if duration else None,"write_granted":write_granted}
     def finish(self,state,code,session):
         if not isinstance(code,str) or not 1<=len(code)<=4096 or any(ord(c)<33 for c in code):raise ValueError("Invalid authorization code")
         pending=self.vault.pop(self._state_key(state))
@@ -178,7 +198,7 @@ class OAuthService:
         if record["expires"] and record["expires"]<time.time()+60:
             if not record.get("refresh_token") or PROVIDERS[name].family not in ("google","microsoft","notion"):
                 raise RuntimeError("Connection expired; reconnect provider")
-            new=self._exchange(name,{"grant_type":"refresh_token","refresh_token":record["refresh_token"]})
+            new=self._exchange(name,{"grant_type":"refresh_token","refresh_token":record["refresh_token"]},record.get("write_granted",False))
             if not new["refresh_token"]:new["refresh_token"]=record["refresh_token"]
             if not self.vault.replace_if_current(key,record,new):raise RuntimeError("Connection changed during refresh")
             record=new
@@ -186,6 +206,9 @@ class OAuthService:
     def reader(self,name,cancelled=None):
         if name not in self.config.apps:raise ValueError("Provider not configured")
         return ConnectedReader(self,name,cancelled)
+    def writer(self,name,job_id,cancelled=None):
+        if not self.write_allowed(name):raise ValueError("Reconnect with the provider's explicitly configured write permission")
+        return ConnectedWriter(self,name,job_id,cancelled)
 
 class ConnectedReader:
     """One provider per objective. Operation input is never a URL or token."""
@@ -234,3 +257,76 @@ class ConnectedReader:
         if name=="slack" and not value.get("ok"):raise RuntimeError("Slack read rejected")
         content=value if isinstance(value,str) else json.dumps(value,ensure_ascii=False,allow_nan=False)
         return {"provider":name,"operation":operation,"content":content[:18000],"truncated":len(content)>18000}
+
+
+class ConnectedWriter:
+    """Only two fixed create operations, no send, invitation, delete or update."""
+    def __init__(self,service,name,job_id,cancelled=None):
+        self.service=service;self.name=name;self.job_id=job_id;self.cancelled=cancelled or (lambda:False)
+    def create(self,operation,arguments_json):
+        if operation not in WRITE_OPERATIONS.get(self.name,()) or not isinstance(arguments_json,str) or len(arguments_json)>16000:
+            raise ValueError("Unsupported connector write operation")
+        args=json.loads(arguments_json)
+        if not isinstance(args,dict) or not self.service.write_allowed(self.name):
+            raise ValueError("Write access unavailable; reconnect and explicitly authorize")
+        if self.cancelled():raise RuntimeError("Operation cancelled before provider dispatch")
+        token=self.service.token(self.name)
+        if not self.service.write_allowed(self.name):raise RuntimeError("Provider write permission changed")
+        headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"}
+        if operation=="create_draft":
+            from email.message import EmailMessage
+            if set(args)!={"to","subject","body"} or not all(isinstance(v,str) for v in args.values()) or not re.fullmatch(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}",args["to"]) or not 1<=len(args["subject"])<=200 or not 1<=len(args["body"])<=10000 or any(ord(x)<32 for x in args["subject"]):
+                raise ValueError("Expected one email recipient, short subject and plain text body")
+            msg=EmailMessage();msg["To"]=args["to"];msg["Subject"]=args["subject"];msg.set_content(args["body"])
+            endpoint="https://gmail.googleapis.com/gmail/v1/users/me/drafts"
+            payload={"message":{"raw":base64.urlsafe_b64encode(msg.as_bytes()).decode()}}
+        else:
+            if set(args)!={"title","start","end","description"} or not all(isinstance(v,str) for v in args.values()) or not 1<=len(args["title"])<=180 or len(args["description"])>4000:
+                raise ValueError("Expected title, timezone-aware start/end and description")
+            def parse(value):
+                if not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2})",value):
+                    raise ValueError("Use ISO 8601 date-time with explicit offset")
+                result=datetime.fromisoformat(value.replace("Z","+00:00"))
+                if result.tzinfo is None:raise ValueError("Timezone required")
+                return result
+            start,end=parse(args["start"]),parse(args["end"])
+            if not 0<(end-start).total_seconds()<=7*86400:raise ValueError("Event duration must be positive and at most seven days")
+            event_id=hashlib.sha256((self.job_id+json.dumps(args,sort_keys=True)).encode()).hexdigest()[:32]
+            endpoint="https://www.googleapis.com/calendar/v3/calendars/primary/events"
+            payload={"id":event_id,"summary":args["title"],"description":args["description"],"start":{"dateTime":start.isoformat()},"end":{"dateTime":end.isoformat()}}
+        if self.cancelled():raise RuntimeError("Operation cancelled before provider dispatch")
+        result=self.service.transport.request("POST",endpoint+("?sendUpdates=none" if operation=="create_personal_event" else ""),headers,json.dumps(payload).encode())
+        identifier=result.get("id")
+        if not isinstance(identifier,str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,200}",identifier):
+            raise RuntimeError("Provider did not confirm an ID; inspect the provider before retrying")
+        if operation=="create_personal_event" and identifier!=event_id:
+            raise RuntimeError("Unexpected provider event identifier; inspect before retrying")
+        readback=self.service.transport.request("GET",endpoint+"/"+quote(identifier,safe="")+("?format=raw" if operation=="create_draft" else ""),headers)
+        if readback.get("id")!=identifier:
+            raise RuntimeError("Provider write not independently confirmed; inspect before retrying")
+        if operation=="create_draft":
+            message=readback.get("message")
+            if not isinstance(message,dict) or "DRAFT" not in message.get("labelIds",[]) or not isinstance(message.get("raw"),str):
+                raise RuntimeError("Draft existence/label not confirmed; inspect Gmail before retrying")
+            from email.parser import BytesParser
+            from email.policy import default
+            try:
+                encoded=message["raw"]
+                parsed=BytesParser(policy=default).parsebytes(base64.b64decode(encoded+"="*(-len(encoded)%4),altchars=b"-_",validate=True))
+                body=parsed.get_body(preferencelist=("plain",))
+                normalize=lambda x:x.replace("\r\n","\n").rstrip("\n")
+                if str(parsed["To"]).casefold()!=args["to"].casefold() or str(parsed["Subject"])!=args["subject"] or body is None or normalize(body.get_content())!=normalize(args["body"]):
+                    raise ValueError("Draft contents differ")
+            except (ValueError,TypeError,AttributeError) as exc:
+                raise RuntimeError("Draft content not independently confirmed; inspect Gmail before retrying") from exc
+        else:
+            if readback.get("summary")!=args["title"] or readback.get("description","")!=args["description"] or readback.get("attendees"):
+                raise RuntimeError("Calendar event readback did not match personal event")
+            def equivalent(field,expected):
+                value=readback.get(field,{}).get("dateTime","")
+                try:return datetime.fromisoformat(value.replace("Z","+00:00"))==expected
+                except (ValueError,TypeError,AttributeError):return False
+            if not equivalent("start",start) or not equivalent("end",end):
+                raise RuntimeError("Calendar event times not confirmed")
+        return {"provider":self.name,"operation":operation,"resource_id":identifier,"confirmed":True,
+                "note":"Draft saved, not sent" if operation=="create_draft" else "Personal event created, no attendees supplied"}

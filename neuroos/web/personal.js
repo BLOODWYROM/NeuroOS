@@ -32,10 +32,18 @@
  form("memory-form",async()=>{await api("memory",{scope:$("memory-scope").value,content:$("memory-content").value,memory_id:memoryId});$("memory-clear").click();await refresh();});
  form("schedule-form",async()=>{await api("schedules",{agent_id:$("schedule-agent").value,goal:$("schedule-goal").value,effort:"medium",interval_seconds:Number($("schedule-min").value)*60,network_allowed:$("schedule-web").checked,memory_enabled:$("schedule-memory").checked});$("schedule-form").reset();await refresh();});
  $("personal-panel").addEventListener("toggle",()=>{if($("personal-panel").open)run(refresh);});
+ function writeOption(){
+   const selected=$("connected-select").selectedOptions[0];
+   $("connected-write-option").hidden=selected?.dataset.write!=="yes";
+   if($("connected-write-option").hidden)$("connected-write").checked=false;
+ }
+ $("connected-select").addEventListener("change",writeOption);
  async function connectors(){
    const state=await api("connectors");$("connector-panel").hidden=!state.providers.length;$("connected-option").hidden=!state.providers.some(p=>p.connected);
    options("connected-select",[["","None"],...state.providers.filter(p=>p.connected).map(p=>[p.provider,p.provider])]);
-   $("connector-records").replaceChildren(...state.providers.map(p=>{const row=node("div");row.append(node("strong",p.provider),node("p",p.connected?"Connected · read-only":"Not connected"));
+   for(const option of $("connected-select").options){const p=state.providers.find(x=>x.provider===option.value);option.dataset.write=p?.write_operations?.length?"yes":"no";}
+   writeOption();
+   $("connector-records").replaceChildren(...state.providers.map(p=>{const row=node("div");row.append(node("strong",p.provider),node("p",p.connected?(p.write_operations?.length?"Connected · reads and approved creates":"Connected · read-only"):"Not connected"));
        row.append(button(p.connected?"Disconnect":"Connect",async()=>{try{if(p.connected){await api("connectors/disconnect",{provider:p.provider});await connectors();}else{const out=await api("connectors/begin",{provider:p.provider});location.assign(out.url);}}catch(e){$("connector-error").textContent=e.message;}}));return row;}));
  }
  run(refresh);run(connectors);

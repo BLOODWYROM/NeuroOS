@@ -301,7 +301,7 @@ class WorkRuntime:
                 if not self.mcp_client:
                     self.store.update(job_id,"running","blocked","MCP not configured",output="Configure the authorized MCP endpoint and tool allowlist.");return
                 ws.mcp=self.mcp_client
-            provider_operations=[]
+            provider_operations=[];provider_write_operations=[]
             if job.get("connected_provider"):
                 if not self.oauth_service:
                     self.store.update(job_id,"running","blocked","OAuth worker is not configured",output="Start the worker with the provider configuration and vault key.")
@@ -309,6 +309,12 @@ class WorkRuntime:
                 from .oauth import OPERATIONS
                 ws.connected_reader=self.oauth_service.reader(job["connected_provider"],cancelled)
                 provider_operations=sorted(OPERATIONS[job["connected_provider"]])
+                if job.get("connected_write_allowed"):
+                    from .oauth import WRITE_OPERATIONS
+                    try:ws.connected_writer=self.oauth_service.writer(job["connected_provider"],job_id,cancelled)
+                    except (ValueError,RuntimeError) as exc:
+                        self.store.update(job_id,"running","blocked","Connector write authorization unavailable",output=str(exc));return
+                    provider_write_operations=sorted(WRITE_OPERATIONS[job["connected_provider"]])
             memory={"mode":"disabled","entries":[]}
             if job.get("memory_enabled"):
                 memory=self.personal.retrieve(job["goal"], job.get("agent_id"),self.embedding,job.get("project_id"))
@@ -379,7 +385,7 @@ class WorkRuntime:
                     observations.append(item)
                 current_fingerprint = repository.fingerprint() if repository else None
                 context = {"objective": job["goal"], "effort": job["effort"], "tools": schemas(ws),
-                           "connected_provider":job.get("connected_provider"),"provider_operations":provider_operations,"attachments_untrusted":input_context,"_images":images,"conversation":conversation,"assistant_instructions":job.get("agent_instructions"),"skill_instructions":job.get("skill_instructions"),"memory":memory["entries"],
+                           "connected_provider":job.get("connected_provider"),"provider_operations":provider_operations,"provider_write_operations":provider_write_operations,"attachments_untrusted":input_context,"_images":images,"conversation":conversation,"assistant_instructions":job.get("agent_instructions"),"skill_instructions":job.get("skill_instructions"),"memory":memory["entries"],
                            "repository": repository.summary() if repository else None,
                            "research_sources": research.inventory() if research else [],
                            "observations_untrusted": observations, "artifact_inventory": ws.list(),

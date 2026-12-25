@@ -21,6 +21,10 @@ SESSION_LIMIT = 600
 ACTION_LIMIT = 40
 
 
+class BrowserRejected(ValueError):
+    """A bounded browser action was rejected; the live session may be observed again."""
+
+
 class BrowserSession:
     def __init__(self, config: DockerConfig, recovery: Path, research: Research, cancelled):
         self.sandbox = DockerSandbox(config, cancelled, recovery)
@@ -131,7 +135,8 @@ class BrowserSession:
                 self._write(self._relay(response),deadline)
             elif response.get("kind") == "result":
                 if not response.get("ok"):
-                    raise RuntimeError("Browser operation rejected: "+str(response.get("error"))[:200])
+                    self.observation=None
+                    raise BrowserRejected("Browser operation rejected: "+str(response.get("error"))[:200])
                 value = response["observation"]
                 self.observation = value["observation_id"]
                 return value
@@ -209,6 +214,10 @@ class BrowserManager:
             record=research.register(url,value["title"],value.pop("text"),"browser_dom")
             reading=research.read(record["id"],0,5500)
             return {**value,"artifact":artifact,"web_source":record,"content":reading["content"],"total_chars":reading["total_chars"]}
+        except BrowserRejected:
+            # An invalid click does not destroy the entire isolated session.
+            # The worker invalidates its observation, requiring a new capture.
+            raise
         except (OSError,RuntimeError,ValueError,KeyError):
             self.close(job_id);raise
     def reap(self,store):

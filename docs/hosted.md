@@ -50,7 +50,7 @@ accounts/volumes and a reviewed backup/retention policy for stronger isolation.
 ## OAuth connections
 
 Create and register provider applications with exactly this callback:
-`https://YOUR_HOST:PORT/api/oauth/callback`. Enable only read scopes. Configure
+`https://YOUR_HOST:PORT/api/oauth/callback`. Default to read scopes; optional create scopes require the explicit operator configuration below. Configure
 Notion's integration capability as read-only. Providers may require app review,
 administrator consent, or test-user registration. Do not put secrets in source,
 CLI args, or model inputs.
@@ -95,7 +95,7 @@ enable other external tools after connected data entered their context.
 
 The adapters only use fixed provider URLs and typed operations. HTTPS is checked,
 responses are size-bounded and redirects rejected. No arbitrary API calls or
-send/delete/update actions. Google, Microsoft and Notion refresh credentials
+send/delete/update actions. Optional create-only operations below are disabled by default. Google, Microsoft and Notion refresh credentials
 when supported; expired non-refreshable connections require reconnection.
 Disconnect deletes Floki's local credential immediately. It does not revoke
 the provider's original app consent; revoke it from provider account settings
@@ -112,3 +112,15 @@ password verification, role boundaries, encryption, OAuth state/PKCE, refresh,
 fixed read operations and tool dispatch via deterministic provider transport
 fixtures. No real provider app registration, consent or external API call
 has been verified here.
+
+
+### Optional approved creates
+
+Add `"write_providers": ["gmail", "calendar"]` as a top-level member of the private OAuth config only for the apps you have reviewed. Reconnect and consent to the additional Gmail compose or Calendar events-owned scope in the provider's own OAuth page. Missing explicit scope returns read-only access. The Gmail scope is broad enough to send in the provider API, but Floki's fixed implementation only creates drafts; no send endpoint is available. Calendar creates primary-calendar personal events without guests, attachments, conferencing, or recurrence.
+
+A user must select the connected app and explicitly opt in to approved creates for a one-off objective without assistant/skill/memory instructions. The model proposes `connected_create` with exact arguments; approve the specific recipient, subject, draft body or event title, time-zone-aware start/end and description. The independent worker consumes the approval before dispatch, checks the current permission again and reads the provider resource back. If a network error makes the result uncertain, inspect the provider before approving any retry; Gmail draft creation has no automatic idempotency guarantee. There is never an automatic send, invitation, deletion or provider account update. Other providers remain read-only. Local tests use HTTP-contract fixtures, not real account mutations.
+
+References:
+- https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.drafts/create
+- https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.drafts/get
+- https://developers.google.com/workspace/calendar/api/v3/reference/events/insert
