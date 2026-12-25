@@ -7,6 +7,7 @@ import ssl
 import tempfile
 import threading
 import unittest
+from urllib.parse import urlsplit
 from pathlib import Path
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes,serialization
@@ -40,11 +41,12 @@ class IdentityTests(unittest.TestCase):
             server,_=make_server(0,":memory:",identity=identity,tls_context=tls)
             port=server.server_port;identity.origin=f"https://127.0.0.1:{port}";identity.host=f"127.0.0.1:{port}"
             thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
-            def req(method,path,data=None,cookie=None,token=None,origin=None):
+            def req(method,path,data=None,cookie=None,token=None,origin=None,bearer=None):
                 conn=http.client.HTTPSConnection("127.0.0.1",port,timeout=8,context=ssl.create_default_context(cafile=str(cert)))
                 headers={"Origin":origin or identity.origin,"Content-Type":"application/json"}
                 if cookie:headers["Cookie"]=cookie
                 if token:headers["X-NeuroOS-Token"]=token
+                if bearer:headers["Authorization"]="Bearer "+bearer
                 try:
                     conn.request(method,path,json.dumps(data) if data is not None else None,headers);r=conn.getresponse()
                     return r.status,r.read(),dict(r.getheaders())
@@ -72,6 +74,17 @@ class IdentityTests(unittest.TestCase):
                 self.assertEqual(code,201);job=json.loads(body)["id"]
                 self.assertEqual(req("GET","/api/work/jobs/"+job,cookie=c2,token=t2)[0],400)
                 self.assertEqual(json.loads(req("GET","/api/work/jobs",cookie=c2,token=t2)[1])["jobs"],[])
+                code,body,_=req("POST","/api/work/agents",{"name":"Events","instructions":"Review tasks"},c1,t1)
+                self.assertEqual(code,200);agent=json.loads(body)["id"]
+                code,body,_=req("POST","/api/work/triggers",{"agent_id":agent,"goal":"event job","effort":"medium"},c1,t1)
+                self.assertEqual(code,201);trigger=json.loads(body);path=urlsplit(trigger["url"]).path
+                self.assertEqual(req("POST",path,{"event_id":"one"},bearer="wrong")[0],403)
+                code,body,_=req("POST",path,{"event_id":"one"},bearer=trigger["token"])
+                self.assertEqual(code,202);event_job=json.loads(body)["job_id"]
+                self.assertEqual(json.loads(req("POST",path,{"event_id":"one"},bearer=trigger["token"])[1]),{"job_id":event_job,"duplicate":True})
+                self.assertEqual(req("POST",path,{"event_id":"two"},bearer=trigger["token"])[0],409)
+                self.assertEqual(req("POST","/api/work/triggers/"+trigger["id"]+"/delete",{},c1,t1)[0],200)
+                self.assertEqual(req("POST",path,{"event_id":"three"},bearer=trigger["token"])[0],403)
                 self.assertEqual(req("POST","/api/logout",{},c1,t1)[0],200)
                 self.assertEqual(req("GET","/api/work/jobs",cookie=c1,token=t1)[0],401)
                 identity.set_enabled("bobby",False)

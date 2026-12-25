@@ -1,6 +1,9 @@
 """Local, inspectable personal agents, optional memory, and durable interval scheduling."""
 from __future__ import annotations
 import http.client
+import hashlib
+import hmac
+import secrets
 import json
 import math
 import re
@@ -10,7 +13,7 @@ from collections import Counter
 from .memory import now
 from .work_store import EFFORTS
 
-ACTIVE = ("queued","running","awaiting_approval","cancel_requested")
+ACTIVE = ("queued","running","awaiting_approval","cancel_requested","paused","pause_requested")
 
 
 def text(value, limit, label):
@@ -38,6 +41,16 @@ class PersonalStore:
                     id TEXT PRIMARY KEY,scope TEXT NOT NULL,content TEXT NOT NULL,
                     created TEXT NOT NULL,updated TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY,name TEXT NOT NULL,created TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS triggers(
+                    id TEXT PRIMARY KEY,agent_id TEXT NOT NULL,goal TEXT NOT NULL,effort TEXT NOT NULL,
+                    secret_hash TEXT NOT NULL,enabled INTEGER NOT NULL,network_allowed INTEGER NOT NULL,
+                    memory_enabled INTEGER NOT NULL,created TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS trigger_events(
+                    trigger_id TEXT NOT NULL,event_id TEXT NOT NULL,job_id TEXT,created TEXT NOT NULL,
+                    PRIMARY KEY(trigger_id,event_id)
+                );
                 CREATE TABLE IF NOT EXISTS personal_skills (
                     id TEXT PRIMARY KEY,name TEXT NOT NULL,instructions TEXT NOT NULL,
                     created TEXT NOT NULL,updated TEXT NOT NULL
@@ -56,7 +69,9 @@ class PersonalStore:
                 "agents":"SELECT * FROM personal_agents ORDER BY created DESC",
                 "memory":"SELECT * FROM personal_memory ORDER BY updated DESC",
                 "schedules":"SELECT * FROM schedules ORDER BY created DESC",
-                "skills":"SELECT * FROM personal_skills ORDER BY updated DESC"}.items()}
+                "skills":"SELECT * FROM personal_skills ORDER BY updated DESC",
+                "projects":"SELECT * FROM projects ORDER BY created DESC",
+                "triggers":"SELECT id,agent_id,goal,effort,enabled,network_allowed,memory_enabled,created FROM triggers ORDER BY created DESC"}.items()}
 
     def agent(self, agent_id):
         identity(agent_id)
@@ -88,13 +103,15 @@ class PersonalStore:
             if not db.execute("UPDATE personal_agents SET enabled=0,updated=? WHERE id=? AND enabled=1",(now(),agent_id)).rowcount:
                 raise ValueError("Assistant not enabled")
             db.execute("UPDATE schedules SET enabled=0 WHERE agent_id=?",(agent_id,))
+            db.execute("UPDATE triggers SET enabled=0 WHERE agent_id=?",(agent_id,))
 
     def save_memory(self, scope, content, memory_id=None):
         content=text(content,1500,"memory content")
         if scope!="global":
-            if not isinstance(scope,str) or not scope.startswith("agent:"):
-                raise ValueError("Invalid memory scope")
-            self.agent(scope[6:])
+            if not isinstance(scope,str):raise ValueError("Invalid memory scope")
+            if scope.startswith("agent:"):self.agent(scope[6:])
+            elif scope.startswith("project:"):self.project(scope[8:])
+            else:raise ValueError("Invalid memory scope")
         with self.store.connect() as db:
             if memory_id:
                 identity(memory_id)
@@ -114,10 +131,10 @@ class PersonalStore:
             if not db.execute("DELETE FROM personal_memory WHERE id=?",(memory_id,)).rowcount:
                 raise ValueError("Memory not found")
 
-    def retrieve(self, query, agent_id=None, embedding=None):
-        scopes=("global","agent:"+agent_id) if agent_id else ("global","global")
+    def retrieve(self, query, agent_id=None, embedding=None,project_id=None):
+        scopes=("global","agent:"+agent_id if agent_id else "global","project:"+project_id if project_id else "global")
         with self.store.connect() as db:
-            rows=[dict(x) for x in db.execute("SELECT * FROM personal_memory WHERE scope IN (?,?) ORDER BY updated DESC LIMIT 80",scopes)]
+            rows=[dict(x) for x in db.execute("SELECT * FROM personal_memory WHERE scope IN (?,?,?) ORDER BY updated DESC LIMIT 80",scopes)]
         words=set(re.findall(r"\w+",query.casefold()))
         texts=[set(re.findall(r"\w+",r["content"].casefold())) for r in rows]
         counts=Counter(word for terms in texts for word in terms)
@@ -137,6 +154,64 @@ class PersonalStore:
         ranked=sorted(zip(scores,rows),key=lambda p:p[0],reverse=True)
         # Scope filtering precedes ranking; no memory is retrieved unless opted in.
         return {"mode":mode,"entries":[{**r,"score":round(s,3)} for s,r in ranked[:6] if s>0]}
+
+    def create_project(self,name):
+        name=text(name,80,"project name");project_id=uuid.uuid4().hex
+        with self.store.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT count(*) FROM projects").fetchone()[0]>=100:raise ValueError("Project limit reached")
+            db.execute("INSERT INTO projects VALUES(?,?,?)",(project_id,name,now()))
+        return {"id":project_id,"name":name}
+    def project(self,project_id):
+        identity(project_id)
+        with self.store.connect() as db:
+            row=db.execute("SELECT * FROM projects WHERE id=?",(project_id,)).fetchone()
+            if not row:raise ValueError("Project not found")
+            return dict(row)
+    def delete_project(self,project_id):
+        identity(project_id)
+        with self.store.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT 1 FROM jobs WHERE project_id=?",(project_id,)).fetchone():raise ValueError("Export or delete project objectives first")
+            if not db.execute("DELETE FROM projects WHERE id=?",(project_id,)).rowcount:raise ValueError("Project not found")
+            db.execute("DELETE FROM personal_memory WHERE scope=?",("project:"+project_id,))
+    def create_trigger(self,agent_id,goal,effort,network_allowed=False,memory_enabled=False):
+        agent=self.agent(agent_id);goal=text(goal,6000,"trigger objective")
+        if not agent["enabled"] or not isinstance(effort,str) or effort not in EFFORTS or type(network_allowed) is not bool or type(memory_enabled) is not bool:
+            raise ValueError("Invalid trigger permissions")
+        token=secrets.token_urlsafe(32);trigger_id=uuid.uuid4().hex
+        with self.store.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if not db.execute("SELECT 1 FROM personal_agents WHERE id=? AND enabled=1",(agent_id,)).fetchone():raise ValueError("Assistant disabled")
+            if db.execute("SELECT count(*) FROM triggers").fetchone()[0]>=50:raise ValueError("Trigger limit reached")
+            db.execute("INSERT INTO triggers VALUES(?,?,?,?,?,1,?,?,?)",(trigger_id,agent_id,goal,effort,hashlib.sha256(token.encode()).hexdigest(),network_allowed,memory_enabled,now()))
+        return {"id":trigger_id,"token":token}
+    def delete_trigger(self,trigger_id):
+        identity(trigger_id)
+        with self.store.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if not db.execute("DELETE FROM triggers WHERE id=?",(trigger_id,)).rowcount:raise ValueError("Trigger not found")
+            db.execute("DELETE FROM trigger_events WHERE trigger_id=?",(trigger_id,))
+    def fire_trigger(self,trigger_id,token,event_id):
+        identity(trigger_id)
+        if not isinstance(token,str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}",token) or not isinstance(event_id,str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}",event_id):
+            raise PermissionError("Invalid trigger authorization")
+        with self.store.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            t=db.execute("SELECT t.*,a.instructions,a.enabled AS agent_enabled FROM triggers t JOIN personal_agents a ON a.id=t.agent_id WHERE t.id=?",(trigger_id,)).fetchone()
+            if not t or not t["enabled"] or not t["agent_enabled"] or not hmac.compare_digest(t["secret_hash"],hashlib.sha256(token.encode()).hexdigest()):
+                raise PermissionError("Invalid trigger authorization")
+            existing=db.execute("SELECT job_id FROM trigger_events WHERE trigger_id=? AND event_id=?",(trigger_id,event_id)).fetchone()
+            if existing:return {"job_id":existing["job_id"],"duplicate":True}
+            if db.execute("SELECT count(*) FROM trigger_events WHERE trigger_id=?",(trigger_id,)).fetchone()[0]>=2000:raise RuntimeError("Trigger event quota reached; create a new trigger")
+            if db.execute("SELECT count(*) FROM jobs").fetchone()[0]>=500 or db.execute("SELECT count(*) FROM jobs WHERE status IN ('queued','running','paused','pause_requested','awaiting_approval','cancel_requested')").fetchone()[0]>=50:raise RuntimeError("Workspace queue limit reached")
+            if db.execute("SELECT 1 FROM jobs WHERE trigger_id=? AND status IN ('queued','running','paused','pause_requested','awaiting_approval','cancel_requested')",(trigger_id,)).fetchone():raise RuntimeError("Trigger already has an active objective")
+            job_id=uuid.uuid4().hex;stamp=now()
+            db.execute("""INSERT INTO jobs(id,goal,effort,status,created,updated,approve_writes,network_allowed,memory_enabled,agent_id,agent_instructions,trigger_id)
+                      VALUES(?,?,?,'queued',?,?,0,?,?,?,?,?)""",(job_id,t["goal"],t["effort"],stamp,stamp,t["network_allowed"],t["memory_enabled"],t["agent_id"],t["instructions"],trigger_id))
+            db.execute("INSERT INTO trigger_events VALUES(?,?,?,?)",(trigger_id,event_id,job_id,stamp))
+            self.store._event(db,job_id,"queued",{"message":"Authenticated event triggered objective","trigger_id":trigger_id,"event_id":event_id})
+            return {"job_id":job_id,"duplicate":False}
 
     def save_skill(self,name,instructions,skill_id=None):
         name=text(name,80,"skill name");instructions=text(instructions,3000,"skill instructions")
@@ -209,9 +284,10 @@ class PersonalStore:
             due=db.execute("""SELECT s.*,a.name,a.instructions FROM schedules s JOIN personal_agents a ON s.agent_id=a.id
                               WHERE s.enabled=1 AND a.enabled=1 AND s.next_run<=? ORDER BY s.next_run LIMIT 10""",(t,)).fetchall()
             for s in due:
-                if db.execute("SELECT count(*) FROM jobs WHERE status IN ('queued','running','awaiting_approval','cancel_requested')").fetchone()[0]>=50:
+                if db.execute("SELECT count(*) FROM jobs").fetchone()[0]>=500:break
+                if db.execute("SELECT count(*) FROM jobs WHERE status IN ('queued','running','awaiting_approval','cancel_requested','paused','pause_requested')").fetchone()[0]>=50:
                     break
-                active=db.execute("SELECT 1 FROM jobs WHERE schedule_id=? AND status IN ('queued','running','awaiting_approval','cancel_requested')",(s["id"],)).fetchone()
+                active=db.execute("SELECT 1 FROM jobs WHERE schedule_id=? AND status IN ('queued','running','awaiting_approval','cancel_requested','paused','pause_requested')",(s["id"],)).fetchone()
                 if active:
                     db.execute("UPDATE schedules SET next_run=? WHERE id=?",(t+s["interval_seconds"],s["id"]))
                     continue

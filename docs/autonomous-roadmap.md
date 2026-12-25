@@ -169,3 +169,7 @@ jobs in the independent worker. Tests cover these paths; production gates
 above remain open. None of these changes imply full commercial feature parity.
 
 Follow-up validation: 70/71 tests passed locally, with one infrastructure-dependent OCI test skipped. Python compilation and JavaScript syntax checks passed. Local image routing was exercised against a test HTTP endpoint, not live vision inference.
+
+## Hosted and agentic follow-up
+
+The expanded hosted preview implements per-account HTTPS identity, credential encryption, read-only OAuth, opt-in remote inference, real direct-stream chat, bounded concurrent jobs, explicit browser takeover, project memory, webhook triggers, passive document extraction, revision/export and allowlisted MCP. See [release readiness](release-readiness.md) for the current implementation/verification matrix and infrastructure blockers. This supersedes earlier descriptions of those features as wholly absent, not their production security and scale gates.

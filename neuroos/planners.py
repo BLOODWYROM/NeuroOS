@@ -5,6 +5,7 @@ import http.client
 import io
 import json
 import re
+import time
 from dataclasses import dataclass
 from .backends import evaluate
 from .perception import find_target
@@ -105,6 +106,26 @@ class LocalModelPlanner:
             return json.loads(data)
         finally:
             conn.close()
+
+    def request_stream(self,payload):
+        """Read real Ollama NDJSON chat frames, require an explicit done frame."""
+        conn=http.client.HTTPConnection("127.0.0.1",self.port,timeout=self.timeout)
+        try:
+            conn.request("POST","/api/chat",json.dumps(payload),{"Content-Type":"application/json"})
+            response=conn.getresponse()
+            if response.status!=200:raise RuntimeError(f"Local model server returned HTTP {response.status}")
+            total=0;frames=0;deadline=time.monotonic()+180
+            while time.monotonic()<deadline:
+                line=response.readline(1_048_577)
+                if not line:break
+                total+=len(line);frames+=1
+                if total>1_048_576 or frames>12000:raise RuntimeError("Model stream exceeds limit")
+                frame=json.loads(line)
+                if not isinstance(frame,dict) or frame.get("error"):raise RuntimeError("Model stream failed")
+                yield frame
+                if frame.get("done") is True:return
+            raise RuntimeError("Incomplete model stream")
+        finally:conn.close()
 
     def next_action(self, ctx: PlanningContext) -> Action:
         instruction = """You are a cautious desktop agent. Decide ONE next action toward the user's goal.

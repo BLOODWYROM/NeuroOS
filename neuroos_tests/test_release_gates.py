@@ -1,0 +1,79 @@
+"""Optional real browser gates; explicitly enabled in an equipped environment."""
+import os
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from neuroos.server import make_server
+from neuroos.work_store import WorkStore
+from neuroos.work_tools import Workspace
+from neuroos.browser import BrowserManager
+from neuroos.sandbox import DockerConfig
+from neuroos.research import Research,Response
+
+class ReleaseGates(unittest.TestCase):
+    @unittest.skipUnless(os.environ.get("NEUROOS_TEST_UI")=="1","Real Playwright UI gate requires installed Chromium")
+    def test_browser_ui(self):
+        from playwright.sync_api import sync_playwright,expect
+        with tempfile.TemporaryDirectory() as root:
+            server,controller=make_server(0,":memory:",root)
+            thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+            try:
+                with sync_playwright() as p:
+                    browser=p.chromium.launch(headless=True)
+                    page=browser.new_page(viewport={"width":1365,"height":900});errors=[]
+                    page.on("pageerror",lambda error:errors.append(str(error)))
+                    page.goto(f"http://127.0.0.1:{server.server_port}/")
+                    expect(page.get_by_role("heading",name="Floki workspace")).to_be_visible()
+                    page.locator("#personal-panel summary").click()
+                    page.locator("#project-name").fill("Test project")
+                    page.locator("#project-form button[type=submit]").click()
+                    expect(page.locator("#project-records")).to_contain_text("Test project")
+                    page.locator("#objective").fill("Real UI objective <script>not markup</script>")
+                    page.locator("#submit-job").click()
+                    expect(page.locator("#job-detail")).to_contain_text("Real UI objective")
+                    expect(page.locator("#job-list")).to_contain_text("Real UI objective")
+                    page.locator("#theme-toggle").click()
+                    expect(page.locator("html")).to_have_attribute("data-theme","light")
+                    page.set_viewport_size({"width":390,"height":844})
+                    expect(page.locator("#objective")).to_be_visible()
+                    self.assertEqual(errors,[])
+                    self.assertEqual(len(WorkStore(root).list()),1)
+                    browser.close()
+            finally:server.shutdown();server.server_close();thread.join();controller.memory.close()
+    @unittest.skipUnless(os.environ.get("NEUROOS_TEST_BROWSER_IMAGE"),"Real browser OCI gate requires trusted Playwright image")
+    def test_browser_oci(self):
+        class Fixture:
+            def request(self,url,**kwargs):
+                return Response(url,200,"text/html",b"<html><head><title>Browser fixture</title></head><body><h1>Real Chromium fixture</h1><input placeholder='Search'><a href='/next'>Next</a></body></html>")
+        with tempfile.TemporaryDirectory() as root:
+            root=Path(root);store=WorkStore(root/"work")
+            config=DockerConfig(os.environ["NEUROOS_TEST_BROWSER_IMAGE"],os.environ.get("NEUROOS_TEST_DOCKER_SOCKET","/var/run/docker.sock"),seccomp_profile=os.environ.get("NEUROOS_TEST_BROWSER_SECCOMP"))
+            manager=BrowserManager(config,root/"recovery")
+            a=store.create("browser one",network_allowed=True);b=store.create("browser two",network_allowed=True)
+            def navigate(job):
+                ws=Workspace(store.artifact_dir(job["id"]));research=Research(store.research_dir(job["id"]),Fixture())
+                result=manager.act(job["id"],research,lambda:False,ws,"navigate",{"url":"https://example.com/"})
+                self.assertIn("Real Chromium fixture",result["content"]);self.assertTrue(ws.read(result["artifact"]["name"]).startswith(b"\x89PNG"))
+                return ws,research,result
+            try:
+                wa,ra,one=navigate(a);wb,rb,two=navigate(b)
+                self.assertNotEqual(one["observation_id"],two["observation_id"])
+                field=next(x for x in one["elements"] if x["tag"]=="input")
+                after=manager.act(a["id"],ra,lambda:False,wa,"type",{"observation_id":one["observation_id"],"element_id":field["id"],"text":"hello"})
+                self.assertNotEqual(after["observation_id"],one["observation_id"])
+                with self.assertRaises(ValueError):manager.act(a["id"],ra,lambda:False,wa,"scroll",{"observation_id":one["observation_id"],"pixels":200})
+            finally:manager.close()
+
+
+    @unittest.skipUnless(os.environ.get("NEUROOS_TEST_LIVE_OLLAMA_MODEL"),"Live Ollama model gate requires installed model")
+    def test_live_model_acceptance(self):
+        from neuroos.work_runtime import OllamaGateway,WorkRuntime
+        with tempfile.TemporaryDirectory() as root:
+            store=WorkStore(root)
+            job=store.create("Use the calculate tool to compute 6*7, then answer with the actual result and cite its receipt.","medium")
+            gateway=OllamaGateway(os.environ["NEUROOS_TEST_LIVE_OLLAMA_MODEL"],port=int(os.environ.get("NEUROOS_TEST_OLLAMA_PORT","11434")))
+            WorkRuntime(store,gateway).run(store.claim())
+            result=store.get(job["id"])
+            self.assertEqual(result["status"],"delivered")
+            self.assertTrue(any(x["kind"]=="receipt" and x["tool"]=="calculate" and x["ok"] and x["result"]["value"]=="42" for x in result["events"]))

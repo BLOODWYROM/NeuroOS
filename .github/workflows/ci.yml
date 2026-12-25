@@ -37,3 +37,32 @@ jobs:
           docker pull python:3.12-slim
           export NEUROOS_TEST_SANDBOX_IMAGE="$(docker image inspect --format '{{.Id}}' python:3.12-slim)"
           python -m unittest neuroos_tests.test_repository.SandboxTests.test_real_oci_execution -v
+
+  browser-ui:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install '.[documents]' playwright==1.66.0
+      - run: python -m playwright install --with-deps chromium
+      - name: Real browser dashboard test
+        run: NEUROOS_TEST_UI=1 python -m unittest neuroos_tests.test_release_gates.ReleaseGates.test_browser_ui -v
+
+  browser-oci:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install '.[documents]'
+      - name: Build pinned browser integration fixture
+        run: docker build -f deployment/Dockerfile.browser-test -t floki-browser-test .
+      - name: Real isolated Chromium integration gate
+        run: |
+          curl --fail --silent --show-error --location https://raw.githubusercontent.com/microsoft/playwright/v1.66.0/utils/docker/seccomp_profile.json --output "$RUNNER_TEMP/browser-seccomp.json"
+          export NEUROOS_TEST_BROWSER_IMAGE="$(docker image inspect --format '{{.Id}}' floki-browser-test)"
+          export NEUROOS_TEST_BROWSER_SECCOMP="$RUNNER_TEMP/browser-seccomp.json"
+          python -m unittest neuroos_tests.test_release_gates.ReleaseGates.test_browser_oci -v

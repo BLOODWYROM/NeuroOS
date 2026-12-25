@@ -120,3 +120,7 @@ dashboard publicly.
 ### Authenticated hosted preview
 
 The optional HTTPS hosted mode uses operator-provisioned accounts, separate per-account workspaces, revocable sessions, and AES-GCM credential storage. Configured Google, Microsoft 365, Slack and Notion read-only OAuth integrations are available. See [hosted setup and security limits](docs/hosted.md). This is not yet an internet-facing production release.
+
+### Expanded agent and release gates
+
+Floki includes pause/manual public-browser control, parallel work, explicit streaming chat, optional cloud-model and MCP adapters, project memory, authenticated webhook triggers, Office/PDF reading, immutable revisions and task export. Run `neuroos doctor` to inspect local prerequisites. See [release readiness and setup](docs/release-readiness.md) for verified tests and remaining production gates.

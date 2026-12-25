@@ -8,7 +8,7 @@ version = "1.0.0"
 description = "Local-first bounded desktop agent with a simulation environment"
 readme = "README.md"
 requires-python = ">=3.10"
-dependencies = ["Pillow>=10.4,<13", "cryptography>=43,<51"]
+dependencies = ["Pillow>=10.4,<13", "cryptography>=43,<51", "jsonschema>=4.23,<5"]
 
 [project.optional-dependencies]
 documents = ["python-docx>=1.1,<2", "openpyxl>=3.1,<4", "python-pptx>=1.0,<2", "reportlab>=4,<5", "pypdf>=4,<7"]

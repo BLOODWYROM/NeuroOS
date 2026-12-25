@@ -10,6 +10,7 @@ import re
 import selectors
 import subprocess
 import time
+import threading
 import uuid
 from pathlib import Path
 from .sandbox import DockerConfig, DockerSandbox
@@ -155,62 +156,64 @@ class BrowserSession:
 
 
 class BrowserManager:
-    """One bounded session per local worker, always keyed to the owning job.
+    """Bounded separate browser sessions, keyed to each job.
 
-    An approval pause keeps the live context if no other job claims the browser.
-    Session expiry/restart never replays a click against a fresh page.
+    Paused or approval-waiting jobs maintain their existing context until the
+    hard session TTL expires. No silent replay or host-browser fallback.
     """
-    def __init__(self, config: DockerConfig, recovery: Path):
-        self.config, self.recovery = config, recovery
-        self.session = None
-        self.owner = None
-
+    def __init__(self,config:DockerConfig,recovery:Path,capacity=2):
+        if not 1<=capacity<=4:raise ValueError("Invalid browser session capacity")
+        self.config,self.recovery=config,recovery
+        self.capacity=capacity;self.sessions={};self.lock=threading.RLock()
     def recover(self):
         DockerSandbox(self.config,recovery_dir=self.recovery).recover()
-
-    def close(self):
-        if self.session:
-            self.session.close()
-            self.session = None
-            self.owner = None
-
-    def act(self, job_id, research, cancelled, ws, action, args):
-        if action == "navigate":
+        if self.recovery.exists():
+            for child in self.recovery.iterdir():
+                if child.is_dir() and not child.is_symlink() and re.fullmatch(r"[0-9a-f]{32}",child.name):DockerSandbox(self.config,recovery_dir=child).recover()
+    def close(self,job_id=None):
+        with self.lock:self._close(job_id)
+    def _close(self,job_id=None):
+        for owner in list(self.sessions) if job_id is None else [job_id]:
+            session=self.sessions.pop(owner,None)
+            if session:session.close()
+    def act(self,job_id,research,cancelled,ws,action,args):
+        with self.lock:return self._act(job_id,research,cancelled,ws,action,args)
+    def _act(self,job_id,research,cancelled,ws,action,args):
+        session=self.sessions.get(job_id)
+        if session and not session.alive():
+            self.close(job_id);session=None
+        if action=="navigate":
             public_url(args["url"])
-            if self.session and (self.owner != job_id or not self.session.alive()):
-                self.close()
-            if not self.session:
-                self.session = BrowserSession(self.config,self.recovery,research,cancelled)
-                self.owner = job_id
-        if not self.session or self.owner != job_id or not self.session.alive():
-            raise RuntimeError("No active browser for this objective; navigate first")
-        # Refresh research object and cancel callback when the worker resumes a job.
-        self.session.research, self.session.cancelled = research, cancelled
-        if action in ("click","type","scroll") and args["observation_id"] != self.session.observation:
+            if not session:
+                if len(self.sessions)>=self.capacity:
+                    raise RuntimeError("Browser capacity reached; wait for another session to finish or expire")
+                session=BrowserSession(self.config,self.recovery/job_id,research,cancelled)
+                self.sessions[job_id]=session
+        if not session:raise RuntimeError("No active browser for this objective; navigate first")
+        session.research,session.cancelled=research,cancelled
+        if action in ("click","type","scroll") and args["observation_id"]!=session.observation:
             raise ValueError("Browser observation is stale; observe again")
         try:
-            value = self.session.action(action,args)
-            png = base64.b64decode(value.pop("png"), validate=True)
-            if len(png) > 2_000_000:
-                raise ValueError("Browser screenshot exceeds size limit")
+            value=session.action(action,args)
+            png=base64.b64decode(value.pop("png"),validate=True)
+            if len(png)>2_000_000:raise ValueError("Browser screenshot exceeds size limit")
             from PIL import Image
             with Image.open(io.BytesIO(png)) as image:
-                if image.format != "PNG" or image.size != (1280,800):
-                    raise ValueError("Invalid browser screenshot")
+                if image.format!="PNG" or image.size!=(1280,800):raise ValueError("Invalid browser screenshot")
                 image.verify()
-            artifact = ws.create("browser-"+uuid.uuid4().hex[:12]+".png",png)
-            url = public_url(value["url"])
-            record = research.register(url,value["title"],value.pop("text"),"browser_dom")
-            reading = research.read(record["id"],0,5500)
-            return {**value,"artifact":artifact,"web_source":record,"content":reading["content"],
-                    "total_chars":reading["total_chars"]}
-        except (OSError, RuntimeError, ValueError, KeyError):
-            # A failed RPC may leave a response in flight. Never dispatch again on
-            # an uncertain protocol stream. The next navigation starts fresh.
-            self.close()
-            raise
-
-    def reap(self, store):
-        if self.session and (not self.session.alive() or
-            store.get(self.owner,events=False)["status"] not in ("running","awaiting_approval","queued")):
-            self.close()
+            artifact=ws.create("browser-"+uuid.uuid4().hex[:12]+".png",png)
+            url=public_url(value["url"])
+            record=research.register(url,value["title"],value.pop("text"),"browser_dom")
+            reading=research.read(record["id"],0,5500)
+            return {**value,"artifact":artifact,"web_source":record,"content":reading["content"],"total_chars":reading["total_chars"]}
+        except (OSError,RuntimeError,ValueError,KeyError):
+            self.close(job_id);raise
+    def reap(self,store):
+        if not self.lock.acquire(blocking=False):return
+        try:
+            for job_id,session in list(self.sessions.items()):
+                try:state=store.get(job_id,events=False)["status"]
+                except ValueError:state="deleted"
+                if not session.alive() or state not in ("running","awaiting_approval","queued","paused","pause_requested"):
+                    self._close(job_id)
+        finally:self.lock.release()

@@ -1,5 +1,7 @@
 # Floki personal workspace (Phases 4–6)
 
+**Later implementation:** see [release readiness](release-readiness.md) for hosted authentication, additional provider integrations, parallel workers, manual browser control, PDF/Office reading and current remaining release gates.
+
 This is a single-user local runtime, not a multi-tenant service. Start a local
 Ollama installation and the NeuroOS worker and dashboard in separate terminals:
 

@@ -1,5 +1,7 @@
 # Phase 3 — live browser and research
 
+**Later implementation:** see [release readiness](release-readiness.md) for hosted authentication, additional provider integrations, parallel workers, manual browser control, PDF/Office reading and current remaining release gates.
+
 ## Enable actual public research
 
 Start a local model worker with:

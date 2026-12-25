@@ -58,3 +58,13 @@
 .login-card label{display:grid;gap:8px}
 .login-card input{padding:12px;width:100%}
 #login-error{color:#f0a98f}
+#browser-control{display:grid;gap:8px;margin-bottom:18px}
+#browser-control input,#browser-control select{width:100%;max-width:100%;padding:8px}
+:root[data-theme=light]{color-scheme:light;--line:#d3dbe4}
+[data-theme=light] body{background:#f4f7fa;color:#182b3a}
+[data-theme=light] .topbar,[data-theme=light] .card{background:#fff;color:#182b3a;border-color:#d9e2e9}
+[data-theme=light] .muted,[data-theme=light] small,[data-theme=light] .work-main label,[data-theme=light] .job-sidebar label{color:#476075}
+[data-theme=light] input,[data-theme=light] textarea,[data-theme=light] select,[data-theme=light] .job-item,[data-theme=light] button{background:#eef3f6;color:#213547;border-color:#c5d2de}
+[data-theme=light] .job-item[aria-current=true],[data-theme=light] button[aria-pressed=true]{background:#dcefeb;border-color:#4e9288;color:#163f39}
+[data-theme=light] #job-detail .response,[data-theme=light] .job-status,[data-theme=light] a{color:#184a46}
+[data-theme=light] #file-text,[data-theme=light] .pending-call{background:#edf2f6;color:#1c3043}

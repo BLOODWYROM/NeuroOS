@@ -10,25 +10,26 @@
   <link rel="stylesheet" href="/work.css">
   <script src="/work.js" defer></script>
   <script src="/personal.js" defer></script>
+  <script src="/experience.js" defer></script>
 </head>
 <body>
 <header class="topbar">
   <div class="brand"><div class="logo" aria-hidden="true"><span></span><span></span><span></span></div><div><strong>Neuro<span>OS</span></strong><small>Agent control center</small></div></div>
-  <nav class="workspace-nav" aria-label="Workspace"><button id="work-tab" aria-pressed="true">Work</button><button id="lab-tab" aria-pressed="false">Desktop lab</button></nav><div class="head-right"><span class="pill"><i></i> Local sandbox</span><span class="version">v1.0</span></div>
+  <nav class="workspace-nav" aria-label="Workspace"><button id="work-tab" aria-pressed="true">Work</button><button id="lab-tab" aria-pressed="false">Desktop lab</button></nav><div class="head-right"><span class="pill"><i></i> Local sandbox</span><button id="theme-toggle" type="button">Theme</button><span class="version">v1.0</span></div>
 </header>
 <main id="work-view">
   <section class="work-layout">
     <aside class="card job-sidebar">
       <div class="card-heading"><h2>Objectives</h2><button id="new-job">New</button></div>
-      <label for="job-search">Search history</label><input id="job-search" type="search" placeholder="Find an objective">
+      <label>Project filter <select id="project-filter"><option value="">All objectives</option></select></label><label for="job-search">Search history</label><input id="job-search" type="search" placeholder="Find an objective">
       <div id="job-list" class="job-list"></div>
       <details id="connector-panel" hidden><summary>Connected apps</summary><div id="connector-records"></div><p id="connector-error" role="alert"></p></details>
       <details id="personal-panel"><summary>Assistants, memory, skills &amp; schedules</summary>
       <p class="muted">Stored only on this host. Memory and connectors require opt-in per objective.</p>
       <div id="personal-error" role="alert"></div>
-      <form id="agent-form"><h3>Assistants</h3><input id="agent-name" placeholder="Assistant name" required maxlength="80"><textarea id="agent-instructions" placeholder="Custom instructions" required maxlength="3000"></textarea><button type="submit">Save assistant</button><button type="button" id="agent-clear">Clear</button></form><div id="agent-records"></div>
+      <form id="project-form"><h3>Projects</h3><input id="project-name" required maxlength="80" placeholder="Project name"><button type="submit">Create project</button></form><div id="project-records"></div><form id="agent-form"><h3>Assistants</h3><input id="agent-name" placeholder="Assistant name" required maxlength="80"><textarea id="agent-instructions" placeholder="Custom instructions" required maxlength="3000"></textarea><button type="submit">Save assistant</button><button type="button" id="agent-clear">Clear</button></form><div id="agent-records"></div>
       <form id="memory-form"><h3>Memory</h3><label>Scope <select id="memory-scope"><option value="global">Global</option></select></label><textarea id="memory-content" placeholder="Fact or preference" required maxlength="1500"></textarea><button type="submit">Save memory</button><button type="button" id="memory-clear">Clear</button></form><div id="memory-records"></div>
-      <form id="skill-form"><h3>Reusable skills</h3><input id="skill-name" placeholder="Skill name" required maxlength="80"><textarea id="skill-instructions" placeholder="Workflow instructions" required maxlength="3000"></textarea><button type="submit">Save skill</button><button type="button" id="skill-clear">Clear</button></form><div id="skill-records"></div><form id="schedule-form"><h3>Scheduled objectives</h3><label>Assistant <select id="schedule-agent" required></select></label><textarea id="schedule-goal" placeholder="Recurring objective" required maxlength="6000"></textarea><label>Interval (minutes) <input id="schedule-min" type="number" min="15" max="10080" value="60" required></label><label><input type="checkbox" id="schedule-web"> Public research</label><label><input type="checkbox" id="schedule-memory"> Saved memory</label><button type="submit">Create schedule</button></form><div id="schedule-records"></div>
+      <form id="skill-form"><h3>Reusable skills</h3><input id="skill-name" placeholder="Skill name" required maxlength="80"><textarea id="skill-instructions" placeholder="Workflow instructions" required maxlength="3000"></textarea><button type="submit">Save skill</button><button type="button" id="skill-clear">Clear</button></form><div id="skill-records"></div><form id="schedule-form"><h3>Scheduled objectives</h3><label>Assistant <select id="schedule-agent" required></select></label><textarea id="schedule-goal" placeholder="Recurring objective" required maxlength="6000"></textarea><label>Interval (minutes) <input id="schedule-min" type="number" min="15" max="10080" value="60" required></label><label><input type="checkbox" id="schedule-web"> Public research</label><label><input type="checkbox" id="schedule-memory"> Saved memory</label><button type="submit">Create schedule</button></form><div id="schedule-records"></div><div id="trigger-panel" hidden><form id="trigger-form"><h3>Webhook triggers</h3><label>Assistant <select id="trigger-agent" required></select></label><textarea id="trigger-goal" maxlength="6000" required placeholder="Objective on a received event"></textarea><label><input id="trigger-web" type="checkbox"> Public web</label><button type="submit">Create trigger</button></form><pre id="trigger-secret" hidden></pre><div id="trigger-records"></div></div>
       </details>
     </aside>
     <section class="card work-main">
@@ -40,15 +41,16 @@
       <div id="job-actions" class="work-actions"></div>
       <div id="structured-response"></div><section id="source-panel" hidden><h2>Verified sources</h2><div id="source-list"></div></section>
       <form id="work-form">
-        <p id="continuation" hidden class="muted"></p><label for="objective">Your objective</label>
+        <p id="continuation" hidden class="muted"></p><label for="objective">Your objective</label><div id="speech-controls"><button id="dictate" type="button" hidden>Dictate</button><span id="speech-status" role="status"></span></div>
         <textarea id="objective" maxlength="6000" rows="4" required placeholder="Create a project roadmap as a Word document…"></textarea>
-        <label>Attachments (local-only, PNG/JPEG or UTF-8 text, 750 KB total) <input id="attachments" type="file" multiple accept=".png,.jpg,.jpeg,.txt,.md,.csv,.json,.py,.js,.ts,.html,.css,.yaml,.yml,.sql,.xml"></label><div class="composer-options">
-          <label>Reasoning budget <select id="effort"><option value="instant">Instant</option><option value="medium" selected>Medium</option><option value="high">High</option><option value="extra_high">Extra high</option></select></label>
-          <label>Assistant <select id="agent-select"><option value="">Floki</option></select></label>
+        <label>Attachments (local-only, PNG/JPEG, PDF, Office or UTF-8 text, 750 KB total) <input id="attachments" type="file" multiple accept=".pdf,.docx,.xlsx,.pptx,.png,.jpg,.jpeg,.txt,.md,.csv,.json,.py,.js,.ts,.html,.css,.yaml,.yml,.sql,.xml"></label><div class="composer-options">
+          <label><input type="checkbox" id="direct-chat"> Stream direct chat (no tools)</label>
+          <label>Reasoning budget <select id="effort"><option value="auto" selected>Automatic budget</option><option value="instant">Instant</option><option value="medium">Medium</option><option value="high">High</option><option value="extra_high">Extra high</option></select></label>
+          <label>Project <select id="project-select"><option value="">None</option></select></label><label>Assistant <select id="agent-select"><option value="">Floki</option></select></label>
           <label>Skill <select id="skill-select"><option value="">None</option></select></label>
-          <label>Model <input id="model-select" maxlength="100" placeholder="Automatic (configured)"></label>
+          <label>Model <select id="model-select"><option value="">Automatic (configured)</option></select></label><label id="external-option" hidden><input type="checkbox" id="external-allowed"> Send objective and public context to selected cloud model (API charges may apply)</label>
           <label><input type="checkbox" id="allow-memory"> Use saved memory</label>
-          <label id="connected-option" hidden>Connected app <select id="connected-select"><option value="">None</option></select></label>
+          <label id="mcp-option" hidden><input type="checkbox" id="allow-mcp"> Allow configured MCP tools (each call requires approval)</label><label id="connected-option" hidden>Connected app <select id="connected-select"><option value="">None</option></select></label>
           <label><input type="checkbox" id="allow-connector"> Allow configured GitHub read access</label>
           <label><input type="checkbox" id="approve-writes"> Approve each file write</label>
           <label><input type="checkbox" id="new-project"> New source project</label>
@@ -62,10 +64,10 @@
     </section>
     <aside class="card work-inspector">
       <div class="card-heading"><h2>Artifacts</h2></div>
-      <div id="browser-preview" hidden><h3>Browser observation</h3><p id="browser-url" class="muted"></p><img id="browser-image" alt="Latest captured browser screen"></div>
+      <div id="browser-control" hidden></div><div id="browser-preview" hidden><h3>Browser observation</h3><p id="browser-url" class="muted"></p><img id="browser-image" alt="Latest captured browser screen"></div>
       <div id="work-artifacts"><p class="muted">Created files appear here.</p></div>
-      <div id="file-preview" hidden><h3>Artifact preview</h3><pre id="file-text"></pre><img id="file-image" hidden alt="Rendered repository HTML screenshot"></div>
-      <div class="card-heading activity-heading"><h2>Activity</h2></div>
+      <div id="file-preview" hidden><h3>Artifact preview</h3><pre id="file-text"></pre><img id="file-image" hidden alt="Rendered repository HTML screenshot"><div id="artifact-editor"></div></div>
+      <div class="card-heading activity-heading"><h2>Activity</h2></div><p id="usage-summary" class="muted"></p>
       <div id="work-events"><p class="muted">No active objective.</p></div>
     </aside>
   </section>

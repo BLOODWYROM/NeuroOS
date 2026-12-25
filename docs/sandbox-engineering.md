@@ -1,5 +1,7 @@
 # Phase 2 — scoped engineering workspaces and offline OCI execution
 
+**Later implementation:** see [release readiness](release-readiness.md) for hosted authentication, additional provider integrations, parallel workers, manual browser control, PDF/Office reading and current remaining release gates.
+
 ## Using the engineering agent
 
 Start the dashboard with an explicitly authorized local Git repository:

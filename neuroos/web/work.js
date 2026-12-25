@@ -2,9 +2,9 @@
 (() => {
   const $ = id => document.getElementById(id);
   const token = document.querySelector('meta[name="neuroos-token"]').content;
-  const active = new Set(["queued", "running", "cancel_requested", "awaiting_approval"]);
-  const labels = {queued:"Queued",running:"Working",cancel_requested:"Cancelling",awaiting_approval:"Approval needed",answered:"Answered",delivered:"Tool outputs verified",reported_done:"Reported, not verified",failed:"Failed",blocked:"Blocked",cancelled:"Cancelled",interrupted:"Interrupted"};
-  let jobs = [], selected = null, revision = 0, refreshing = false, sending = false, rendered = "", previewUrl = null, browserUrl = null, browserKey = "", parentId=null, stream=null;
+  const active = new Set(["queued", "running", "cancel_requested", "awaiting_approval","pause_requested","paused"]);
+  const labels = {paused:"Paused · user control",pause_requested:"Pausing at safe boundary",queued:"Queued",running:"Working",cancel_requested:"Cancelling",awaiting_approval:"Approval needed",answered:"Answered",delivered:"Tool outputs verified",reported_done:"Reported, not verified",failed:"Failed",blocked:"Blocked",cancelled:"Cancelled",interrupted:"Interrupted"};
+  let jobs = [], selected = null, revision = 0, refreshing = false, sending = false, rendered = "", previewUrl = null, browserUrl = null, browserKey = "", parentId=null, stream=null, capabilities={};
   function node(tag, value, className) {
     const result = document.createElement(tag);
     if (value !== undefined) result.textContent = value;
@@ -24,11 +24,11 @@
   }
   function select(id) {
     if(stream){stream.abort();stream=null;}
-    parentId=null;$("continuation").hidden=true;$("agent-select").disabled=false;
+    parentId=null;$("continuation").hidden=true;$("agent-select").disabled=false;$("project-select").disabled=false;
     selected = id; revision++; rendered=""; $("file-preview").hidden = true;
     if(previewUrl){URL.revokeObjectURL(previewUrl);previewUrl=null;}
     if(browserUrl){URL.revokeObjectURL(browserUrl);browserUrl=null;}
-    browserKey="";$("browser-preview").hidden=true;$("source-panel").hidden=true;
+    browserKey="";$("browser-preview").hidden=true;$("browser-control").hidden=true;$("source-panel").hidden=true;
     $("job-actions").replaceChildren();$("structured-response").replaceChildren();
     if (!id) {
       $("job-detail").replaceChildren(node("h2","What would you like to accomplish?"),node("p","Ask a question, calculate a result, or create a document, spreadsheet, presentation or code file."));
@@ -43,7 +43,7 @@
   }
   function renderList() {
     const q = $("job-search").value.toLocaleLowerCase();
-    const buttons = jobs.filter(j=>j.goal.toLocaleLowerCase().includes(q)).map(j=>{
+    const buttons = jobs.filter(j=>j.goal.toLocaleLowerCase().includes(q)&&(!$("project-filter").value||j.project_id===$("project-filter").value)).map(j=>{
       const button = node("button", j.goal.length > 90 ? j.goal.slice(0,87)+"…" : j.goal, "job-item");
       button.setAttribute("aria-current", String(j.id===selected));
       button.append(node("small",labels[j.status] || j.status));
@@ -64,6 +64,8 @@
     return button;
   }
   async function getFile(id, file, preview) {
+    $("artifact-editor").replaceChildren();
+    if(preview&&/\.(pdf|docx|xlsx|pptx)$/i.test(file.name)){const result=await request("jobs/"+id+"/files/"+encodeURIComponent(file.name)+"/preview");if(selected!==id)return;$("file-image").hidden=true;$("file-text").hidden=false;$("file-text").textContent=result.text;$("file-preview").hidden=false;return;}
     const response = await fetch("/api/work/jobs/"+id+"/files/"+encodeURIComponent(file.name), {headers:{"X-NeuroOS-Token":token}});
     if (!response.ok) throw Error("Artifact is unavailable");
     const blob = await response.blob();
@@ -73,7 +75,16 @@
       if(previewUrl){URL.revokeObjectURL(previewUrl);previewUrl=null;}
       $("file-image").hidden=!isImage;$("file-text").hidden=isImage;
       if(isImage){previewUrl=URL.createObjectURL(new Blob([blob],{type:"image/png"}));$("file-image").src=previewUrl;}
-      else $("file-text").textContent = (await blob.text()).slice(0,24000);
+      else {
+        const value=await blob.text();$("file-text").textContent=value.slice(0,24000);
+        if(value.length<=150000&&!active.has(jobs.find(j=>j.id===id)?.status)){
+          const edit=node("button","Edit new revision");edit.addEventListener("click",()=>{
+            const area=node("textarea");area.value=value;area.rows=8;area.maxLength=150000;
+            const save=node("button","Save revision");save.onclick=async()=>{if(sending)return;sending=true;try{const result=await request("jobs/"+id+"/revise",{name:file.name,expected_sha:file.sha256,content:area.value});error("");$("artifact-editor").replaceChildren(node("p","Saved "+result.name));refresh();}catch(e){error(e.message);}finally{sending=false;}};
+            $("artifact-editor").replaceChildren(area,save);
+          });$("artifact-editor").append(edit);
+        }
+      }
       $("file-preview").hidden=false;
     } else {
       const url = URL.createObjectURL(blob);
@@ -118,7 +129,14 @@
     if(j.conversation?.length){const history=node("details");history.append(node("summary","Prior conversation"));for(const turn of j.conversation){history.append(node("h3",turn.goal),node("p",turn.output));}detail.append(history);}
     renderComponents(j);
     if(j.repository)detail.append(node("p",(j.repository.commit==="new"?"New source project":"Repository snapshot · "+j.repository.commit.slice(0,12))+" · "+j.repository.files+" files · "+j.repository.excluded_count+" excluded","muted"));
-    if(j.output) detail.append(node("div",j.output,"response"));
+    const usage=j.events.filter(e=>e.kind==="usage");$("usage-summary").textContent=usage.length?usage.reduce((n,e)=>n+(e.input_tokens||e.prompt_eval_count||0)+(e.output_tokens||e.eval_count||0),0)+" reported model tokens":"";
+    if(j.output){
+      detail.append(node("div",j.output,"response"));
+      const speak=node("button","Read answer");speak.hidden=!(window.flokiSpeakAvailable?.());speak.addEventListener("click",()=>window.flokiSpeak?.(j.output));detail.append(speak);
+    }else if(j.direct_chat){
+      const start=[...j.events].reverse().find(e=>e.kind==="stream_start");
+      if(start){const text=j.events.filter(e=>e.kind==="answer_delta"&&e.generation===start.generation).map(e=>e.delta).join("");if(text)detail.append(node("p","Streaming draft · not tool-verified","muted"),node("div",text,"response"));}
+    }
     const citations=[...j.events].reverse().find(e=>e.kind==="citations");
     $("source-panel").hidden=!citations;
     $("source-list").replaceChildren(...(citations?.sources||[]).map((source,i)=>{
@@ -147,14 +165,31 @@
     }
     if(active.has(j.status) && j.status!=="cancel_requested") $("job-actions").append(action("Cancel","jobs/"+j.id+"/cancel"));
     if(!active.has(j.status)){
-      const follow=node("button","Continue conversation");follow.addEventListener("click",()=>{parentId=j.id;$("agent-select").value=j.agent_id||"";$("agent-select").disabled=true;$("continuation").textContent="Continuing: "+j.goal.slice(0,100);$("continuation").hidden=false;$("objective").focus();});$("job-actions").append(follow);
+      const exportButton=node("button","Export objective");exportButton.onclick=async()=>{try{const r=await fetch("/api/work/jobs/"+j.id+"/export",{headers:{"X-NeuroOS-Token":token}});if(!r.ok)throw Error("Export unavailable");const url=URL.createObjectURL(await r.blob());const a=node("a");a.href=url;a.download="floki-"+j.id+".zip";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}catch(e){error(e.message);}};
+      const remove=node("button","Delete objective");remove.onclick=async()=>{if(!confirm("Permanently delete this finished objective and its artifacts?"))return;try{await request("jobs/"+j.id+"/delete",{confirm:true});select(null);}catch(e){error(e.message);}};
+      $("job-actions").append(exportButton,remove);
+      const follow=node("button","Continue conversation");follow.addEventListener("click",()=>{parentId=j.id;$("agent-select").value=j.agent_id||"";$("agent-select").disabled=true;$("project-select").value=j.project_id||"";$("project-select").disabled=true;$("continuation").textContent="Continuing: "+j.goal.slice(0,100);$("continuation").hidden=false;$("objective").focus();});$("job-actions").append(follow);
     }
-    if(j.status==="interrupted") $("job-actions").append(action("Resume","jobs/"+j.id+"/resume"));
+    if(["running","queued","awaiting_approval"].includes(j.status)) $("job-actions").append(action("Pause","jobs/"+j.id+"/pause"));
+    if(["paused","interrupted"].includes(j.status)) $("job-actions").append(action("Resume Floki","jobs/"+j.id+"/resume"));
+    const control=$("browser-control");control.hidden=!(j.status==="paused"&&j.network_allowed&&capabilities.browser);
+    if(!control.hidden){
+      const url=node("input");url.type="url";url.placeholder="Public HTTPS URL";
+      const element=node("select"), text=node("input");text.placeholder="Nonsensitive text";
+      const elements=latest?.result.elements||[];for(const item of elements){const opt=node("option",item.id+" · "+(item.label||item.tag));opt.value=item.id;element.append(opt);}
+      const manual=(label,tool,argsFn)=>{const b=node("button",label);b.addEventListener("click",async()=>{if(sending)return;sending=true;b.disabled=true;try{await request("jobs/"+j.id+"/browser-action",{tool,arguments:argsFn()});}catch(e){error(e.message);}finally{sending=false;refresh();}});return b;};
+      control.replaceChildren(node("h3","Manual browser control"),node("p","Public pages only. Floki remains paused.","muted"),url,manual("Navigate","browser_navigate",()=>({url:url.value})),manual("Observe","browser_observe",()=>({})));
+      if(latest?.result.observation_id){
+        const obs=latest.result.observation_id;
+        control.append(manual("Scroll up","browser_scroll",()=>({observation_id:obs,pixels:-600})),manual("Scroll down","browser_scroll",()=>({observation_id:obs,pixels:600})));
+        if(elements.length)control.append(element,manual("Click selected","browser_click",()=>({observation_id:obs,element_id:element.value})),text,manual("Type selected","browser_type",()=>({observation_id:obs,element_id:element.value,text:text.value})));
+      }
+    }
     $("work-artifacts").replaceChildren(...j.artifacts.map(file=>{
       const row=node("div",undefined,"file-row"), controls=node("div",undefined,"file-actions");
       row.append(node("strong",file.name),node("small",file.bytes+" bytes · SHA-256 "+file.sha256.slice(0,12)+"…"));
       for(const preview of [false,true]){
-        if(preview && /\.(pdf|docx|xlsx|pptx|zip)$/i.test(file.name))continue;
+        if(preview && /\.zip$/i.test(file.name))continue;
         const b=node("button",preview?"Preview":"Download");
         b.addEventListener("click",()=>getFile(j.id,file,preview).catch(e=>error(e.message)));controls.append(b);
       }
@@ -178,7 +213,11 @@
     refreshing=true;const epoch=revision, id=selected;
     try{
       const state=await request("jobs");
-      jobs=state.jobs;renderList();
+      jobs=state.jobs;capabilities=state.capabilities||{};renderList();
+      const modelSelect=$("model-select"),prior=modelSelect.value,models=["",...(capabilities.models||[])];
+      if(JSON.stringify([...modelSelect.options].map(x=>x.value))!==JSON.stringify(models)){modelSelect.replaceChildren(...models.map(x=>{const opt=node("option",x||"Automatic (configured)");opt.value=x;return opt;}));if(models.includes(prior))modelSelect.value=prior;}
+      $("mcp-option").hidden=!capabilities.mcp;if(!capabilities.mcp)$("allow-mcp").checked=false;
+      $("external-option").hidden=!modelSelect.value.startsWith("openai:");if($("external-option").hidden)$("external-allowed").checked=false;
       $("repo-option").hidden=!state.repository_available;
       $("repo-name").textContent=state.repository_name?"("+state.repository_name+")":"";
       if(!state.repository_available)$("include-repo").checked=false;
@@ -186,7 +225,7 @@
       $("worker-status").classList.toggle("offline",!state.worker_online);
       if(id) {
         const job=await request("jobs/"+id);
-        const signature=JSON.stringify([job.id,job.status,job.rounds,job.events.length,job.artifacts]);
+        const signature=JSON.stringify([job.id,job.status,job.rounds,job.events.length,job.artifacts,capabilities.browser]);
         if(epoch===revision && id===selected && signature!==rendered){renderJob(job);rendered=signature;}
       }
     }catch(e){$("worker-status").textContent=e.message;$("worker-status").classList.add("offline");}
@@ -197,17 +236,20 @@
     try{
       const files=[...$("attachments").files];if(files.length>3||files.reduce((n,f)=>n+f.size,0)>750000)throw Error("Attach up to three files totaling 750 KB");
       const attachments=await Promise.all(files.map(file=>new Promise((resolve,reject)=>{const reader=new FileReader();reader.onerror=()=>reject(Error("Attachment read failed"));reader.onload=()=>resolve({name:file.name,base64:reader.result.split(",")[1]});reader.readAsDataURL(file);})));
-      const j=await request("jobs",{goal:$("objective").value,effort:$("effort").value,approve_writes:$("approve-writes").checked,include_repository:$("include-repo").checked,new_project:$("new-project").checked,network_allowed:$("allow-network").checked,agent_id:$("agent-select").value||null,parent_id:parentId,memory_enabled:$("allow-memory").checked,connector_allowed:$("allow-connector").checked,requested_model:$("model-select").value.trim()||null,skill_id:$("skill-select").value||null,connected_provider:$("connected-select").value||null,attachments});
+      const j=await request("jobs",{goal:$("objective").value,effort:$("effort").value,approve_writes:$("approve-writes").checked,include_repository:$("include-repo").checked,new_project:$("new-project").checked,network_allowed:$("allow-network").checked,agent_id:$("agent-select").value||null,parent_id:parentId,memory_enabled:$("allow-memory").checked,connector_allowed:$("allow-connector").checked,requested_model:$("model-select").value.trim()||null,skill_id:$("skill-select").value||null,connected_provider:$("connected-select").value||null,direct_chat:$("direct-chat").checked,project_id:$("project-select").value||null,external_model_allowed:$("external-allowed").checked,mcp_allowed:$("allow-mcp").checked,attachments});
       $("objective").value="";$("attachments").value="";select(j.id);
     }catch(err){error(err.message);}finally{sending=false;$("submit-job").disabled=false;}
   });
-  $("allow-network").addEventListener("change",()=>{if($("allow-network").checked){$("allow-connector").checked=false;$("connected-select").value="";}});
-  $("allow-connector").addEventListener("change",()=>{if($("allow-connector").checked){$("allow-network").checked=false;$("connected-select").value="";}});
-  $("connected-select").addEventListener("change",()=>{if($("connected-select").value){$("allow-network").checked=false;$("allow-connector").checked=false;}});
-  $("include-repo").addEventListener("change",()=>{if($("include-repo").checked)$("new-project").checked=false;});
-  $("new-project").addEventListener("change",()=>{if($("new-project").checked)$("include-repo").checked=false;});
+  $("model-select").addEventListener("change",()=>{$("external-option").hidden=!$("model-select").value.startsWith("openai:");$("external-allowed").checked=false;});
+  $("allow-mcp").addEventListener("change",()=>{if($("allow-mcp").checked){for(const id of ["direct-chat","allow-network","allow-connector","allow-memory","external-allowed","include-repo"])$(id).checked=false;$("connected-select").value="";}});
+  $("direct-chat").addEventListener("change",()=>{if($("direct-chat").checked){for(const id of ["allow-network","allow-connector","include-repo","new-project","allow-mcp"])$(id).checked=false;$("connected-select").value="";}});
+  $("allow-network").addEventListener("change",()=>{if($("allow-network").checked){$("direct-chat").checked=false;$("allow-connector").checked=false;$("connected-select").value="";}});
+  $("allow-connector").addEventListener("change",()=>{if($("allow-connector").checked){$("direct-chat").checked=false;$("allow-network").checked=false;$("connected-select").value="";}});
+  $("connected-select").addEventListener("change",()=>{if($("connected-select").value){$("direct-chat").checked=false;$("allow-network").checked=false;$("allow-connector").checked=false;}});
+  $("include-repo").addEventListener("change",()=>{if($("include-repo").checked){$("new-project").checked=false;$("direct-chat").checked=false;}});
+  $("new-project").addEventListener("change",()=>{if($("new-project").checked){$("include-repo").checked=false;$("direct-chat").checked=false;}});
   $("new-job").addEventListener("click",()=>select(null));
-  $("job-search").addEventListener("input",renderList);
+  $("job-search").addEventListener("input",renderList);$("project-filter").addEventListener("change",renderList);
   for(const [tab,showWork] of [["work-tab",true],["lab-tab",false]]){
     $(tab).addEventListener("click",()=>{
       $("work-view").hidden=!showWork;$("lab-view").hidden=showWork;

@@ -76,6 +76,9 @@ def main(argv=None) -> int:
     dashboard.add_argument("--no-browser", action="store_true")
     dashboard.add_argument("--work-dir", default="memory/work", help="Local persistent job store")
     dashboard.add_argument("--repo", help="Authorize one local Git repository for explicit per-objective committed snapshots")
+    doctor=sub.add_parser("doctor",help="Check local dependencies and runtime readiness without spending API credits")
+    doctor.add_argument("--port",type=int,default=11434);doctor.add_argument("--docker-socket",default="/var/run/docker.sock")
+    doctor.add_argument("--require-model",action="store_true");doctor.add_argument("--require-docker",action="store_true");doctor.add_argument("--require-ui",action="store_true")
     hosted=sub.add_parser("hosted",help="Start authenticated per-account HTTPS Floki workspace")
     hosted.add_argument("--root",required=True);hosted.add_argument("--origin",required=True)
     hosted.add_argument("--host",default="127.0.0.1");hosted.add_argument("--port",type=int,default=8443)
@@ -89,6 +92,7 @@ def main(argv=None) -> int:
     vault.add_argument("path")
     worker = sub.add_parser("worker", help="Run the independent local work queue service")
     worker.add_argument("--work-dir", default="memory/work")
+    worker.add_argument("--concurrency",type=int,default=1,help="Parallel independent jobs (1–4)")
     worker.add_argument("--oauth-config");worker.add_argument("--vault-key")
     worker.add_argument("--model", required=True, help="Installed local Ollama model")
     worker.add_argument("--port", type=int, default=11434, help="Local Ollama HTTP port")
@@ -96,7 +100,12 @@ def main(argv=None) -> int:
     worker.add_argument("--docker-socket", default="/var/run/docker.sock", help="Explicit local Unix Docker socket")
     worker.add_argument("--browser-preview", action="store_true", help="Enable offline HTML screenshot tool in a compatible sandbox image")
     worker.add_argument("--research", action="store_true", help="Enable opt-in public HTTPS research; optional NEUROOS_BRAVE_API_KEY")
+    worker.add_argument("--browser-seccomp",help="Operator-reviewed deny-default seccomp profile for Chromium user namespaces")
     worker.add_argument("--live-browser-image", help="Trusted locally installed immutable Playwright/Chromium Docker image ID")
+    worker.add_argument("--mcp-url",help="Authorized public HTTPS MCP endpoint (stateless 2026-07-28)")
+    worker.add_argument("--mcp-tool",action="append",default=[],help="Exact allowed MCP tool name; calls require approval")
+    worker.add_argument("--openai-model",action="append",default=[],help="Allow an explicitly selected remote Responses API model; requires OPENAI_API_KEY")
+    worker.add_argument("--openai-price",action="append",default=[],help="Optional operator pricing model:inputUSD:outputUSD per million tokens")
     worker.add_argument("--allow-model", action="append", default=[], help="Additional installed local model permitted for explicit selection")
     worker.add_argument("--vision-model", help="Installed Ollama vision-capable model for attached images and browser screenshots")
     worker.add_argument("--embedding-model", help="Optional installed Ollama embedding model for hybrid memory search")
@@ -108,6 +117,10 @@ def main(argv=None) -> int:
         args = parser.parse_args(argv)
         if args.command == "run":
             return run(args)
+        if args.command=="doctor":
+            from .doctor import readiness
+            checks=readiness(args.port,args.docker_socket);print(json.dumps(checks,indent=2))
+            return int((args.require_model and (not checks["ollama"]["available"] or not checks["ollama"]["installed_models"])) or (args.require_docker and not checks["docker"]["available"]) or (args.require_ui and not checks["chromium"]["available"]))
         if args.command=="vault-key":
             from .vault import create_key
             create_key(args.path);return 0
@@ -151,7 +164,8 @@ def main(argv=None) -> int:
                 DockerSandbox(sandbox).preflight()
             if args.live_browser_image and not args.research:
                 raise ValueError("--live-browser-image requires --research")
-            browser = DockerConfig(args.live_browser_image,args.docker_socket) if args.live_browser_image else None
+            if args.browser_seccomp and not args.live_browser_image:raise ValueError("--browser-seccomp requires --live-browser-image")
+            browser = DockerConfig(args.live_browser_image,args.docker_socket,seccomp_profile=args.browser_seccomp) if args.live_browser_image else None
             if browser:
                 DockerSandbox(browser).preflight()
             from .personal import EmbeddingGateway
@@ -167,8 +181,25 @@ def main(argv=None) -> int:
                 from .oauth import OAuthConfig,OAuthService
                 from .vault import Vault
                 oauth_service=OAuthService(OAuthConfig.load(args.oauth_config),Vault(store.root,args.vault_key))
-            serve_worker(store, OllamaGateway(args.model, overrides, args.port,args.allow_model,args.vision_model), sandbox,
-                         research_enabled=args.research, search_key=os.environ.get("NEUROOS_BRAVE_API_KEY"),browser_config=browser,embedding=embedding,connector=connector,oauth_service=oauth_service)
+            gateway=OllamaGateway(args.model,overrides,args.port,args.allow_model,args.vision_model)
+            if args.openai_model:
+                from .cloud_model import ProviderGateway,OpenAITransport
+                from decimal import Decimal,InvalidOperation
+                prices={}
+                for item in args.openai_price:
+                    try:
+                        name,a,b=item.split(":");a,b=Decimal(a),Decimal(b)
+                        if name not in args.openai_model or not a.is_finite() or not b.is_finite() or min(a,b)<0:raise ValueError()
+                    except (ValueError,InvalidOperation):raise ValueError("Invalid OpenAI model price")
+                    prices["openai:"+name]=(a,b)
+                gateway=ProviderGateway(gateway,args.openai_model,OpenAITransport(os.environ.get("OPENAI_API_KEY")),prices)
+            mcp_client=None
+            if args.mcp_url or args.mcp_tool:
+                if not args.mcp_url or not args.mcp_tool:raise ValueError("MCP URL and tool allowlist both required")
+                from .mcp_client import MCPClient,MCPTransport
+                mcp_client=MCPClient(MCPTransport(args.mcp_url,os.environ.get("NEUROOS_MCP_TOKEN")),args.mcp_tool)
+            serve_worker(store, gateway, sandbox,
+                         research_enabled=args.research, search_key=os.environ.get("NEUROOS_BRAVE_API_KEY"),browser_config=browser,embedding=embedding,connector=connector,oauth_service=oauth_service,concurrency=args.concurrency,mcp_client=mcp_client)
             return 0
         from .server import serve
         serve(args.port, args.memory, open_browser=not args.no_browser, work_dir=args.work_dir, repo_path=args.repo)

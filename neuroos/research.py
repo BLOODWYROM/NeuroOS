@@ -276,7 +276,7 @@ class Research:
         text = clean_text(content)
         if not text:
             raise ValueError("No readable source text")
-        if method not in ("https_text", "browser_dom"):
+        if method not in ("https_text", "browser_dom","pdf_text"):
             raise ValueError("Invalid source method")
         sha = hashlib.sha256(text.encode()).hexdigest()
         source_id = "s_" + hashlib.sha256((url+"\0"+sha+"\0"+method).encode()).hexdigest()[:20]
@@ -294,7 +294,12 @@ class Research:
         return self.public(record)
 
     def open(self, url: str) -> dict:
-        response = self.transport.request(url)
+        response = self.transport.request(url,types=TEXT_TYPES|{"application/pdf"})
+        if response.content_type=="application/pdf":
+            from .document_read import extract_document
+            parsed=extract_document(response.body,".pdf")
+            source=self.register(response.url,parsed["title"] or urlsplit(response.url).hostname,parsed["text"],"pdf_text")
+            return self.read(source["id"],0,5500)
         raw = response.body.decode("utf-8", errors="replace")
         if response.content_type in ("text/html", "application/xhtml+xml"):
             parser = PageText()

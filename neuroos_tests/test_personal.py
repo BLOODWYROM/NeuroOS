@@ -48,6 +48,21 @@ class PersonalTests(unittest.TestCase):
             return ANSWER
         WorkRuntime(self.store,ScriptedModel(off)).run(self.store.claim())
         self.assertEqual(self.store.get(j["id"])["status"],"answered")
+    def test_project_memory_scope_and_thread(self):
+        project=self.personal.create_project("Development")
+        other=self.personal.create_project("Private")
+        self.personal.save_memory("project:"+project["id"],"Project apple notes")
+        self.personal.save_memory("project:"+other["id"],"Apple secret")
+        j=self.store.create("apple",project_id=project["id"],memory_enabled=True)
+        def check(job,context):
+            self.assertEqual([x["content"] for x in context["memory"]],["Project apple notes"])
+            return ANSWER
+        WorkRuntime(self.store,ScriptedModel(check)).run(self.store.claim())
+        self.assertEqual(self.store.get(j["id"])["status"],"answered")
+        with self.assertRaises(ValueError):self.store.create("cross project",project_id=other["id"],parent_id=j["id"])
+        with self.assertRaises(ValueError):self.personal.delete_project(project["id"])
+        self.store.delete_job(j["id"]);self.personal.delete_project(project["id"])
+        self.assertEqual(self.personal.retrieve("apple",project_id=project["id"])["entries"],[])
     def test_hybrid_and_fallback(self):
         self.personal.save_memory("global","Vehicle")
         class Embed:

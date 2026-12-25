@@ -42,6 +42,7 @@ class DockerConfig:
     image: str
     socket: str = "/var/run/docker.sock"
     preview: bool = False
+    seccomp_profile: str | None = None
 
     def __post_init__(self):
         if not isinstance(self.image, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", self.image):
@@ -49,6 +50,13 @@ class DockerConfig:
         if not isinstance(self.socket, str) or not Path(self.socket).is_absolute() or "\0" in self.socket:
             raise ValueError("Docker socket must be an absolute local Unix socket path")
 
+        if self.seccomp_profile is not None:
+            profile=Path(self.seccomp_profile)
+            if not profile.is_absolute() or profile.is_symlink() or not profile.is_file() or profile.stat().st_size>200000:
+                raise ValueError("Browser seccomp profile must be an operator-reviewed bounded absolute JSON file")
+            data=json.loads(profile.read_text())
+            if not isinstance(data,dict) or data.get("defaultAction") not in ("SCMP_ACT_ERRNO","SCMP_ACT_KILL","SCMP_ACT_KILL_PROCESS") or not isinstance(data.get("syscalls"),list):
+                raise ValueError("Refusing non-deny-default seccomp profile")
     def cli(self):
         return ["docker", "--host", "unix://" + self.socket]
 
@@ -66,6 +74,7 @@ class DockerSandbox:
             "--no-healthcheck", "--restart", "no", "--stop-timeout", "3",
             "--network", "none", "--ipc", "none", "--read-only",
             "--cap-drop", "ALL", "--security-opt", "no-new-privileges=true",
+            *(["--security-opt","seccomp="+self.config.seccomp_profile] if self.config.seccomp_profile else []),
             "--pids-limit", "128", "--memory", "768m", "--memory-swap", "768m",
             "--cpus", "1.0", "--ulimit", "nofile=256:256", "--ulimit", "fsize=33554432:33554432",
             "--user", "65532:65532", "--log-driver", "none",

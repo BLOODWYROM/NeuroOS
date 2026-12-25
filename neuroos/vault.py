@@ -10,6 +10,7 @@ import sqlite3
 from pathlib import Path
 from contextlib import contextmanager
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.exceptions import InvalidTag
 
 def create_key(path):
     path=Path(path)
@@ -49,7 +50,9 @@ class Vault:
         aad=self._aad(name)
         with self.connect() as db:
             row=db.execute("SELECT nonce,ciphertext FROM secrets WHERE name=?",(name,)).fetchone()
-        return json.loads(self.cipher.decrypt(row[0],row[1],aad)) if row else None
+        if not row:return None
+        try:return json.loads(self.cipher.decrypt(row[0],row[1],aad))
+        except InvalidTag as exc:raise ValueError("Encrypted credential cannot be opened") from exc
     def pop(self,name):
         aad=self._aad(name)
         with self.connect() as db:

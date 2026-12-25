@@ -5,6 +5,7 @@ import io
 import re
 from pathlib import Path
 from PIL import Image, ImageOps
+from .document_read import FORMATS,extract_document
 
 MAX_INPUT_BYTES=750_000
 TEXT_EXT={".txt",".md",".csv",".json",".py",".js",".ts",".html",".css",".yaml",".yml",".sql",".xml"}
@@ -47,6 +48,9 @@ def validate_inputs(items):
             except (OSError,ValueError,Image.DecompressionBombError):
                 raise ValueError("Invalid or oversized PNG/JPEG")
             kind="image"
+        elif suffix in FORMATS:
+            raw=extract_document(raw,suffix)["text"].encode("utf-8")
+            kind="text"
         elif suffix in TEXT_EXT:
             if len(raw)>24000:
                 raise ValueError("Text attachment exceeds 24 KB")

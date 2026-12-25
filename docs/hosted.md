@@ -1,5 +1,7 @@
 # Hosted Floki preview: accounts and OAuth
 
+**Later implementation:** see [release readiness](release-readiness.md) for hosted authentication, additional provider integrations, parallel workers, manual browser control, PDF/Office reading and current remaining release gates.
+
 The legacy loopback dashboard is unchanged. The new hosted mode requires direct
 TLS and an operator-provisioned account. It is a **single-host authenticated
 preview**, not a public, horizontally scaled production deployment.

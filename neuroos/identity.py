@@ -115,10 +115,14 @@ class IdentityStore:
             with work.connect() as db:
                 db.execute("BEGIN IMMEDIATE")
                 db.execute("UPDATE schedules SET enabled=0")
-                for row in db.execute("SELECT id,status FROM jobs WHERE status IN ('queued','running','awaiting_approval')").fetchall():
-                    target="cancel_requested" if row["status"]=="running" else "cancelled"
+                db.execute("UPDATE triggers SET enabled=0")
+                for row in db.execute("SELECT id,status FROM jobs WHERE status IN ('queued','running','awaiting_approval','paused','pause_requested')").fetchall():
+                    target="cancel_requested" if row["status"] in ("running","pause_requested") else "cancelled"
                     db.execute("UPDATE jobs SET status=?,pending=NULL WHERE id=?",(target,row["id"]))
                     work._event(db,row["id"],target,{"message":"Account access disabled by operator"})
+    def enabled_id(self,uid):
+        if not isinstance(uid,str) or not re.fullmatch(r"[0-9a-f]{32}",uid):return False
+        with self.connect() as db:return bool(db.execute("SELECT 1 FROM users WHERE id=? AND enabled=1",(uid,)).fetchone())
     def allow_request(self,uid):
         now=time.monotonic()
         with self._rate_lock:

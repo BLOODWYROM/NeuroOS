@@ -48,7 +48,7 @@ class WorkStore:
             db.execute("BEGIN IMMEDIATE")
             columns={row[1] for row in db.execute("PRAGMA table_info(jobs)")}
             migrations={"network_allowed":"INTEGER NOT NULL DEFAULT 0","memory_enabled":"INTEGER NOT NULL DEFAULT 0",
-                        "parent_id":"TEXT","agent_id":"TEXT","agent_instructions":"TEXT","schedule_id":"TEXT","requested_model":"TEXT","connector_allowed":"INTEGER NOT NULL DEFAULT 0","skill_id":"TEXT","skill_instructions":"TEXT","connected_provider":"TEXT"}
+                        "parent_id":"TEXT","agent_id":"TEXT","agent_instructions":"TEXT","schedule_id":"TEXT","requested_model":"TEXT","connector_allowed":"INTEGER NOT NULL DEFAULT 0","skill_id":"TEXT","skill_instructions":"TEXT","connected_provider":"TEXT","direct_chat":"INTEGER NOT NULL DEFAULT 0","project_id":"TEXT","trigger_id":"TEXT","external_model_allowed":"INTEGER NOT NULL DEFAULT 0","mcp_allowed":"INTEGER NOT NULL DEFAULT 0"}
             for name,definition in migrations.items():
                 if name not in columns:
                     db.execute(f"ALTER TABLE jobs ADD COLUMN {name} {definition}")
@@ -57,6 +57,7 @@ class WorkStore:
     def connect(self):
         db = sqlite3.connect(self.path, timeout=10)
         db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys=ON")
         try:
             with db:
                 yield db
@@ -75,14 +76,27 @@ class WorkStore:
         job["network_allowed"] = bool(job["network_allowed"])
         job["memory_enabled"] = bool(job["memory_enabled"])
         job["connector_allowed"] = bool(job["connector_allowed"])
+        job["direct_chat"]=bool(job["direct_chat"])
+        job["external_model_allowed"]=bool(job["external_model_allowed"])
+        job["mcp_allowed"]=bool(job["mcp_allowed"])
         job["pending"] = json.loads(job["pending"]) if job["pending"] else None
         return job
 
-    def create(self, goal: str, effort: str = "medium", approve_writes: bool = False, *, repo_path: Path | None = None, new_project: bool = False, network_allowed: bool = False, memory_enabled: bool = False, parent_id: str | None = None, agent_id: str | None = None, requested_model: str | None = None, connector_allowed: bool = False, attachments=None, skill_id=None, connected_provider=None) -> dict:
+    def create(self, goal: str, effort: str = "medium", approve_writes: bool = False, *, repo_path: Path | None = None, new_project: bool = False, network_allowed: bool = False, memory_enabled: bool = False, parent_id: str | None = None, agent_id: str | None = None, requested_model: str | None = None, connector_allowed: bool = False, attachments=None, skill_id=None, connected_provider=None, direct_chat=False, project_id=None, external_model_allowed=False, mcp_allowed=False) -> dict:
         if not isinstance(goal, str) or not goal.strip() or len(goal) > 6000:
             raise ValueError("Goal must contain 1–6000 characters")
+        if effort=="auto":
+            effort="extra_high" if len(goal)>2500 else "high" if network_allowed or new_project or repo_path or attachments else "instant" if direct_chat and len(goal)<200 else "medium"
         if not isinstance(effort, str) or effort not in EFFORTS or type(approve_writes) is not bool or type(network_allowed) is not bool or type(memory_enabled) is not bool or type(connector_allowed) is not bool:
             raise ValueError("Invalid execution settings")
+        if type(mcp_allowed) is not bool or (mcp_allowed and (network_allowed or connector_allowed or connected_provider or direct_chat or external_model_allowed or attachments or repo_path or memory_enabled)):
+            raise ValueError("MCP requires exclusive authorization without private inputs or other external tools")
+        if type(external_model_allowed) is not bool:raise ValueError("Invalid external model authorization")
+        if isinstance(requested_model,str) and requested_model.startswith("openai:") and not external_model_allowed:raise ValueError("Explicit remote model authorization required")
+        if external_model_allowed and (not isinstance(requested_model,str) or not requested_model.startswith("openai:") or attachments or repo_path or connected_provider or connector_allowed or memory_enabled or agent_id or skill_id or project_id):
+            raise ValueError("Remote models require explicit selection and no private attachments, repository imports, memory, personal instructions, projects or connected apps")
+        if type(direct_chat) is not bool or (direct_chat and (network_allowed or connector_allowed or connected_provider or repo_path is not None or new_project)):
+            raise ValueError("Direct chat does not execute tools or access external providers")
         from .inputs import validate_inputs
         input_records=validate_inputs([] if attachments is None else attachments)
         if connected_provider is not None:
@@ -98,11 +112,18 @@ class WorkStore:
             if parent["status"] not in TERMINAL:
                 raise ValueError("Continue only a finished objective")
             ancestor=parent
+            if external_model_allowed:
+                while ancestor:
+                    if ancestor["connector_allowed"] or ancestor["mcp_allowed"] or ancestor["connected_provider"] or ancestor["memory_enabled"] or ancestor["agent_id"] or ancestor["skill_id"] or ancestor["project_id"] or self.inputs(ancestor["id"]) or self.repository_dir(ancestor["id"]):
+                        raise ValueError("Start a new conversation before using a remote model with private prior context")
+                    ancestor=self.get(ancestor["parent_id"],events=False) if ancestor["parent_id"] else None
+                ancestor=parent
             # Do not send prior connector-derived conversation content to public web tools.
-            while (network_allowed or connector_allowed or connected_provider) and ancestor:
-                if (ancestor["connector_allowed"] and (network_allowed or connected_provider)) or (ancestor["connected_provider"] and ancestor["connected_provider"]!=connected_provider) or self.inputs(ancestor["id"]):
+            while (network_allowed or connector_allowed or connected_provider or mcp_allowed) and ancestor:
+                if (ancestor["connector_allowed"] and (network_allowed or connected_provider or mcp_allowed)) or (ancestor["connected_provider"] and ancestor["connected_provider"]!=connected_provider) or (ancestor["mcp_allowed"] and not mcp_allowed) or (mcp_allowed and (ancestor["memory_enabled"] or self.repository_dir(ancestor["id"]))) or self.inputs(ancestor["id"]):
                     raise ValueError("Start a new conversation before enabling network access after private inputs or GitHub access")
                 ancestor=self.get(ancestor["parent_id"],events=False) if ancestor["parent_id"] else None
+            if project_id!=parent["project_id"]:raise ValueError("A conversation must remain within its project")
             if agent_id != parent["agent_id"]:
                 raise ValueError("A conversation must remain within its assistant scope")
         if requested_model is not None and (not isinstance(requested_model,str) or not 1<=len(requested_model)<=100):
@@ -119,6 +140,9 @@ class WorkStore:
             from .personal import PersonalStore
             skill=PersonalStore(self).skill(skill_id)
             skill_instructions=skill["instructions"]
+        if project_id is not None:
+            from .personal import PersonalStore
+            PersonalStore(self).project(project_id)
         job_id = uuid.uuid4().hex
         timestamp = now()
         repo_dir = self.root / "repositories" / job_id
@@ -134,13 +158,16 @@ class WorkStore:
         try:
             with self.connect() as db:
                 db.execute("BEGIN IMMEDIATE")
-                if db.execute("SELECT count(*) FROM jobs WHERE status IN ('queued','running','awaiting_approval','cancel_requested')").fetchone()[0] >= 50:
+                if db.execute("SELECT count(*) FROM jobs").fetchone()[0]>=500:
+                    raise RuntimeError("Workspace history limit reached; export or delete finished objectives")
+                if db.execute("SELECT count(*) FROM jobs WHERE status IN ('queued','running','awaiting_approval','cancel_requested','paused','pause_requested')").fetchone()[0] >= 50:
                     raise RuntimeError("Active queue is full")
+                if project_id is not None and not db.execute("SELECT 1 FROM projects WHERE id=?",(project_id,)).fetchone():raise ValueError("Project not found")
                 if agent_id is not None and not db.execute("SELECT 1 FROM personal_agents WHERE id=? AND enabled=1",(agent_id,)).fetchone():
                     raise ValueError("Assistant disabled")
-                db.execute("""INSERT INTO jobs(id,goal,effort,status,created,updated,approve_writes,network_allowed,memory_enabled,parent_id,agent_id,agent_instructions,requested_model,connector_allowed,skill_id,skill_instructions,connected_provider)
-                              VALUES(?,?,?,'queued',?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                           (job_id, goal.strip(), effort, timestamp, timestamp, approve_writes, network_allowed,memory_enabled,parent_id,agent_id,instructions,requested_model,connector_allowed,skill_id,skill_instructions,connected_provider))
+                db.execute("""INSERT INTO jobs(id,goal,effort,status,created,updated,approve_writes,network_allowed,memory_enabled,parent_id,agent_id,agent_instructions,requested_model,connector_allowed,skill_id,skill_instructions,connected_provider,direct_chat,project_id,external_model_allowed,mcp_allowed)
+                              VALUES(?,?,?,'queued',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                           (job_id, goal.strip(), effort, timestamp, timestamp, approve_writes, network_allowed,memory_enabled,parent_id,agent_id,instructions,requested_model,connector_allowed,skill_id,skill_instructions,connected_provider,direct_chat,project_id,external_model_allowed,mcp_allowed))
                 for name,kind,content,sha in input_records:
                     db.execute("INSERT INTO work_inputs VALUES(?,?,?,?,?)",(job_id,name,kind,content,sha))
                 self._event(db, job_id, "queued", {"message": "Objective queued for the work service"})
@@ -227,23 +254,43 @@ class WorkStore:
     def cancel(self, job_id: str) -> dict:
         job = self.get(job_id, events=False)
         status = job["status"]
-        if status in ("queued", "awaiting_approval", "running"):
-            target = "cancel_requested" if status == "running" else "cancelled"
+        if status in ("queued", "awaiting_approval", "running","paused","pause_requested"):
+            target = "cancel_requested" if status in ("running","pause_requested") else "cancelled"
             if not self.update(job_id, status, target, "Cancellation requested"):
                 raise RuntimeError("Job state changed; refresh and retry")
         return self.get(job_id)
 
+    def pause(self,job_id):
+        job=self.get(job_id,events=False);state=job["status"]
+        if state not in ("running","queued","awaiting_approval"):raise ValueError("Job cannot be paused")
+        target="pause_requested" if state=="running" else "paused"
+        if not self.update(job_id,state,target,"User requested manual pause"):
+            raise RuntimeError("Job state changed; refresh and retry")
+        return self.get(job_id)
+    def manual_browser(self,job_id,call):
+        from .work_tools import validate_call
+        job=self.get(job_id,events=False)
+        if job["status"]!="paused" or not job["network_allowed"]:
+            raise ValueError("Pause a web-authorized objective before taking control")
+        if not isinstance(call,dict) or call.get("tool") not in ("browser_navigate","browser_observe","browser_click","browser_type","browser_scroll"):
+            raise ValueError("Manual action must be a supported browser operation")
+        validate_call(call)
+        pending={"id":uuid.uuid4().hex,"call":call,"approved":True,"manual":True}
+        if not self.update(job_id,"paused","queued","User queued exact browser operation",pending=pending):
+            raise RuntimeError("Job state changed; refresh and retry")
+        return self.get(job_id)
     def resume(self, job_id: str) -> dict:
-        if not self.update(job_id, "interrupted", "queued", "User resumed interrupted objective"):
-            raise ValueError("Only interrupted jobs can be resumed")
+        state=self.get(job_id,events=False)["status"]
+        if state not in ("paused","interrupted") or not self.update(job_id,state,"queued","User resumed objective"):
+            raise ValueError("Only paused or interrupted jobs can be resumed")
         return self.get(job_id)
 
     def recover_interrupted(self):
         """Call only under the exclusive worker lock; never replay pending writes."""
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            for row in db.execute("SELECT id,status FROM jobs WHERE status IN ('running','cancel_requested')").fetchall():
-                state = "interrupted" if row["status"] == "running" else "cancelled"
+            for row in db.execute("SELECT id,status FROM jobs WHERE status IN ('running','cancel_requested','pause_requested')").fetchall():
+                state = {"running":"interrupted","cancel_requested":"cancelled","pause_requested":"paused"}[row["status"]]
                 db.execute("UPDATE jobs SET status=?,updated=?,pending=NULL WHERE id=?", (state, now(), row["id"]))
                 self._event(db, row["id"], state, {"message": "Previous worker exited; no automatic replay"})
 
@@ -285,3 +332,74 @@ class WorkStore:
         self.get(job_id,events=False)
         with self.connect() as db:
             return [dict(r) for r in db.execute("SELECT name,kind,content,sha256 FROM work_inputs WHERE job_id=? ORDER BY name",(job_id,))]
+
+    def revise_artifact(self,job_id,name,expected_sha,content):
+        from .work_tools import Workspace,name_check,text_artifact,TEXT_EXTENSIONS
+        directory=self.artifact_dir(job_id)
+        name=name_check(name)
+        if Path(name).suffix.lower() not in TEXT_EXTENSIONS or not isinstance(content,str) or len(content)>150000:
+            raise ValueError("Only bounded UTF-8 text artifacts can be edited")
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row=db.execute("SELECT status FROM jobs WHERE id=?",(job_id,)).fetchone()
+            if not row or row["status"] not in TERMINAL:raise ValueError("Finish or cancel the objective before revising artifacts")
+            ws=Workspace(directory)
+            if ws.info(name)["sha256"]!=expected_sha:raise ValueError("Original revision changed; reload")
+            path=Path(name);new=path.stem[:70]+"-rev-"+uuid.uuid4().hex[:10]+path.suffix
+            result=text_artifact(ws,{"name":new,"content":content})
+            self._event(db,job_id,"artifact_revision",{"message":"User saved immutable artifact revision","parent":name,"parent_sha256":expected_sha,**result})
+            return result["artifact"]
+
+    def delete_job(self,job_id):
+        self.get(job_id,events=False)
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row=db.execute("SELECT status FROM jobs WHERE id=?",(job_id,)).fetchone()
+            if not row or row["status"] not in TERMINAL:
+                raise ValueError("Only finished objectives can be deleted")
+            if db.execute("SELECT 1 FROM jobs WHERE parent_id=?",(job_id,)).fetchone():
+                raise ValueError("Delete conversation follow-ups before deleting this objective")
+            for category in ("artifacts","repositories","research"):
+                path=self.root/category/job_id
+                if path.is_symlink():raise ValueError("Invalid workspace path")
+                if path.exists():shutil.rmtree(path)
+            db.execute("DELETE FROM work_inputs WHERE job_id=?",(job_id,))
+            db.execute("DELETE FROM work_events WHERE job_id=?",(job_id,))
+            db.execute("DELETE FROM jobs WHERE id=?",(job_id,))
+
+    def export_job(self,job_id):
+        import io,zipfile
+        from .work_tools import Workspace
+        job=self.get(job_id)
+        if job["status"] not in TERMINAL:raise ValueError("Export a finished objective")
+        buffer=io.BytesIO();total=0
+        with zipfile.ZipFile(buffer,"w",zipfile.ZIP_DEFLATED) as archive:
+            def add(name,data):
+                nonlocal total
+                total+=len(data)
+                if total>50_000_000:raise ValueError("Export exceeds 50 MB")
+                archive.writestr(name,data)
+            add("objective.json",json.dumps(job,ensure_ascii=False,allow_nan=False,indent=2).encode())
+            ws=Workspace(self.artifact_dir(job_id))
+            for f in ws.list():add("artifacts/"+f["name"],ws.read(f["name"]))
+            for x in self.inputs(job_id):add("inputs/"+x["name"]+(".txt" if x["kind"]=="text" and Path(x["name"]).suffix.lower() in (".pdf",".docx",".xlsx",".pptx") else ".jpg" if x["kind"]=="image" else ""),x["content"])
+            from .research import Research,PublicHTTP
+            research_path=self.root/"research"/job_id
+            if research_path.is_dir() and not research_path.is_symlink():
+                research=Research(research_path,PublicHTTP())
+                for item in research.inventory():add("sources/"+item["id"]+".json",json.dumps(research.get(item["id"]),ensure_ascii=False).encode())
+        return buffer.getvalue()
+
+    def metrics(self):
+        from decimal import Decimal,InvalidOperation
+        with self.connect() as db:
+            statuses={r["status"]:r["n"] for r in db.execute("SELECT status,count(*) AS n FROM jobs GROUP BY status")}
+            usage={"input_tokens":0,"output_tokens":0,"reported_rounds":0};cost=Decimal(0);estimated=False
+            for row in db.execute("SELECT data FROM work_events WHERE kind='usage'"):
+                item=json.loads(row[0]);usage["reported_rounds"]+=1
+                usage["input_tokens"]+=item.get("input_tokens",item.get("prompt_eval_count",0))
+                usage["output_tokens"]+=item.get("output_tokens",item.get("eval_count",0))
+                if "estimated_usd" in item:
+                    try:cost+=Decimal(item["estimated_usd"]);estimated=True
+                    except InvalidOperation:pass
+            return {"statuses":statuses,"usage":usage,"estimated_usd":str(cost) if estimated else None}
