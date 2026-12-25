@@ -23,3 +23,17 @@ jobs:
       - run: python -m unittest discover -s neuroos_tests -v
       - run: |
           python -m neuroos run "Calculate 12 * 8 + 5" --memory :memory:
+
+  oci-integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install '.[documents]'
+      - name: Run the real isolated container integration test
+        run: |
+          docker pull python:3.12-slim
+          export NEUROOS_TEST_SANDBOX_IMAGE="$(docker image inspect --format '{{.Id}}' python:3.12-slim)"
+          python -m unittest neuroos_tests.test_repository.SandboxTests.test_real_oci_execution -v

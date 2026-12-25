@@ -1,0 +1,115 @@
+# Phase 2 — scoped engineering workspaces and offline OCI execution
+
+## Using the engineering agent
+
+Start the dashboard with an explicitly authorized local Git repository:
+
+```bash
+python -m neuroos dashboard --repo /absolute/path/to/your/repository
+```
+
+The Work composer offers **Snapshot authorized repository**. Checking it imports
+the committed HEAD tree for that job, not working-tree changes, untracked files,
+Git configuration, symlinks or submodules. It does not edit the original checkout.
+The operator chooses the path at process startup; neither the model nor the HTTP
+client can provide an arbitrary host path. Common credential filename patterns
+are excluded, but committed source can still contain secrets. Never attach a
+repository containing credentials or confidential data.
+
+Alternatively, select **New source project** to create an empty job-local
+workspace. The model can inspect the tree, read source ranges, make exact
+SHA-guarded edits, create new source files, list changes, and export a real
+Git-compatible patch or verified ZIP (2 MB output limit). Existing source
+must be inspected before editing. Full file replacements require reading all
+current lines; a targeted edit requires a uniquely matching observed text span.
+The original source and job edits are kept separately. To use a patch:
+
+```bash
+git apply --check /path/to/change.patch
+git apply /path/to/change.patch
+```
+
+Review the patch before applying. The tool does not create commits, push, deploy,
+install dependencies, delete source files or apply patches to the real repository.
+
+## Optional actual execution
+
+Install and configure Docker on a supported host separately. Use a trusted local
+Linux image containing `/bin/sh`, `tar`, `timeout` (coreutils) and the project
+runtime/dependencies required by your task. Provision and pin your own image;
+NeuroOS never downloads images. Obtain its immutable locally installed image ID:
+
+```bash
+IMAGE=$(docker image inspect --format '{{.Id}}' your-trusted-image)
+python -m neuroos worker --model YOUR_LOCAL_MODEL --sandbox-image "$IMAGE"
+```
+
+If Docker uses a different local Unix socket, pass its absolute path with
+`--docker-socket`. For example, a Docker Desktop installation may use
+`"$HOME/.docker/run/docker.sock"`. The worker checks that the configured socket
+exists, the exact image is locally available and it declares no writable volumes.
+No remote Docker host, model-specified image or host-shell fallback is supported.
+
+The model can propose a real argument vector such as
+`["python", "-m", "unittest", "discover"]` for a project. All sandbox commands
+require exact user approval regardless of the general file-write approval setting.
+Approvals are bound to the current source fingerprint. The runtime makes a stopped
+named container first, sends a bounded tar snapshot over stdin, executes only
+inside that container, reads actual output and inspects the container exit status.
+An exit failure, timeout or cancellation is not a successful receipt. Editing
+source invalidates stale test receipts. Output is capped; completed subprocess
+status is not evidence that a particular test suite was actually run correctly.
+
+Container policy: no network, no mounts of the host or Docker socket, read-only
+image, no Linux capabilities, non-root UID, no-new-privileges, PID/CPU/memory/file
+limits, bounded temporary writable filesystems, health checks disabled, no
+automatic image pull or restart, host-side timeouts and in-container command
+timeout, and cleanup by exact container name. Crash recovery records names
+locally and requires the original socket before removing unconfirmed containers.
+The worker refuses more executions when cleanup is unconfirmed. On host/daemon
+failure there is no absolute cleanup guarantee. The operator must inspect Docker
+if recovery fails. A trusted image and trusted local Docker daemon are required;
+a container is not a proven VM-strength boundary.
+
+Workspace changes inside an execution container are intentionally disposable.
+Use source-edit tools to persist changes. No dependency download or external
+network access is available. Prepare dependencies in the trusted image before
+running work. Do not expose Docker or this dashboard to untrusted users.
+
+## Optional offline browser preview
+
+With a trusted image that contains Python Playwright and compatible Chromium
+with a functioning Chromium sandbox, additionally enable:
+
+```bash
+python -m neuroos worker --model YOUR_LOCAL_MODEL --sandbox-image "$IMAGE" --browser-preview
+```
+
+Ask for a screenshot of a repository HTML file. The approved operation renders
+the file in an offline, ephemeral Chromium, verifies a 1280×800 PNG and offers
+the actual screenshot as a downloadable/previewable artifact. There is no
+live external URL navigation, persistent browser session, form submission,
+network egress, host desktop access, or user takeover yet. Chromium sandbox
+support is required; the adapter does not disable the browser sandbox to make
+a preview work. Browser and true container execution are infrastructure-gated.
+
+## Validated in this development workspace
+
+- Real committed Git snapshot and credential-like path/symlink exclusions.
+- Actual source editing, revision checks, inspection-before-edit enforcement.
+- Patch generated, checked and applied in a separate clean Git checkout, including
+  added empty file and missing trailing newline. Original repository unchanged.
+- New source project and actual ZIP export; archive reopened and contents checked.
+- HTTP permission boundary for operator-selected repository; no API host paths.
+- Mandatory sandbox approval and stale-source rejection, failure receipts and
+  durable cleanup registry (Docker transport is mocked only for targeted tests).
+- Existing phase-1 tests continue to pass.
+- Real Docker integration test is separately gated via
+  `NEUROOS_TEST_SANDBOX_IMAGE` and included in CI. It was skipped locally because
+  no Docker daemon is present; unprivileged Linux namespaces were also denied.
+  Chromium executable and Ollama were unavailable locally. Do not claim live
+  model, OCI or browser behavior until those integration checks run successfully.
+
+Next: isolated live browser control and research with egress controls and
+source attribution; semantic verification of engineering outcomes, project
+history and user-authorized Git branch/PR integration.

@@ -35,16 +35,18 @@
         <div class="composer-options">
           <label>Reasoning budget <select id="effort"><option value="instant">Instant</option><option value="medium" selected>Medium</option><option value="high">High</option><option value="extra_high">Extra high</option></select></label>
           <label><input type="checkbox" id="approve-writes"> Approve each file write</label>
+          <label><input type="checkbox" id="new-project"> New source project</label>
+          <label id="repo-option" hidden><input type="checkbox" id="include-repo"> Snapshot authorized repository <span id="repo-name"></span></label>
           <button class="primary" id="submit-job" type="submit">Run objective</button>
         </div>
-        <p class="muted">Work goals, results and tool receipts are stored locally in the work history. Files are isolated by objective. No browser access or code execution in this release.</p>
+        <p class="muted">Work goals, results and tool receipts are stored locally in the work history. Files are isolated by objective. Repository snapshots are opt-in; sandbox execution requires a configured Docker image and explicit approval.</p>
         <p id="work-error" class="error" role="alert" hidden></p>
       </form>
     </section>
     <aside class="card work-inspector">
       <div class="card-heading"><h2>Artifacts</h2></div>
       <div id="work-artifacts"><p class="muted">Created files appear here.</p></div>
-      <div id="file-preview" hidden><h3>Text preview</h3><pre id="file-text"></pre></div>
+      <div id="file-preview" hidden><h3>Artifact preview</h3><pre id="file-text"></pre><img id="file-image" hidden alt="Rendered repository HTML screenshot"></div>
       <div class="card-heading activity-heading"><h2>Activity</h2></div>
       <div id="work-events"><p class="muted">No active objective.</p></div>
     </aside>

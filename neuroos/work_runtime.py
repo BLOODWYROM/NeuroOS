@@ -1,4 +1,4 @@
-"""Model-driven local work loop. No shell, browser, network tools or host filesystem access."""
+"""Model-driven local work loop with optional offline OCI sandbox and scoped repository tools."""
 from __future__ import annotations
 
 import json
@@ -9,6 +9,8 @@ from typing import Protocol
 from .planners import LocalModelPlanner
 from .work_store import EFFORTS, WorkStore
 from .work_tools import Workspace, schemas, validate_call
+from .repository import Repository, digest
+from .sandbox import DockerConfig, DockerSandbox
 
 SYSTEM = """You are Floki, the NeuroOS work agent. Help the user achieve their objective.
 Choose a direct answer or execute real tools based on the objective. Only the listed tools exist.
@@ -23,7 +25,10 @@ Respond with exactly one JSON object in one of these forms:
 {"kind":"blocked","text":"What cannot be completed and why"}
 Batch at most four independent read-only calls; call writes one at a time. Prefer reusing existing
 artifacts when resuming. File creation cannot overwrite prior artifacts. For code/HTML files, do not
-claim tests or browser execution occurred. Evidence verifies the actual tool outputs, not the
+claim tests or browser execution occurred unless the corresponding sandbox tool returned successful evidence.
+Inspect repository files before editing and export a patch for code changes. Prefer repo_edit for targeted
+changes; repo_write replaces complete files and requires reading all current lines first. Sandbox commands
+operate on disposable snapshots; never imply writes there persist to the source. Evidence verifies the actual tool outputs, not the
 universal correctness of an answer. Use an empty evidence list only for direct, non-tool answers."""
 
 
@@ -56,14 +61,14 @@ class OllamaGateway:
         return json.loads(response["message"]["content"])
 
 
-def validate_decision(raw: dict) -> dict:
+def validate_decision(raw: dict, ws: Workspace | None = None) -> dict:
     if not isinstance(raw, dict):
         raise ValueError("Decision must be an object")
     kind = raw.get("kind")
     if kind == "tools":
         if set(raw) != {"kind", "calls"} or not isinstance(raw["calls"], list) or not 1 <= len(raw["calls"]) <= 4:
             raise ValueError("Invalid tool batch")
-        tools = [validate_call(call) for call in raw["calls"]]
+        tools = [validate_call(call, ws) for call in raw["calls"]]
         if len(tools) > 1 and any(tool.write for tool in tools):
             raise ValueError("Writes must run individually")
     elif kind in ("answer", "blocked"):
@@ -79,8 +84,8 @@ def validate_decision(raw: dict) -> dict:
 
 
 class WorkRuntime:
-    def __init__(self, store: WorkStore, model: Model):
-        self.store, self.model = store, model
+    def __init__(self, store: WorkStore, model: Model, sandbox: DockerConfig | None = None):
+        self.store, self.model, self.sandbox_config = store, model, sandbox
 
     def active(self, job_id):
         state = self.store.get(job_id, events=False)["status"]
@@ -91,8 +96,11 @@ class WorkRuntime:
     @staticmethod
     def _invoke(ws: Workspace, call: dict) -> dict:
         try:
-            tool = validate_call(call)
+            tool = validate_call(call, ws)
             result = tool.handler(ws, call["arguments"])
+            if call["tool"] == "sandbox_run" and (result["exit_code"] != 0 or result["timed_out"] or result["cancelled"]):
+                return {"tool": call["tool"], "ok": False, "result": result,
+                        "error": "Sandbox command did not exit successfully"}
             return {"tool": call["tool"], "ok": True, "result": result}
         except FileExistsError:
             message = "Artifact already exists; use a new name"
@@ -119,12 +127,18 @@ class WorkRuntime:
         self.active(job_id)
 
     @staticmethod
-    def _receipt_valid(receipt, ws):
+    def _receipt_valid(receipt, ws, current_fingerprint=None):
         if not receipt.get("ok"):
             return False
         result = receipt["result"]
         try:
             artifacts = [result["artifact"]] if "artifact" in result else result.get("artifacts", [])
+            if "workspace_fingerprint" in result and (ws.repository is None or
+                    (current_fingerprint or ws.repository.fingerprint()) != result["workspace_fingerprint"]):
+                return False
+            if "source" in result and "sha256" in result and (ws.repository is None or
+                    digest(ws.repository._read(result["source"])) != result["sha256"]):
+                return False
             return all(ws.info(item["name"]) == item for item in artifacts)
         except (OSError, ValueError):
             return False
@@ -132,7 +146,11 @@ class WorkRuntime:
     def run(self, job: dict):
         job_id = job["id"]
         try:
-            ws = Workspace(self.store.artifact_dir(job_id))
+            repo_dir = self.store.repository_dir(job_id)
+            repository = Repository(repo_dir) if repo_dir else None
+            sandbox = DockerSandbox(self.sandbox_config, lambda: self.store.get(job_id, events=False)["status"] != "running",
+                                    self.store.root / "sandbox-recovery") if self.sandbox_config and repository else None
+            ws = Workspace(self.store.artifact_dir(job_id), repository, sandbox)
             pending = job.get("pending")
             if pending:
                 # Consume exact approved call before dispatch; crash recovery never replays it.
@@ -141,7 +159,11 @@ class WorkRuntime:
                         self.store.update(job_id, "running", "failed", "Unconfirmed approval")
                     return
                 call = pending["call"]
-                if not validate_call(call).write:
+                if pending.get("workspace_fingerprint") and (repository is None or
+                        repository.fingerprint() != pending["workspace_fingerprint"]):
+                    self.store.update(job_id, "running", "failed", "Source changed after approval; operation was not dispatched")
+                    return
+                if not validate_call(call, ws).write:
                     raise ValueError("Invalid approved operation")
                 self.execute(job_id, ws, [call])
             while self.active(job_id):
@@ -161,15 +183,21 @@ class WorkRuntime:
                         content = item["result"]["content"]
                         item["result"] = {**item["result"], "content": content[:6000],
                                           "truncated": len(content) > 6000}
+                    if "result" in item and "output" in item["result"]:
+                        output = item["result"]["output"]
+                        item["result"] = {**item["result"], "output": output[:6000],
+                                          "observation_truncated": len(output) > 6000}
                     observations.append(item)
-                context = {"objective": job["goal"], "effort": job["effort"], "tools": schemas(),
+                current_fingerprint = repository.fingerprint() if repository else None
+                context = {"objective": job["goal"], "effort": job["effort"], "tools": schemas(ws),
+                           "repository": repository.summary() if repository else None,
                            "observations_untrusted": observations, "artifact_inventory": ws.list(),
-                           "prior_receipt_ids": [e["seq"] for e in receipts if e["ok"]],
+                           "prior_receipt_ids": [e["seq"] for e in receipts if self._receipt_valid(e, ws, current_fingerprint)],
                            "remaining_rounds": EFFORTS[job["effort"]] - job["rounds"] - 1,
                            "recent_errors": [e["message"] for e in job["events"] if e["kind"] == "invalid_decision"][-3:]}
                 self.store.event(job_id, "model", {"message": "Requesting next action", "model": model})
                 try:
-                    decision = validate_decision(self.model.decide(job, context))
+                    decision = validate_decision(self.model.decide(job, context), ws)
                 except (ValueError, KeyError, TypeError) as exc:
                     self.store.event(job_id, "invalid_decision", {"message": "Model output rejected: " + type(exc).__name__})
                     continue
@@ -198,9 +226,32 @@ class WorkRuntime:
                     self.store.update(job_id, "running", status, message, output=decision["text"])
                     return
                 calls = decision["calls"]
-                if job["approve_writes"] and validate_call(calls[0]).write:
-                    self.store.update(job_id, "running", "awaiting_approval", "Review the exact artifact write",
-                                      pending={"id": uuid.uuid4().hex, "call": calls[0], "approved": False})
+                proposed = validate_call(calls[0], ws)
+                if calls[0]["tool"] in ("repo_write", "repo_edit"):
+                    args = calls[0]["arguments"]
+                    inspected = any(e["tool"] == "repo_tree" and e["ok"] for e in receipts)
+                    reads = [e["result"] for e in receipts if e["ok"] and e["tool"] == "repo_read"
+                             and e["result"].get("source") == args["path"]
+                             and e["result"].get("sha256") == args["expected_sha"]]
+                    if calls[0]["tool"] == "repo_edit":
+                        read = any(args["old_text"] and args["old_text"] in r["content"] for r in reads)
+                    elif args["expected_sha"] == "new":
+                        read = True
+                    else:
+                        # Full replacement must not discard source lines the agent never saw.
+                        covered = 0
+                        for r in sorted(reads, key=lambda r:r["start_line"]):
+                            if r["start_line"] > covered + 1:
+                                break
+                            covered = max(covered, r["end_line"])
+                        read = bool(reads) and covered >= reads[0]["total_lines"]
+                    if not inspected or not read:
+                        self.store.event(job_id, "invalid_decision", {"message": "Inspect repo_tree and read the current source before editing"})
+                        continue
+                if proposed.approval or (job["approve_writes"] and proposed.write):
+                    self.store.update(job_id, "running", "awaiting_approval", "Review the exact proposed operation",
+                                      pending={"id": uuid.uuid4().hex, "call": calls[0], "approved": False,
+                                               "workspace_fingerprint": repository.fingerprint() if proposed.requires_repo and repository else None})
                     return
                 self.execute(job_id, ws, calls)
         except Exception as exc:
@@ -209,7 +260,7 @@ class WorkRuntime:
             self.active(job_id)
 
 
-def serve_worker(store: WorkStore, model: Model):
+def serve_worker(store: WorkStore, model: Model, sandbox: DockerConfig | None = None):
     """Real independent process; exclusive local lock prevents unsafe duplicate recovery."""
     try:
         import fcntl
@@ -220,14 +271,21 @@ def serve_worker(store: WorkStore, model: Model):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise RuntimeError("Another worker owns this work directory") from exc
+        recovery = store.root / "sandbox-recovery"
+        if sandbox:
+            DockerSandbox(sandbox, recovery_dir=recovery).recover()
+        elif recovery.exists() and any(recovery.glob("neuroos-*.json")):
+            raise RuntimeError("Unconfirmed sandbox cleanup; restart with original Docker configuration")
         store.recover_interrupted()
-        runtime = WorkRuntime(store, model)
+        runtime = WorkRuntime(store, model, sandbox)
         print("NeuroOS work worker online. Ctrl+C stops at the current process boundary.", flush=True)
         try:
             while True:
                 job = store.claim()
                 if job:
                     runtime.run(job)
+                    if sandbox:
+                        DockerSandbox(sandbox, recovery_dir=recovery).recover()
                 else:
                     time.sleep(.4)
         except KeyboardInterrupt:

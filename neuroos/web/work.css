@@ -32,3 +32,5 @@
 #worker-status.offline{color:#f1c57f}
 @media(max-width:1100px){.work-layout{grid-template-columns:200px minmax(0,1fr)}.work-inspector{grid-column:2}}
 @media(max-width:700px){.work-layout{grid-template-columns:1fr}.work-inspector{grid-column:1}.job-list{max-height:180px}.workspace-nav{order:3}.topbar{flex-wrap:wrap;height:auto}.work-main{min-height:490px}.head-right .version{display:none}}
+
+#file-image{display:block;width:100%;height:auto;border-radius:8px;margin-top:8px}

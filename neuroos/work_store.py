@@ -5,6 +5,7 @@ import json
 import os
 import re
 import sqlite3
+import shutil
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
@@ -62,21 +63,38 @@ class WorkStore:
         job["pending"] = json.loads(job["pending"]) if job["pending"] else None
         return job
 
-    def create(self, goal: str, effort: str = "medium", approve_writes: bool = False) -> dict:
+    def create(self, goal: str, effort: str = "medium", approve_writes: bool = False, *, repo_path: Path | None = None, new_project: bool = False) -> dict:
         if not isinstance(goal, str) or not goal.strip() or len(goal) > 6000:
             raise ValueError("Goal must contain 1–6000 characters")
         if not isinstance(effort, str) or effort not in EFFORTS or type(approve_writes) is not bool:
             raise ValueError("Invalid execution settings")
         job_id = uuid.uuid4().hex
         timestamp = now()
-        with self.connect() as db:
-            db.execute("BEGIN IMMEDIATE")
-            if db.execute("SELECT count(*) FROM jobs WHERE status IN ('queued','running','awaiting_approval','cancel_requested')").fetchone()[0] >= 50:
-                raise RuntimeError("Active queue is full")
-            db.execute("""INSERT INTO jobs(id,goal,effort,status,created,updated,approve_writes)
-                          VALUES(?,?,?,'queued',?,?,?)""",
-                       (job_id, goal.strip(), effort, timestamp, timestamp, approve_writes))
-            self._event(db, job_id, "queued", {"message": "Objective queued for the work service"})
+        repo_dir = self.root / "repositories" / job_id
+        repo_info = None
+        if type(new_project) is not bool or (repo_path is not None and new_project):
+            raise ValueError("Choose either a repository snapshot or a new project")
+        if new_project:
+            from .repository import empty_project
+            repo_info = empty_project(repo_dir)
+        elif repo_path is not None:
+            from .repository import snapshot
+            repo_info = snapshot(Path(repo_path), repo_dir)
+        try:
+            with self.connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                if db.execute("SELECT count(*) FROM jobs WHERE status IN ('queued','running','awaiting_approval','cancel_requested')").fetchone()[0] >= 50:
+                    raise RuntimeError("Active queue is full")
+                db.execute("""INSERT INTO jobs(id,goal,effort,status,created,updated,approve_writes)
+                              VALUES(?,?,?,'queued',?,?,?)""",
+                           (job_id, goal.strip(), effort, timestamp, timestamp, approve_writes))
+                self._event(db, job_id, "queued", {"message": "Objective queued for the work service"})
+                if repo_info:
+                    self._event(db, job_id, "repository", {"message": "Source workspace prepared" if new_project else "Authorized committed source snapshot imported", **repo_info})
+        except BaseException:
+            if repo_info:
+                shutil.rmtree(repo_dir)
+            raise
         return self.get(job_id)
 
     def get(self, job_id: str, *, events: bool = True) -> dict:
@@ -181,3 +199,8 @@ class WorkStore:
         if directory.resolve() != directory:
             raise ValueError("Invalid artifact directory")
         return directory
+
+    def repository_dir(self, job_id: str) -> Path | None:
+        self.get(job_id, events=False)
+        directory = self.root / "repositories" / job_id
+        return directory if (directory / "manifest.json").is_file() else None

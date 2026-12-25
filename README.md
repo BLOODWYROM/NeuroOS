@@ -2,7 +2,7 @@
 
 NeuroOS is a local-first autonomous assistant project. It includes a guarded
 desktop-agent lab and a model-driven work workspace. This release is a bounded
-local foundation, not a production cloud operating system.
+local foundation with opt-in engineering workspaces, not a production cloud operating system.
 
 ## Start the work workspace
 
@@ -50,6 +50,15 @@ Markdown, CSV, JSON, HTML and code artifacts work without it; generated code and
 HTML are downloads, never executed. Text previews are rendered as literal text.
 PDF generation currently requires ASCII text.
 
+## Engineering workspace and optional sandbox
+
+Start the dashboard with `--repo /absolute/path/to/repository`, then opt in to a
+committed source snapshot in the composer; or select **New source project**.
+The agent can inspect, edit and export a patch or ZIP without altering the
+source checkout. A separate operator-configured Docker image enables approved
+offline command execution and optional local HTML screenshots. See
+[Phase 2 setup, security model and limits](docs/sandbox-engineering.md).
+
 ## Desktop agent (existing)
 
 The Desktop Lab tab contains a clearly labelled simulated desktop with Notes,
@@ -69,10 +78,10 @@ Work goals, answers, tool receipts and files are stored in the local work folder
 they are not encrypted. Do not use it with confidential or regulated data.
 The separate desktop audit DB still stores only structured outcomes.
 
-There is no cloud VM, web search, actual browser control, terminal/code
-execution, OAuth, scheduling, external account action or multi-user
-authentication in this phase. Only job-scoped artifacts and bounded arithmetic
-are accessible to the work model. Do not expose the HTTP server remotely.
+There is no cloud VM, web search, live external browser control, OAuth,
+scheduling, external account action or multi-user authentication yet.
+The optional offline sandbox and engineering workspace require explicit
+operator configuration. No model command is ever executed on the host. Do not expose the HTTP server remotely.
 Live Ollama quality, native desktop behavior, and browser compatibility require
 testing on target hardware.
 

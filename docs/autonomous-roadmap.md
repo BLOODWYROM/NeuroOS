@@ -50,10 +50,10 @@ imply scale, semantic accuracy, or live model validation.
 | Model gateway and intent | One local desktop planner | Local model selects direct answer, tool loop, or blocker; configured model by effort; four round budgets | Provider gateway, streaming tokens, automatic capability/cost router, vision for work, real model quality evaluations |
 | Agent execution | Single visual action loop | Durable queue, model-driven tool rounds, parallel independent reads, serial writes, receipts, replanning, cancellation, exact-write approval, explicit crash recovery | General dependency DAG, time/cost quotas across tasks, stronger semantic verification, distributed leases |
 | Unified experience | Desktop demo | Shared Work and Desktop Lab UI, objective history, search, model name, reasoning-budget selector, progress and artifact panel | True multi-turn chat/context, projects, attachments, voice, light theme, streaming and responsive browser QA |
-| Computer use | Virtual desktop + opt-in local macOS | Existing guarded local CLI retained | Isolated browser/computer per session, Playwright/CDP, DOM vision, live takeover, safe uploads, downloads and remote desktop |
+| Computer use | Virtual desktop + opt-in local macOS | Existing guarded local CLI retained; Phase 2 offline HTML screenshot adapter (infrastructure-gated) | Isolated browser/computer per session, Playwright/CDP, DOM vision, live takeover, safe uploads, downloads and remote desktop |
 | Research | Absent | No fabricated research tool; worker reports blockers | Search provider, isolated URL reader, SSRF controls, provenance, citation verifier, research evaluations |
 | Artifacts | Virtual note only | Real text/Markdown/CSV/JSON/code/HTML, PDF/DOCX/PPTX/XLSX; immutable job-local files, read-back hashes, text preview and downloads | Image generation, ZIP, rich format previews, editors, revisions, complex layout/Unicode PDF, dashboards, attachment input |
-| Software engineering | Absent | Source-code files can be generated/downloaded but never executed | Repository mounts, isolated terminal, Git connector, build/test/deploy, approvals and sandbox egress |
+| Software engineering | Absent | Phase 2: authorized committed Git snapshot, new project, SHA-guarded source reads/edits, patch/ZIP export, approval-gated offline Docker command adapter | Live OCI validation, project dependencies, branch/PR connector, deployment, stronger VM isolation and egress |
 | Memory | Local aggregate audit | Separate durable objective/receipt history, bounded recent observation context | Consent/erase/export, multi-turn semantic/project/user memory, embeddings, hybrid retrieval and tenant isolation |
 | Personal agents | Absent | Worker persists queued/approval jobs across interruptions; separate process runs without tab | Recurring cron/event triggers, personal agent configuration, notifications and durable distributed workers |
 | Connectors / skills | Absent | Tool registry exposes typed schema and rejects unknown calls | OAuth, vault, scoped connector adapters/MCP, skills registry, revocation |
@@ -104,7 +104,7 @@ imply scale, semantic accuracy, or live model validation.
    tool calls, parallel calculation, actual file formats, HTTP authorization,
    cancellations, unsafe names, stale approvals, failure adaptation and recovery.
    Validate live Ollama inference on target hardware before claiming model quality.
-2. **Sandbox and engineering.** Provision isolated per-job container or VM
+2. **Sandbox and engineering (in progress; see [Phase 2 setup](sandbox-engineering.md)).** Provision isolated per-job container or VM
    infrastructure, no host mounts by default, network egress controls and quotas.
    Add scoped repo/file/terminal adapters, test runner, Git approval flow and
    read-only application preview. Require sandbox escape, network, authorization
@@ -139,3 +139,13 @@ citations, or simulated integrations are introduced by Phase 1.
   had no Chromium executable. UI layout and downloads still need live browser QA.
 - Ollama was not installed in this environment; live model execution remains
   unverified. No external account or native desktop action was attempted.
+
+## Phase 2 implementation record
+
+The repository inspection/edit/export path now operates on real isolated local
+source snapshots; new source projects are also supported. Source writes never
+touch the authorized checkout. Patches were verified with real Git and ZIPs
+were reopened. An optional no-network Docker execution adapter and offline
+Chromium screenshot adapter are implemented, with explicit configuration and
+per-operation approvals. OCI/browser execution is unverified in this workspace;
+no host execution fallback exists. See [Phase 2 setup and limits](sandbox-engineering.md).

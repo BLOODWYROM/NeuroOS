@@ -10,6 +10,7 @@ from pathlib import Path
 from urllib.parse import urlsplit, unquote
 import re
 from .work_store import WorkStore
+from .repository import Repository
 from .work_tools import Workspace
 
 from .backends import DemoBackend
@@ -62,12 +63,14 @@ class Controller:
             return self.state()
 
 
-def make_server(port: int, memory_path: str, work_dir: str | None = None):
+def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_path: str | None = None):
     if not 0 <= port <= 65535:
         raise ValueError("Invalid port")
     controller = Controller(memory_path)
     token = secrets.token_urlsafe(32)
     work = WorkStore(work_dir) if work_dir is not None else None
+    repository = Path(repo_path).expanduser().resolve(strict=True) if repo_path else None
+    snapshot_lock = threading.Lock()
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):
@@ -84,7 +87,7 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None):
             self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("X-Frame-Options", "DENY")
             self.send_header("Content-Security-Policy",
-                             "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'")
+                             "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'")
             self.end_headers()
             try:
                 self.wfile.write(data)
@@ -124,7 +127,8 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None):
                                     online = True
                         except (ImportError, OSError):
                             pass
-                        return self.json_response({"jobs": work.list(), "worker_online": online})
+                        return self.json_response({"jobs": work.list(), "worker_online": online, "repository_available": repository is not None,
+                                                   "repository_name": repository.name if repository else None})
                     match = re.fullmatch(r"/api/work/jobs/([0-9a-f]{32})(?:/files/([^/]+))?", path)
                     if match:
                         job_id, filename = match.groups()
@@ -134,6 +138,8 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None):
                             filename = unquote(filename)
                             return self.send(ws.read(filename), content_type="application/octet-stream", filename=filename)
                         job["artifacts"] = ws.list()
+                        repo_dir = work.repository_dir(job_id)
+                        job["repository"] = Repository(repo_dir).summary() if repo_dir else None
                         return self.json_response(job)
                     return self.json_response({"error": "Not found"}, 404)
                 except FileNotFoundError:
@@ -165,9 +171,22 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None):
                     if work is None:
                         return self.json_response({"error": "Work service not configured"}, 503)
                     if path == "/api/work/jobs":
-                        if set(data) != {"goal", "effort", "approve_writes"}:
+                        include_repo = data.pop("include_repository", False)
+                        new_project = data.pop("new_project", False)
+                        if set(data) != {"goal", "effort", "approve_writes"} or type(include_repo) is not bool or type(new_project) is not bool or (include_repo and new_project):
                             raise ValueError("Goal, effort and approval preference required")
-                        return self.json_response(work.create(**data), 201)
+                        if include_repo and repository is None:
+                            raise ValueError("No repository was authorized at dashboard startup")
+                        if include_repo:
+                            if not snapshot_lock.acquire(blocking=False):
+                                raise RuntimeError("A repository snapshot is already being imported")
+                            try:
+                                job = work.create(**data, repo_path=repository)
+                            finally:
+                                snapshot_lock.release()
+                        else:
+                            job = work.create(**data, new_project=new_project)
+                        return self.json_response(job, 201)
                     match = re.fullmatch(r"/api/work/jobs/([0-9a-f]{32})/(cancel|approve|resume)", path)
                     if not match:
                         return self.json_response({"error": "Not found"}, 404)
@@ -182,13 +201,15 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None):
                 return self.json_response(controller.command(path, data))
             except (ValueError, RuntimeError, KeyError) as exc:
                 return self.json_response({"error": str(exc)}, 400)
+            except OSError:
+                return self.json_response({"error": "Local filesystem operation failed"}, 400)
 
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     return server, controller
 
 
-def serve(port: int, memory_path: str, *, open_browser: bool = True, work_dir: str = "memory/work"):
-    server, controller = make_server(port, memory_path, work_dir)
+def serve(port: int, memory_path: str, *, open_browser: bool = True, work_dir: str = "memory/work", repo_path: str | None = None):
+    server, controller = make_server(port, memory_path, work_dir, repo_path)
     url = f"http://127.0.0.1:{server.server_port}"
     print(f"NeuroOS control center: {url}\nDesktop lab is simulated. Work jobs require the separately running worker. Press Ctrl+C to stop.")
     if open_browser:

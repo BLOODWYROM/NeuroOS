@@ -4,7 +4,7 @@
   const token = document.querySelector('meta[name="neuroos-token"]').content;
   const active = new Set(["queued", "running", "cancel_requested", "awaiting_approval"]);
   const labels = {queued:"Queued",running:"Working",cancel_requested:"Cancelling",awaiting_approval:"Approval needed",answered:"Answered",delivered:"Tool outputs verified",reported_done:"Reported, not verified",failed:"Failed",blocked:"Blocked",cancelled:"Cancelled",interrupted:"Interrupted"};
-  let jobs = [], selected = null, revision = 0, refreshing = false, sending = false, rendered = "";
+  let jobs = [], selected = null, revision = 0, refreshing = false, sending = false, rendered = "", previewUrl = null;
   function node(tag, value, className) {
     const result = document.createElement(tag);
     if (value !== undefined) result.textContent = value;
@@ -24,6 +24,7 @@
   }
   function select(id) {
     selected = id; revision++; rendered=""; $("file-preview").hidden = true;
+    if(previewUrl){URL.revokeObjectURL(previewUrl);previewUrl=null;}
     $("job-actions").replaceChildren();
     if (!id) {
       $("job-detail").replaceChildren(node("h2","What would you like to accomplish?"),node("p","Ask a question, calculate a result, or create a document, spreadsheet, presentation or code file."));
@@ -64,7 +65,11 @@
     const blob = await response.blob();
     if (preview) {
       if (selected !== id) return;
-      $("file-text").textContent = (await blob.text()).slice(0,24000);
+      const isImage = /\.png$/i.test(file.name);
+      if(previewUrl){URL.revokeObjectURL(previewUrl);previewUrl=null;}
+      $("file-image").hidden=!isImage;$("file-text").hidden=isImage;
+      if(isImage){previewUrl=URL.createObjectURL(new Blob([blob],{type:"image/png"}));$("file-image").src=previewUrl;}
+      else $("file-text").textContent = (await blob.text()).slice(0,24000);
       $("file-preview").hidden=false;
     } else {
       const url = URL.createObjectURL(blob);
@@ -76,13 +81,14 @@
     const detail = $("job-detail");
     detail.replaceChildren(node("h2",j.goal),node("p",labels[j.status] || j.status,"job-status"),
       node("p",j.effort.replace("_"," ")+" · "+j.rounds+" model round(s)"+(j.model?" · "+j.model:""),"muted"));
+    if(j.repository)detail.append(node("p",(j.repository.commit==="new"?"New source project":"Repository snapshot · "+j.repository.commit.slice(0,12))+" · "+j.repository.files+" files · "+j.repository.excluded_count+" excluded","muted"));
     if(j.output) detail.append(node("div",j.output,"response"));
     if(j.status==="delivered") detail.append(node("p","Referenced tool outputs were checked; the overall answer may still require review.","muted"));
     if(j.status==="queued") detail.append(node("p","Waiting for the independent local worker."));
     $("job-actions").replaceChildren();
     if(j.status==="awaiting_approval" && j.pending) {
-      detail.append(node("h3","Review exact file write"),node("pre",JSON.stringify(j.pending.call,null,2),"pending-call"));
-      $("job-actions").append(action("Approve write","jobs/"+j.id+"/approve",{allowed:true,approval_id:j.pending.id}),action("Decline","jobs/"+j.id+"/approve",{allowed:false,approval_id:j.pending.id}));
+      detail.append(node("h3","Review exact proposed operation"),node("pre",JSON.stringify(j.pending.call,null,2),"pending-call"));
+      $("job-actions").append(action("Approve operation","jobs/"+j.id+"/approve",{allowed:true,approval_id:j.pending.id}),action("Decline","jobs/"+j.id+"/approve",{allowed:false,approval_id:j.pending.id}));
     }
     if(active.has(j.status) && j.status!=="cancel_requested") $("job-actions").append(action("Cancel","jobs/"+j.id+"/cancel"));
     if(j.status==="interrupted") $("job-actions").append(action("Resume","jobs/"+j.id+"/resume"));
@@ -90,7 +96,7 @@
       const row=node("div",undefined,"file-row"), controls=node("div",undefined,"file-actions");
       row.append(node("strong",file.name),node("small",file.bytes+" bytes · SHA-256 "+file.sha256.slice(0,12)+"…"));
       for(const preview of [false,true]){
-        if(preview && /\.(pdf|docx|xlsx|pptx)$/i.test(file.name))continue;
+        if(preview && /\.(pdf|docx|xlsx|pptx|zip)$/i.test(file.name))continue;
         const b=node("button",preview?"Preview":"Download");
         b.addEventListener("click",()=>getFile(j.id,file,preview).catch(e=>error(e.message)));controls.append(b);
       }
@@ -102,6 +108,10 @@
       row.append(node("strong",e.kind==="receipt"?e.tool+(e.ok?" · verified output":" · failed"):e.message || e.kind),node("small",new Date(e.at).toLocaleTimeString()));
       if(e.kind==="receipt"&&!e.ok)row.append(node("small",e.error));
       if(e.kind==="receipt"&&e.ok&&e.result.value!==undefined)row.append(node("small","Result: "+e.result.value));
+      if(e.kind==="receipt"&&e.result?.exit_code!==undefined){
+        const d=node("details");d.append(node("summary","Exit "+e.result.exit_code+" · "+e.result.duration_ms+" ms"),node("pre",e.result.output,"pending-call"));row.append(d);
+      }
+      if(e.kind==="receipt"&&e.result?.source)row.append(node("small",e.result.source));
       return row;
     }));
   }
@@ -111,6 +121,9 @@
     try{
       const state=await request("jobs");
       jobs=state.jobs;renderList();
+      $("repo-option").hidden=!state.repository_available;
+      $("repo-name").textContent=state.repository_name?"("+state.repository_name+")":"";
+      if(!state.repository_available)$("include-repo").checked=false;
       $("worker-status").textContent=state.worker_online?"Local work worker online":"Worker offline. Start neuroos worker --model YOUR_LOCAL_MODEL.";
       $("worker-status").classList.toggle("offline",!state.worker_online);
       if(id) {
@@ -124,10 +137,12 @@
   $("work-form").addEventListener("submit",async e=>{
     e.preventDefault();if(sending)return;sending=true;$("submit-job").disabled=true;error("");
     try{
-      const j=await request("jobs",{goal:$("objective").value,effort:$("effort").value,approve_writes:$("approve-writes").checked});
+      const j=await request("jobs",{goal:$("objective").value,effort:$("effort").value,approve_writes:$("approve-writes").checked,include_repository:$("include-repo").checked,new_project:$("new-project").checked});
       $("objective").value="";select(j.id);
     }catch(err){error(err.message);}finally{sending=false;$("submit-job").disabled=false;}
   });
+  $("include-repo").addEventListener("change",()=>{if($("include-repo").checked)$("new-project").checked=false;});
+  $("new-project").addEventListener("change",()=>{if($("new-project").checked)$("include-repo").checked=false;});
   $("new-job").addEventListener("click",()=>select(null));
   $("job-search").addEventListener("input",renderList);
   for(const [tab,showWork] of [["work-tab",true],["lab-tab",false]]){

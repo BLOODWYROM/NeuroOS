@@ -74,10 +74,14 @@ def main(argv=None) -> int:
     dashboard.add_argument("--memory", default="memory/neuroos.sqlite3")
     dashboard.add_argument("--no-browser", action="store_true")
     dashboard.add_argument("--work-dir", default="memory/work", help="Local persistent job store")
+    dashboard.add_argument("--repo", help="Authorize one local Git repository for explicit per-objective committed snapshots")
     worker = sub.add_parser("worker", help="Run the independent local work queue service")
     worker.add_argument("--work-dir", default="memory/work")
     worker.add_argument("--model", required=True, help="Installed local Ollama model")
     worker.add_argument("--port", type=int, default=11434, help="Local Ollama HTTP port")
+    worker.add_argument("--sandbox-image", help="Trusted locally installed immutable Docker sha256 image ID")
+    worker.add_argument("--docker-socket", default="/var/run/docker.sock", help="Explicit local Unix Docker socket")
+    worker.add_argument("--browser-preview", action="store_true", help="Enable offline HTML screenshot tool in a compatible sandbox image")
     for effort in ("instant", "medium", "high", "extra-high"):
         worker.add_argument(f"--{effort}-model", help="Optional installed model override")
     try:
@@ -89,10 +93,16 @@ def main(argv=None) -> int:
             from .work_store import EFFORTS, WorkStore
             overrides = {effort: getattr(args, effort + "_model") for effort in EFFORTS
                          if getattr(args, effort + "_model")}
-            serve_worker(WorkStore(args.work_dir), OllamaGateway(args.model, overrides, args.port))
+            from .sandbox import DockerConfig, DockerSandbox
+            if args.browser_preview and not args.sandbox_image:
+                raise ValueError("--browser-preview requires --sandbox-image")
+            sandbox = DockerConfig(args.sandbox_image, args.docker_socket, args.browser_preview) if args.sandbox_image else None
+            if sandbox:
+                DockerSandbox(sandbox).preflight()
+            serve_worker(WorkStore(args.work_dir), OllamaGateway(args.model, overrides, args.port), sandbox)
             return 0
         from .server import serve
-        serve(args.port, args.memory, open_browser=not args.no_browser, work_dir=args.work_dir)
+        serve(args.port, args.memory, open_browser=not args.no_browser, work_dir=args.work_dir, repo_path=args.repo)
         return 0
     except (ValueError, RuntimeError, OSError) as exc:
         print(f"NeuroOS: {exc}", file=sys.stderr)

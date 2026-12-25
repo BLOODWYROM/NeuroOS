@@ -17,8 +17,8 @@ from .backends import evaluate
 
 MAX_FILE = 2_000_000
 MAX_FILES = 24
-TEXT_EXTENSIONS = {".txt", ".md", ".csv", ".json", ".py", ".js", ".ts", ".html", ".css", ".sql", ".yaml", ".xml"}
-OFFICE_EXTENSIONS = {".docx", ".xlsx", ".pptx", ".pdf"}
+TEXT_EXTENSIONS = {".txt", ".md", ".csv", ".json", ".py", ".js", ".ts", ".html", ".css", ".sql", ".yaml", ".xml", ".patch"}
+OFFICE_EXTENSIONS = {".docx", ".xlsx", ".pptx", ".pdf", ".png", ".zip"}
 
 
 def name_check(name: str) -> str:
@@ -30,8 +30,10 @@ def name_check(name: str) -> str:
 
 
 class Workspace:
-    def __init__(self, directory: Path):
+    def __init__(self, directory: Path, repository=None, sandbox=None):
         self.directory = directory
+        self.repository = repository
+        self.sandbox = sandbox
 
     def read(self, name: str) -> bytes:
         name_check(name)
@@ -134,10 +136,51 @@ class Tool:
     parameters: dict
     write: bool
     handler: Callable[[Workspace, dict], dict]
+    requires_repo: bool = False
+    requires_sandbox: bool = False
+    approval: bool = False
+    requires_preview: bool = False
 
 
 def string(description):
     return {"type": "string", "description": description}
+
+
+def repo_patch(ws, args):
+    data = ws.repository.patch()
+    if not data:
+        raise ValueError("No source changes to export")
+    name = name_check(args["name"])
+    if Path(name).suffix.lower() != ".patch":
+        raise ValueError("Patch artifact name must end in .patch")
+    return {"artifact": ws.create(name, data), "workspace_fingerprint": ws.repository.fingerprint(),
+            "changes": ws.repository.changes()}
+
+
+def repo_zip(ws, args):
+    name = name_check(args["name"])
+    if Path(name).suffix.lower() != ".zip":
+        raise ValueError("Archive artifact name must end in .zip")
+    data = ws.repository.export_zip()
+    return {"artifact": ws.create(name, data), "workspace_fingerprint": ws.repository.fingerprint()}
+
+
+def sandbox_run(ws, args):
+    fingerprint = ws.repository.fingerprint()
+    result = ws.sandbox.run(ws.repository.archive(), args["argv"], args["timeout"])
+    return {**result, "workspace_fingerprint": fingerprint}
+
+
+def browser_preview(ws, args):
+    from .repository import source_path
+    path, name = source_path(args["path"]), name_check(args["name"])
+    if Path(path).suffix.lower() not in (".html", ".htm") or Path(name).suffix.lower() != ".png":
+        raise ValueError("Preview requires a repository HTML path and .png artifact name")
+    if path not in ws.repository.names():
+        raise ValueError("HTML source not found in job repository")
+    fingerprint = ws.repository.fingerprint()
+    data = ws.sandbox.screenshot(ws.repository.archive(), path)
+    return {"artifact": ws.create(name, data), "workspace_fingerprint": fingerprint}
 
 
 TOOLS = {
@@ -159,28 +202,71 @@ TOOLS = {
     "create_spreadsheet": Tool("Create an XLSX workbook of literal cells; no executable formulas.",
                                {"name": string("Filename ending .xlsx"), "rows": {"type": "array", "items": {"type": "array"}}},
                                True, spreadsheet_artifact),
+    "repo_tree": Tool("List paths in the explicitly authorized committed repository snapshot.",
+                      {"prefix": string("Directory prefix or empty string")}, False,
+                      lambda ws, args: ws.repository.tree(args["prefix"]), requires_repo=True),
+    "repo_read": Tool("Read a UTF-8 source file line range and its current SHA-256 before editing.",
+                      {"path": string("Relative source path"), "start_line": {"type": "integer"},
+                       "end_line": {"type": "integer"}}, False,
+                      lambda ws, args: ws.repository.read(args["path"], args["start_line"], args["end_line"]),
+                      requires_repo=True),
+    "repo_write": Tool("Create or replace a job-local source file; original Git repository is never modified. Read existing source first.",
+                       {"path": string("Relative source path"), "expected_sha": string("SHA from repo_read, or new for creation"),
+                        "content": string("Complete new UTF-8 contents")}, True,
+                       lambda ws, args: ws.repository.write(args["path"], args["expected_sha"], args["content"]),
+                       requires_repo=True),
+    "repo_edit": Tool("Replace one exact, unique observed text span in a job-local source file without rewriting unseen lines.",
+                      {"path": string("Relative source path"), "expected_sha": string("SHA from repo_read"),
+                       "old_text": string("Exact observed source span"), "new_text": string("Replacement text")},
+                      True, lambda ws, args: ws.repository.edit(args["path"], args["expected_sha"], args["old_text"], args["new_text"]),
+                      requires_repo=True),
+    "repo_changes": Tool("List changes to the isolated source snapshot.",
+                         {}, False, lambda ws, args: {"changes": ws.repository.changes(),
+                         "workspace_fingerprint": ws.repository.fingerprint()}, requires_repo=True),
+    "repo_export_patch": Tool("Create a downloadable unified Git patch of the job-local source changes.",
+                              {"name": string("Output filename ending .patch")}, True, repo_patch, requires_repo=True),
+    "repo_export_zip": Tool("Export the current bounded source workspace as a real verified ZIP archive.",
+                            {"name": string("Output filename ending .zip")}, True, repo_zip, requires_repo=True),
+    "sandbox_run": Tool("Run an executable argument vector inside an ephemeral, network-disabled OCI container. Reads a copy of current source; writes inside the container are discarded. Requires exact human approval.",
+                        {"argv": {"type": "array", "items": {"type": "string"}}, "timeout": {"type": "integer"}},
+                        True, sandbox_run, requires_repo=True, requires_sandbox=True, approval=True),
+    "browser_preview": Tool("Render a local repository HTML file in an isolated offline Chromium and return a real PNG; no live website navigation or network. Requires exact human approval.",
+                            {"path": string("Repository HTML path"), "name": string("Output filename ending .png")},
+                            True, browser_preview, requires_repo=True, requires_sandbox=True, approval=True, requires_preview=True),
+
 }
 
 
-def schemas() -> list[dict]:
+def available(tool: Tool, ws: Workspace) -> bool:
+    return (not tool.requires_repo or ws.repository is not None) and (
+        not tool.requires_sandbox or ws.sandbox is not None) and (
+        not tool.requires_preview or (ws.sandbox is not None and ws.sandbox.config.preview))
+
+
+def schemas(ws: Workspace | None = None) -> list[dict]:
     return [{"name": name, "description": tool.description, "arguments": {
         "type": "object", "properties": tool.parameters, "required": list(tool.parameters),
-        "additionalProperties": False}, "writes": tool.write} for name, tool in TOOLS.items()]
+        "additionalProperties": False}, "writes": tool.write, "requires_approval": tool.approval}
+        for name, tool in TOOLS.items() if ws is None or available(tool, ws)]
 
 
-def validate_call(call: dict) -> Tool:
+def validate_call(call: dict, ws: Workspace | None = None) -> Tool:
     if not isinstance(call, dict) or set(call) != {"tool", "arguments"}:
         raise ValueError("Invalid tool call")
     name, args = call["tool"], call["arguments"]
     if not isinstance(name, str) or name not in TOOLS or not isinstance(args, dict):
         raise ValueError("Unknown tool")
     tool = TOOLS[name]
+    if ws is not None and not available(tool, ws):
+        raise ValueError("Tool is not enabled for this objective")
     if set(args) != set(tool.parameters):
         raise ValueError("Invalid tool arguments")
     for key, schema in tool.parameters.items():
         value = args[key]
         if schema["type"] == "string" and (not isinstance(value, str) or len(value) > 150_000):
             raise ValueError("Invalid string argument")
+        if schema["type"] == "integer" and type(value) is not int:
+            raise ValueError("Invalid integer argument")
         if schema["type"] == "array" and not isinstance(value, list):
             raise ValueError("Invalid array argument")
     return tool
