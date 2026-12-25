@@ -234,7 +234,7 @@
         output.textContent=component.result_label+": "+new Intl.NumberFormat(undefined,{maximumSignificantDigits:12}).format(stack[0]);
       }catch(e){output.textContent=e.message;}
     }
-    for(const field of component.inputs){const label=node("label",field.label),input=node("input");input.type="number";input.step="any";input.min=field.min;input.max=field.max;input.value=field.default;label.append(input,node("small",field.min+" – "+field.max));fields.append(label);entries.set(field.id,input);input.oninput=evaluate;}
+    for(const field of component.inputs){const label=node("label",field.label),input=node("input");input.type="number";input.setAttribute("aria-label",field.label);input.step="any";input.min=field.min;input.max=field.max;input.value=field.default;label.append(input,node("small",field.min+" – "+field.max));fields.append(label);entries.set(field.id,input);input.oninput=evaluate;}
     reset.onclick=()=>{component.inputs.forEach(f=>entries.get(f.id).value=f.default);evaluate();};
     block.append(fields,output,reset);evaluate();
   }
@@ -244,7 +244,7 @@
       const label=node("label",field.label);let input;
       if(field.kind==="choice"){input=node("select");field.options.forEach(v=>{const option=node("option",v);option.value=v;input.append(option);});input.value=field.default;}
       else{input=node("input");input.type=field.kind==="check"?"checkbox":"text";if(field.kind==="check")input.checked=field.default;else{input.maxLength=500;input.value=field.default;}}
-      if(field.kind==="check")label.classList.add("component-check");label.append(input);fields.append(label);entries.set(field.id,input);
+      input.setAttribute("aria-label",field.label);if(field.kind==="check")label.classList.add("component-check");label.append(input);fields.append(label);entries.set(field.id,input);
     }
     exportButton.onclick=()=>downloadComponent("floki-responses.json",{title:component.title,fields:component.fields.map(f=>({id:f.id,label:f.label,value:f.kind==="check"?entries.get(f.id).checked:entries.get(f.id).value.slice(0,500)}))});
     block.append(node("p","Responses stay in this browser until you download them.","muted"),fields,exportButton);
