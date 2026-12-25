@@ -28,8 +28,7 @@ and literal quotations against observed source ranges. The UI displays the actua
 source URL and evidence. It rejects made-up identifiers and quotations, but this
 is not independent semantic fact checking; the model can still misinterpret a
 source or cite low-quality material. Review sources for credibility and recency.
-No PDF binary parsing, paywall bypass, user-account scraping or authenticated
-web actions are implemented.
+Passive public PDF text extraction is supported when document dependencies are installed. Paywall bypass, user-account scraping and authenticated web actions are not implemented.
 
 ## Live isolated Chromium
 

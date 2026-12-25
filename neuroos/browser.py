@@ -48,7 +48,10 @@ class BrowserSession:
             self.process = process
             os.set_blocking(process.stdin.fileno(), False)
             os.set_blocking(process.stdout.fileno(), False)
-            if self._read(time.monotonic()+20).get("kind") != "ready":
+            initial = self._read(time.monotonic()+20)
+            if initial.get("kind") == "startup_error":
+                raise RuntimeError("Isolated Chromium startup failed: "+str(initial.get("error","unknown"))[:2800])
+            if initial.get("kind") != "ready":
                 raise RuntimeError("Isolated browser did not initialize")
         except BaseException:
             self.close()

@@ -8,7 +8,6 @@ import base64
 import json
 import sys
 import uuid
-from playwright.sync_api import sync_playwright
 
 
 def send(value):
@@ -24,12 +23,21 @@ def receive():
 
 
 def main():
-    with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(headless=True, chromium_sandbox=True)
-        context = browser.new_context(viewport={"width": 1280, "height": 800},
-                                      accept_downloads=False, service_workers="block",
-                                      permissions=[], java_script_enabled=True)
-        page = context.new_page()
+    from contextlib import ExitStack
+    with ExitStack() as stack:
+        try:
+            from playwright.sync_api import sync_playwright
+            playwright = stack.enter_context(sync_playwright())
+            browser = playwright.chromium.launch(headless=True, chromium_sandbox=True)
+            context = browser.new_context(viewport={"width": 1280, "height": 800},
+                                          accept_downloads=False, service_workers="block",
+                                          permissions=[], java_script_enabled=True)
+            page = context.new_page()
+        except Exception as exc:
+            # Before any external content enters the browser, report bounded
+            # diagnostics from the trusted worker instead of a silent EOF.
+            send({"kind":"startup_error","error":type(exc).__name__+": "+str(exc)[-2600:]})
+            return
         # No additional browsing contexts, external downloads, or persistent login.
         context.on("page", lambda popup: popup.close() if popup != page else None)
         page.on("dialog", lambda dialog: dialog.dismiss())

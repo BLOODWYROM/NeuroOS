@@ -51,7 +51,9 @@ jobs:
         run: NEUROOS_TEST_UI=1 python -m unittest neuroos_tests.test_release_gates.ReleaseGates.test_browser_ui -v
 
   browser-oci:
-    runs-on: ubuntu-latest
+    # Ubuntu 22.04 supports unprivileged user namespaces for the Chromium
+    # sandbox; never weaken the runtime container or browser security flags.
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
