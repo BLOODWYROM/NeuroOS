@@ -51,7 +51,7 @@ imply scale, semantic accuracy, or live model validation.
 | Agent execution | Single visual action loop | Durable queue, model-driven tool rounds, parallel independent reads, serial writes, receipts, replanning, cancellation, exact-write approval, explicit crash recovery | General dependency DAG, time/cost quotas across tasks, stronger semantic verification, distributed leases |
 | Unified experience | Desktop demo | Shared Work and Desktop Lab UI, objective history, search, model name, reasoning-budget selector, progress and artifact panel | True multi-turn chat/context, projects, attachments, voice, light theme, streaming and responsive browser QA |
 | Computer use | Virtual desktop + opt-in local macOS | Existing guarded local CLI retained; Phase 2 offline HTML screenshot adapter (infrastructure-gated) | Isolated browser/computer per session, Playwright/CDP, DOM vision, live takeover, safe uploads, downloads and remote desktop |
-| Research | Absent | No fabricated research tool; worker reports blockers | Search provider, isolated URL reader, SSRF controls, provenance, citation verifier, research evaluations |
+| Research | Absent | Phase 3: public HTTPS reader with pinned-DNS/redirect checks, Wikipedia and optional Brave discovery, preserved source text/hash/URL, exact quote citation verification | Live provider validation, PDF/document parsing, semantic fact checking, research quality evaluations |
 | Artifacts | Virtual note only | Real text/Markdown/CSV/JSON/code/HTML, PDF/DOCX/PPTX/XLSX; immutable job-local files, read-back hashes, text preview and downloads | Image generation, ZIP, rich format previews, editors, revisions, complex layout/Unicode PDF, dashboards, attachment input |
 | Software engineering | Absent | Phase 2: authorized committed Git snapshot, new project, SHA-guarded source reads/edits, patch/ZIP export, approval-gated offline Docker command adapter | Live OCI validation, project dependencies, branch/PR connector, deployment, stronger VM isolation and egress |
 | Memory | Local aggregate audit | Separate durable objective/receipt history, bounded recent observation context | Consent/erase/export, multi-turn semantic/project/user memory, embeddings, hybrid retrieval and tenant isolation |
@@ -109,7 +109,7 @@ imply scale, semantic accuracy, or live model validation.
    Add scoped repo/file/terminal adapters, test runner, Git approval flow and
    read-only application preview. Require sandbox escape, network, authorization
    and process cancellation tests before adding arbitrary code execution.
-3. **Browser and research.** Playwright/CDP in the sandbox, browser state observation,
+3. **Browser and research (in progress; see [Phase 3 setup](live-research.md)).** Playwright/CDP in the sandbox, browser state observation,
    user takeover/approval, read-only URL acquisition and search API adapter.
    Block private IP ranges and unsafe redirects; preserve source URL, timestamps
    and extracted evidence; require verified citation linking.
@@ -149,3 +149,12 @@ were reopened. An optional no-network Docker execution adapter and offline
 Chromium screenshot adapter are implemented, with explicit configuration and
 per-operation approvals. OCI/browser execution is unverified in this workspace;
 no host execution fallback exists. See [Phase 2 setup and limits](sandbox-engineering.md).
+
+## Phase 3 implementation record
+
+Public-source reading and discovery are operator- and objective-authorized.
+Observed source metadata and quotations are validated and displayed, not
+fabricated. The optional isolated live browser relay, DOM action/approval
+protocol, screenshots and session recovery require a compatible trusted Docker
+image and live host validation. No account login, form submission, external
+mutations or continuous video stream is enabled.

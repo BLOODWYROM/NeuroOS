@@ -4,7 +4,7 @@
   const token = document.querySelector('meta[name="neuroos-token"]').content;
   const active = new Set(["queued", "running", "cancel_requested", "awaiting_approval"]);
   const labels = {queued:"Queued",running:"Working",cancel_requested:"Cancelling",awaiting_approval:"Approval needed",answered:"Answered",delivered:"Tool outputs verified",reported_done:"Reported, not verified",failed:"Failed",blocked:"Blocked",cancelled:"Cancelled",interrupted:"Interrupted"};
-  let jobs = [], selected = null, revision = 0, refreshing = false, sending = false, rendered = "", previewUrl = null;
+  let jobs = [], selected = null, revision = 0, refreshing = false, sending = false, rendered = "", previewUrl = null, browserUrl = null, browserKey = "";
   function node(tag, value, className) {
     const result = document.createElement(tag);
     if (value !== undefined) result.textContent = value;
@@ -25,6 +25,8 @@
   function select(id) {
     selected = id; revision++; rendered=""; $("file-preview").hidden = true;
     if(previewUrl){URL.revokeObjectURL(previewUrl);previewUrl=null;}
+    if(browserUrl){URL.revokeObjectURL(browserUrl);browserUrl=null;}
+    browserKey="";$("browser-preview").hidden=true;$("source-panel").hidden=true;
     $("job-actions").replaceChildren();
     if (!id) {
       $("job-detail").replaceChildren(node("h2","What would you like to accomplish?"),node("p","Ask a question, calculate a result, or create a document, spreadsheet, presentation or code file."));
@@ -83,6 +85,25 @@
       node("p",j.effort.replace("_"," ")+" · "+j.rounds+" model round(s)"+(j.model?" · "+j.model:""),"muted"));
     if(j.repository)detail.append(node("p",(j.repository.commit==="new"?"New source project":"Repository snapshot · "+j.repository.commit.slice(0,12))+" · "+j.repository.files+" files · "+j.repository.excluded_count+" excluded","muted"));
     if(j.output) detail.append(node("div",j.output,"response"));
+    const citations=[...j.events].reverse().find(e=>e.kind==="citations");
+    $("source-panel").hidden=!citations;
+    $("source-list").replaceChildren(...(citations?.sources||[]).map((source,i)=>{
+      const item=node("div",undefined,"citation-item");
+      const link=node("a",(i+1)+". "+source.title);
+      const safe=new URL(source.url);if(safe.protocol==="https:"){link.href=safe.href;link.target="_blank";link.rel="noopener noreferrer";}
+      item.append(link,node("p",source.claim),node("blockquote",source.quote),node("small","Retrieved "+new Date(source.retrieved_at).toLocaleString()+" · "+source.method));
+      return item;
+    }));
+    const latest=[...j.events].reverse().find(e=>e.kind==="receipt"&&e.ok&&e.tool.startsWith("browser_")&&e.result?.artifact&&e.result?.url);
+    if(latest&&browserKey!==latest.result.artifact.sha256){
+      const key=latest.result.artifact.sha256;browserKey=key;
+      $("browser-url").textContent=latest.result.url;$("browser-preview").hidden=false;
+      fetch("/api/work/jobs/"+j.id+"/files/"+encodeURIComponent(latest.result.artifact.name),{headers:{"X-NeuroOS-Token":token}})
+        .then(r=>{if(!r.ok)throw Error("Browser image unavailable");return r.blob()})
+        .then(blob=>{if(selected!==j.id||browserKey!==key)return;if(browserUrl)URL.revokeObjectURL(browserUrl);
+          browserUrl=URL.createObjectURL(new Blob([blob],{type:"image/png"}));$("browser-image").src=browserUrl;})
+        .catch(e=>{if(selected===j.id)error(e.message);});
+    }
     if(j.status==="delivered") detail.append(node("p","Referenced tool outputs were checked; the overall answer may still require review.","muted"));
     if(j.status==="queued") detail.append(node("p","Waiting for the independent local worker."));
     $("job-actions").replaceChildren();
@@ -137,7 +158,7 @@
   $("work-form").addEventListener("submit",async e=>{
     e.preventDefault();if(sending)return;sending=true;$("submit-job").disabled=true;error("");
     try{
-      const j=await request("jobs",{goal:$("objective").value,effort:$("effort").value,approve_writes:$("approve-writes").checked,include_repository:$("include-repo").checked,new_project:$("new-project").checked});
+      const j=await request("jobs",{goal:$("objective").value,effort:$("effort").value,approve_writes:$("approve-writes").checked,include_repository:$("include-repo").checked,new_project:$("new-project").checked,network_allowed:$("allow-network").checked});
       $("objective").value="";select(j.id);
     }catch(err){error(err.message);}finally{sending=false;$("submit-job").disabled=false;}
   });

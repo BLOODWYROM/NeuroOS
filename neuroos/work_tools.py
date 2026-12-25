@@ -30,10 +30,12 @@ def name_check(name: str) -> str:
 
 
 class Workspace:
-    def __init__(self, directory: Path, repository=None, sandbox=None):
+    def __init__(self, directory: Path, repository=None, sandbox=None, research=None, browser=None):
         self.directory = directory
         self.repository = repository
         self.sandbox = sandbox
+        self.research = research
+        self.browser = browser
 
     def read(self, name: str) -> bytes:
         name_check(name)
@@ -140,6 +142,9 @@ class Tool:
     requires_sandbox: bool = False
     approval: bool = False
     requires_preview: bool = False
+    requires_research: bool = False
+    requires_search: bool = False
+    requires_browser: bool = False
 
 
 def string(description):
@@ -234,13 +239,45 @@ TOOLS = {
                             {"path": string("Repository HTML path"), "name": string("Output filename ending .png")},
                             True, browser_preview, requires_repo=True, requires_sandbox=True, approval=True, requires_preview=True),
 
+    "web_search": Tool("Search the public web with the configured Brave Search API. Search snippets are discovery, not citation evidence.",
+                       {"query": string("Search query"), "count":{"type":"integer"}}, False,
+                       lambda ws,args: ws.research.search(args["query"],args["count"]),
+                       requires_research=True, requires_search=True),
+    "wiki_search": Tool("Search English Wikipedia only, without credentials; use for encyclopedia discovery, not general web search.",
+                        {"query":string("Encyclopedia query"),"count":{"type":"integer"}}, False,
+                        lambda ws,args:ws.research.wiki_search(args["query"],args["count"]),requires_research=True),
+    "web_open": Tool("Read a bounded public HTTPS text/HTML page and preserve its real URL and text for citations.",
+                     {"url":string("Public HTTPS page URL")}, False,
+                     lambda ws,args: ws.research.open(args["url"]), requires_research=True),
+    "web_read": Tool("Read a further text range from a preserved, identified public source.",
+                     {"source_id":string("Actual web source ID"), "offset":{"type":"integer"},"length":{"type":"integer"}},
+                     False, lambda ws,args:ws.research.read(args["source_id"],args["offset"],args["length"]),
+                     requires_research=True),
+    "browser_navigate": Tool("Navigate the isolated live browser to a public HTTPS page; returns actual DOM and screenshot.",
+                             {"url":string("Public HTTPS page URL")}, True,
+                             lambda ws,args:ws.browser("navigate",args), requires_research=True,requires_browser=True),
+    "browser_observe": Tool("Observe the current browser page and screenshot.",
+                            {}, True, lambda ws,args:ws.browser("observe",args), requires_research=True,requires_browser=True),
+    "browser_click": Tool("Click a current observed element; exact user approval required. Form submission and sensitive inputs are blocked.",
+                          {"observation_id":string("Current observation ID"),"element_id":string("Visible element ID")},
+                          True,lambda ws,args:ws.browser("click",args),approval=True,requires_research=True,requires_browser=True),
+    "browser_type": Tool("Fill a current nonsensitive text or search field; exact approval required. No passwords, payment data or submission.",
+                         {"observation_id":string("Current observation ID"),"element_id":string("Visible element ID"),"text":string("Nonsensitive text")},
+                         True,lambda ws,args:ws.browser("type",args),approval=True,requires_research=True,requires_browser=True),
+    "browser_scroll": Tool("Scroll the current observed page vertically.",
+                           {"observation_id":string("Current observation ID"),"pixels":{"type":"integer"}},
+                           True,lambda ws,args:ws.browser("scroll",args),requires_research=True,requires_browser=True),
+
 }
 
 
 def available(tool: Tool, ws: Workspace) -> bool:
     return (not tool.requires_repo or ws.repository is not None) and (
         not tool.requires_sandbox or ws.sandbox is not None) and (
-        not tool.requires_preview or (ws.sandbox is not None and ws.sandbox.config.preview))
+        not tool.requires_preview or (ws.sandbox is not None and ws.sandbox.config.preview)) and (
+        not tool.requires_research or ws.research is not None) and (
+        not tool.requires_search or (ws.research is not None and bool(ws.research.search_key))) and (
+        not tool.requires_browser or ws.browser is not None)
 
 
 def schemas(ws: Workspace | None = None) -> list[dict]:

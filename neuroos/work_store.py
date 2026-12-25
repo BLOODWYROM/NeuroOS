@@ -31,7 +31,7 @@ class WorkStore:
                     id TEXT PRIMARY KEY, goal TEXT NOT NULL, effort TEXT NOT NULL,
                     status TEXT NOT NULL, created TEXT NOT NULL, updated TEXT NOT NULL,
                     approve_writes INTEGER NOT NULL, rounds INTEGER NOT NULL DEFAULT 0,
-                    model TEXT, output TEXT, pending TEXT
+                    model TEXT, output TEXT, pending TEXT, network_allowed INTEGER NOT NULL DEFAULT 0
                 );
                 CREATE TABLE IF NOT EXISTS work_events (
                     seq INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL,
@@ -40,6 +40,9 @@ class WorkStore:
                 );
                 CREATE INDEX IF NOT EXISTS work_events_job ON work_events(job_id, seq);
             """)
+            # In-place migration for existing Phase 1/2 local databases.
+            if "network_allowed" not in {row[1] for row in db.execute("PRAGMA table_info(jobs)")}:
+                db.execute("ALTER TABLE jobs ADD COLUMN network_allowed INTEGER NOT NULL DEFAULT 0")
 
     @contextmanager
     def connect(self):
@@ -60,13 +63,14 @@ class WorkStore:
     def _public(row):
         job = dict(row)
         job["approve_writes"] = bool(job["approve_writes"])
+        job["network_allowed"] = bool(job["network_allowed"])
         job["pending"] = json.loads(job["pending"]) if job["pending"] else None
         return job
 
-    def create(self, goal: str, effort: str = "medium", approve_writes: bool = False, *, repo_path: Path | None = None, new_project: bool = False) -> dict:
+    def create(self, goal: str, effort: str = "medium", approve_writes: bool = False, *, repo_path: Path | None = None, new_project: bool = False, network_allowed: bool = False) -> dict:
         if not isinstance(goal, str) or not goal.strip() or len(goal) > 6000:
             raise ValueError("Goal must contain 1–6000 characters")
-        if not isinstance(effort, str) or effort not in EFFORTS or type(approve_writes) is not bool:
+        if not isinstance(effort, str) or effort not in EFFORTS or type(approve_writes) is not bool or type(network_allowed) is not bool:
             raise ValueError("Invalid execution settings")
         job_id = uuid.uuid4().hex
         timestamp = now()
@@ -85,9 +89,9 @@ class WorkStore:
                 db.execute("BEGIN IMMEDIATE")
                 if db.execute("SELECT count(*) FROM jobs WHERE status IN ('queued','running','awaiting_approval','cancel_requested')").fetchone()[0] >= 50:
                     raise RuntimeError("Active queue is full")
-                db.execute("""INSERT INTO jobs(id,goal,effort,status,created,updated,approve_writes)
-                              VALUES(?,?,?,'queued',?,?,?)""",
-                           (job_id, goal.strip(), effort, timestamp, timestamp, approve_writes))
+                db.execute("""INSERT INTO jobs(id,goal,effort,status,created,updated,approve_writes,network_allowed)
+                              VALUES(?,?,?,'queued',?,?,?,?)""",
+                           (job_id, goal.strip(), effort, timestamp, timestamp, approve_writes, network_allowed))
                 self._event(db, job_id, "queued", {"message": "Objective queued for the work service"})
                 if repo_info:
                     self._event(db, job_id, "repository", {"message": "Source workspace prepared" if new_project else "Authorized committed source snapshot imported", **repo_info})
@@ -204,3 +208,11 @@ class WorkStore:
         self.get(job_id, events=False)
         directory = self.root / "repositories" / job_id
         return directory if (directory / "manifest.json").is_file() else None
+
+    def research_dir(self, job_id: str) -> Path:
+        self.get(job_id, events=False)
+        directory = self.root / "research" / job_id
+        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if directory.resolve() != directory:
+            raise ValueError("Invalid research directory")
+        return directory

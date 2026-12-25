@@ -1,6 +1,7 @@
 """Command-line entry point; demo works without macOS permissions or cloud APIs."""
 from __future__ import annotations
 import argparse
+import os
 import json
 import sys
 import time
@@ -82,6 +83,8 @@ def main(argv=None) -> int:
     worker.add_argument("--sandbox-image", help="Trusted locally installed immutable Docker sha256 image ID")
     worker.add_argument("--docker-socket", default="/var/run/docker.sock", help="Explicit local Unix Docker socket")
     worker.add_argument("--browser-preview", action="store_true", help="Enable offline HTML screenshot tool in a compatible sandbox image")
+    worker.add_argument("--research", action="store_true", help="Enable opt-in public HTTPS research; optional NEUROOS_BRAVE_API_KEY")
+    worker.add_argument("--live-browser-image", help="Trusted locally installed immutable Playwright/Chromium Docker image ID")
     for effort in ("instant", "medium", "high", "extra-high"):
         worker.add_argument(f"--{effort}-model", help="Optional installed model override")
     try:
@@ -99,7 +102,13 @@ def main(argv=None) -> int:
             sandbox = DockerConfig(args.sandbox_image, args.docker_socket, args.browser_preview) if args.sandbox_image else None
             if sandbox:
                 DockerSandbox(sandbox).preflight()
-            serve_worker(WorkStore(args.work_dir), OllamaGateway(args.model, overrides, args.port), sandbox)
+            if args.live_browser_image and not args.research:
+                raise ValueError("--live-browser-image requires --research")
+            browser = DockerConfig(args.live_browser_image,args.docker_socket) if args.live_browser_image else None
+            if browser:
+                DockerSandbox(browser).preflight()
+            serve_worker(WorkStore(args.work_dir), OllamaGateway(args.model, overrides, args.port), sandbox,
+                         research_enabled=args.research, search_key=os.environ.get("NEUROOS_BRAVE_API_KEY"),browser_config=browser)
             return 0
         from .server import serve
         serve(args.port, args.memory, open_browser=not args.no_browser, work_dir=args.work_dir, repo_path=args.repo)

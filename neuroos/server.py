@@ -173,7 +173,8 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_p
                     if path == "/api/work/jobs":
                         include_repo = data.pop("include_repository", False)
                         new_project = data.pop("new_project", False)
-                        if set(data) != {"goal", "effort", "approve_writes"} or type(include_repo) is not bool or type(new_project) is not bool or (include_repo and new_project):
+                        network_allowed = data.pop("network_allowed", False)
+                        if set(data) != {"goal", "effort", "approve_writes"} or type(include_repo) is not bool or type(new_project) is not bool or (include_repo and new_project) or type(network_allowed) is not bool:
                             raise ValueError("Goal, effort and approval preference required")
                         if include_repo and repository is None:
                             raise ValueError("No repository was authorized at dashboard startup")
@@ -181,11 +182,11 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_p
                             if not snapshot_lock.acquire(blocking=False):
                                 raise RuntimeError("A repository snapshot is already being imported")
                             try:
-                                job = work.create(**data, repo_path=repository)
+                                job = work.create(**data, repo_path=repository, network_allowed=network_allowed)
                             finally:
                                 snapshot_lock.release()
                         else:
-                            job = work.create(**data, new_project=new_project)
+                            job = work.create(**data, new_project=new_project, network_allowed=network_allowed)
                         return self.json_response(job, 201)
                     match = re.fullmatch(r"/api/work/jobs/([0-9a-f]{32})/(cancel|approve|resume)", path)
                     if not match:

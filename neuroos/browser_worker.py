@@ -1,0 +1,141 @@
+"""Trusted browser RPC program bundled as source into a network-disabled OCI container.
+
+Only this fixed program executes in the browser image; page scripts run in
+Chromium, never as host Python or model-provided JavaScript.
+"""
+# The host reads this file as text and passes it to the configured image's python.
+import base64
+import json
+import sys
+import uuid
+from playwright.sync_api import sync_playwright
+
+
+def send(value):
+    sys.stdout.write(json.dumps(value, ensure_ascii=False) + "\n")
+    sys.stdout.flush()
+
+
+def receive():
+    line = sys.stdin.readline(4_000_000)
+    if not line:
+        raise EOFError()
+    return json.loads(line)
+
+
+def main():
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, chromium_sandbox=True)
+        context = browser.new_context(viewport={"width": 1280, "height": 800},
+                                      accept_downloads=False, service_workers="block",
+                                      permissions=[], java_script_enabled=True)
+        page = context.new_page()
+        # No additional browsing contexts, external downloads, or persistent login.
+        context.on("page", lambda popup: popup.close() if popup != page else None)
+        page.on("dialog", lambda dialog: dialog.dismiss())
+        def route_request(route):
+            request = route.request
+            if request.method != "GET" or request.resource_type in ("media", "websocket", "eventsource"):
+                route.abort()
+                return
+            request_id = uuid.uuid4().hex
+            send({"kind":"request","id":request_id,"url":request.url,"resource_type":request.resource_type})
+            answer = receive()
+            if answer.get("kind") != "response" or answer.get("id") != request_id:
+                raise RuntimeError("Invalid network relay response")
+            if not answer.get("ok"):
+                route.abort()
+                return
+            # No page-provided cookies, authentication or request headers are relayed.
+            route.fulfill(status=answer["status"], headers=answer["headers"],
+                          body=base64.b64decode(answer["body"], validate=True))
+        context.route("**/*", route_request)
+        # Block browser WebSocket requests explicitly where supported. The container
+        # has no network regardless of browser API support.
+        if hasattr(context, "route_web_socket"):
+            context.route_web_socket("**/*", lambda ws: ws.close())
+        send({"kind":"ready"})
+        observation = None
+        handles = {}
+        current_status = None
+        def observe():
+            nonlocal observation, handles
+            handles = {}
+            observation = uuid.uuid4().hex
+            elements = []
+            queries = "a[href],button,input:not([type=hidden]),textarea,[role=button],[role=link],select"
+            for handle in page.query_selector_all(queries)[:160]:
+                try:
+                    if not handle.is_visible():
+                        continue
+                    box = handle.bounding_box()
+                    if not box or box["width"] <= 0 or box["height"] <= 0:
+                        continue
+                    info = handle.evaluate("""e => ({tag:e.tagName.toLowerCase(),type:e.getAttribute('type')||'',
+                        label:(e.innerText||e.getAttribute('aria-label')||e.getAttribute('placeholder')||e.getAttribute('title')||'').trim().slice(0,180),
+                        href:e.tagName==='A'?e.getAttribute('href')||'':'',role:e.getAttribute('role')||''})""")
+                    element_id = "e" + str(len(elements)+1)
+                    handles[element_id] = (handle, info)
+                    elements.append({"id":element_id, **info, "bbox":{k:round(v) for k,v in box.items()}})
+                    if len(elements) >= 60:
+                        break
+                except Exception:
+                    continue
+            text = page.locator("body").inner_text(timeout=3000)[:48000]
+            png = page.screenshot(timeout=8000, animations="disabled")
+            return {"observation_id":observation,"url":page.url,"title":page.title()[:300],
+                    "status":current_status,"text":text,"elements":elements,
+                    "png":base64.b64encode(png).decode("ascii")}
+
+        while True:
+            cmd = receive()
+            if cmd.get("kind") == "close":
+                break
+            try:
+                action = cmd["action"]
+                args = cmd["args"]
+                if action == "navigate":
+                    current_status = None
+                    response = page.goto(args["url"],wait_until="domcontentloaded",timeout=18000)
+                    if response is None or response.status >= 400:
+                        raise RuntimeError("Navigation did not return an accessible page")
+                    current_status = response.status
+                elif action in ("click","type"):
+                    if args["observation_id"] != observation or args["element_id"] not in handles:
+                        raise ValueError("Stale browser observation; observe again")
+                    handle, before = handles[args["element_id"]]
+                    if not handle.is_visible():
+                        raise ValueError("Element no longer visible")
+                    current = handle.evaluate("""e => ({tag:e.tagName.toLowerCase(),type:e.getAttribute('type')||'',
+                        label:(e.innerText||e.getAttribute('aria-label')||e.getAttribute('placeholder')||e.getAttribute('title')||'').trim().slice(0,180),
+                        href:e.tagName==='A'?e.getAttribute('href')||'':'',role:e.getAttribute('role')||''})""")
+                    if current != before:
+                        raise ValueError("Element changed; observe again")
+                    if action == "click":
+                        # Do not operate password/file inputs or submit real forms. Network
+                        # relay blocks all non-GET methods even if script attempts them.
+                        if current["type"].lower() in ("password","file","submit"):
+                            raise ValueError("Sensitive or submit input is not permitted")
+                        if handle.evaluate("e => !!e.closest('form')"):
+                            raise ValueError("Form submission is not supported")
+                        handle.click(timeout=4000, no_wait_after=True)
+                    else:
+                        if current["tag"] not in ("input","textarea") or current["type"].lower() not in ("","text","search"):
+                            raise ValueError("Only nonsensitive text/search inputs are supported")
+                        handle.fill(args["text"],timeout=4000)
+                elif action == "scroll":
+                    if args["observation_id"] != observation:
+                        raise ValueError("Stale browser observation; observe again")
+                    page.mouse.wheel(0,args["pixels"])
+                elif action != "observe":
+                    raise ValueError("Unknown browser action")
+                send({"kind":"result","ok":True,"observation":observe()})
+            except Exception as exc:
+                observation = None
+                handles = {}
+                send({"kind":"result","ok":False,"error":type(exc).__name__+": "+str(exc)[:200]})
+        browser.close()
+
+
+if __name__ == "__main__":
+    main()

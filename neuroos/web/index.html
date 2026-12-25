@@ -29,6 +29,7 @@
         <p>Ask a question, calculate a result, or create a document, spreadsheet, presentation or code file.</p>
       </div>
       <div id="job-actions" class="work-actions"></div>
+      <section id="source-panel" hidden><h2>Verified sources</h2><div id="source-list"></div></section>
       <form id="work-form">
         <label for="objective">Your objective</label>
         <textarea id="objective" maxlength="6000" rows="4" required placeholder="Create a project roadmap as a Word document…"></textarea>
@@ -36,6 +37,7 @@
           <label>Reasoning budget <select id="effort"><option value="instant">Instant</option><option value="medium" selected>Medium</option><option value="high">High</option><option value="extra_high">Extra high</option></select></label>
           <label><input type="checkbox" id="approve-writes"> Approve each file write</label>
           <label><input type="checkbox" id="new-project"> New source project</label>
+          <label><input type="checkbox" id="allow-network"> Allow public web research</label>
           <label id="repo-option" hidden><input type="checkbox" id="include-repo"> Snapshot authorized repository <span id="repo-name"></span></label>
           <button class="primary" id="submit-job" type="submit">Run objective</button>
         </div>
@@ -45,6 +47,7 @@
     </section>
     <aside class="card work-inspector">
       <div class="card-heading"><h2>Artifacts</h2></div>
+      <div id="browser-preview" hidden><h3>Browser observation</h3><p id="browser-url" class="muted"></p><img id="browser-image" alt="Latest captured browser screen"></div>
       <div id="work-artifacts"><p class="muted">Created files appear here.</p></div>
       <div id="file-preview" hidden><h3>Artifact preview</h3><pre id="file-text"></pre><img id="file-image" hidden alt="Rendered repository HTML screenshot"></div>
       <div class="card-heading activity-heading"><h2>Activity</h2></div>

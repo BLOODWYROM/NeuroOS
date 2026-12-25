@@ -34,3 +34,10 @@
 @media(max-width:700px){.work-layout{grid-template-columns:1fr}.work-inspector{grid-column:1}.job-list{max-height:180px}.workspace-nav{order:3}.topbar{flex-wrap:wrap;height:auto}.work-main{min-height:490px}.head-right .version{display:none}}
 
 #file-image{display:block;width:100%;height:auto;border-radius:8px;margin-top:8px}
+
+#browser-image{width:100%;height:auto;border-radius:8px;border:1px solid #304157}
+#browser-url{overflow-wrap:anywhere;font-size:12px}
+.citation-item{padding:12px 0;border-bottom:1px solid #304157;overflow-wrap:anywhere}
+.citation-item a{color:#81dcca;font-weight:600}
+.citation-item blockquote{border-left:3px solid #3a7382;margin:8px 0;padding:0 10px;color:#b9cbd9;font-size:13px}
+.citation-item small{color:#99b0c5;font-size:11px}
