@@ -64,7 +64,7 @@ offline command execution and optional local HTML screenshots. See
 Run the worker with `--research`, opt in to public web research for an
 objective, and use the real HTTPS reader and Wikipedia discovery. Configure
 `NEUROOS_BRAVE_API_KEY` for general web search. A trusted local Playwright/
-Chromium Docker image ID passed as `--live-browser-image` enables isolated
+Chromium Docker image repository digest passed as `--live-browser-image` enables isolated
 live browsing with DOM controls, screenshot previews and verified source
 references. See [Phase 3 setup and network boundary](docs/live-research.md).
 
@@ -82,13 +82,12 @@ The existing per-action approval and stale-screen guards remain intact.
 
 ## Safety and scope
 
-The workspace listens on loopback only and is designed for a single local user.
+The local dashboard listens on loopback only and is designed for a single local user. The optional authenticated HTTPS host mode is described below.
 Work goals, answers, tool receipts and files are stored in the local work folder;
 they are not encrypted. Do not use it with confidential or regulated data.
 The separate desktop audit DB still stores only structured outcomes.
 
-There is no cloud VM, account-authenticated browsing, OAuth,
-scheduling, external account action or multi-user authentication yet.
+There is no cloud VM provisioning, account-authenticated browser session, arbitrary external account mutation, or distributed multi-host worker fleet. Optional OAuth, scheduling and authenticated per-account hosted workspaces are implemented with the limitations below.
 The optional research, browser, sandbox and engineering workspace require explicit
 operator configuration. No model command is ever executed on the host. Do not expose the HTTP server remotely.
 Live Ollama quality, native desktop behavior, and browser compatibility require

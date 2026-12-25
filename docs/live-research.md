@@ -99,3 +99,5 @@ OCI Chromium rendering and live public browsing were not available for local
 testing. Credentials and a compatible Docker browser image are required.
 
 For Docker containerd image stores, prefer a trusted, already pulled repository digest (`repository@sha256:…`). Local image IDs are accepted when the daemon resolves them; mutable tags are never accepted. For custom builds, publish to your controlled registry and pull by digest before enabling the worker.
+
+Chromium's namespace sandbox uses the chroot syscall in its newly created user namespace. If using the reviewed Playwright deny-default profile with all container capabilities dropped, derive a profile with `python deployment/browser-seccomp.py reviewed-playwright-seccomp.json browser-seccomp.json`, review the resulting policy, and pass its absolute path with `--browser-seccomp`. This does not add a host capability or disable either sandbox. See the real OCI CI gate.

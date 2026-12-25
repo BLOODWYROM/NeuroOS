@@ -50,7 +50,7 @@ and [live research](live-research.md). For identity, TLS and OAuth see [hosted](
 ```sh
 neuroos doctor --require-model --require-docker --require-ui
 neuroos worker --model YOUR_LOCAL_MODEL --concurrency 2 \
-  --research --live-browser-image sha256:YOUR_ACTUAL_IMAGE_ID
+  --research --live-browser-image YOUR_REPOSITORY@sha256:YOUR_ACTUAL_DIGEST
 ```
 
 The optional `--browser-seccomp /absolute/reviewed-profile.json` accepts an
@@ -138,4 +138,4 @@ ready for unrestricted use.
 - 89 tests discovered: 85 passed and 4 skipped (real OCI shell, real OCI Chromium, real Playwright UI, live Ollama).
 - Python compilation, all JavaScript syntax checks, wheel build with bundled UI assets, and Git diff whitespace validation passed.
 - `neuroos doctor --require-model --require-docker --require-ui` exited 1 as expected: no reachable Ollama install or model, no Docker socket/CLI, no usable local Chromium. OpenAI and Brave credentials were absent. This is a genuine release blocker rather than a passing acceptance gate.
-- No live third-party OAuth consent or provider tests or deployment were verified in this workspace. The preceding GitHub CI run passed all three Python versions and real UI; the OCI gates initially failed on Docker containerd image-ID resolution. Immutable repository digest support is now implemented and tested locally. The next CI run passed the real isolated shell and UI gates and all three Python versions. The browser OCI gate reached actual Chromium startup but disconnected; startup diagnostics and a supported Linux runner configuration are being verified.
+- No live third-party OAuth consent or provider tests or deployment were verified in this workspace. The preceding GitHub CI run passed all three Python versions and real UI; the OCI gates initially failed on Docker containerd image-ID resolution. Immutable repository digest support is now implemented and tested locally. The next CI run passed the real isolated shell and UI gates and all three Python versions. The browser OCI gate reached actual Chromium startup but disconnected; startup diagnostics identified a Chromium zygote chroot denial. The CI profile now permits the chroot syscall while keeping all container capabilities dropped, no-new-privileges, and deny-default policy. Real Chromium verification remains required.
