@@ -127,3 +127,7 @@ Floki includes pause/manual public-browser control, parallel work, explicit stre
 ### Operations and disaster recovery
 
 The CLI supports authenticated encrypted offline backups, verified restores with session revocation and paused automation, and persisted per-workspace model-call quotas and estimated remote spend admission. See [operations and recovery](docs/operations.md).
+
+## Hands-on testing and staging
+
+Use the [hands-on acceptance guide](docs/hands-on-testing.md) to test real Floki capabilities. For portable private Linux/AWS/GCP/Azure staging definitions, see [deployment](docs/deployment.md).

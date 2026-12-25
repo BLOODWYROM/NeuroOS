@@ -99,7 +99,7 @@ subscription service.
 
 | Gate | Status in this workspace |
 |---|---|
-| Unit/integration headless suite | 113 passed, 5 optional integration gates skipped |
+| Unit/integration headless suite | 121 passed, 5 optional integration gates skipped |
 | Real HTTPS multi-account and access isolation | Exercised with real local TLS sockets |
 | Real worker concurrency and persisted queue | Exercised with independent worker process and model protocol fixture |
 | Real Office/PDF/Git/ZIP files and Office editing | Exercised locally; edited DOCX/PPTX/XLSX binaries reopened and verified |
@@ -135,11 +135,29 @@ ready for unrestricted use.
 
 ### Latest local verification
 
-- 118 tests discovered: 113 passed and 5 skipped (real OCI shell, real OCI Chromium, real Playwright UI, actual public web browser/citations, live Ollama).
+- 126 tests discovered: 121 passed and 5 skipped (real OCI shell, real OCI Chromium, real Playwright UI, actual public web browser/citations, live Ollama).
 - Python compilation, all JavaScript syntax checks, wheel build with bundled UI assets, and Git diff whitespace validation passed.
 - `neuroos doctor --require-model --require-docker --require-ui` exited 1 as expected: no reachable Ollama install or model, no Docker socket/CLI, no usable local Chromium. OpenAI and Brave credentials were absent. This is a genuine release blocker rather than a passing acceptance gate.
-- No live third-party OAuth consent or provider tests or deployment were verified in this workspace. The preceding GitHub CI run passed all three Python versions and real UI; the OCI gates initially failed on Docker containerd image-ID resolution. Immutable repository digest support is now implemented and tested locally. The next CI run passed the real isolated shell and UI gates and all three Python versions. The browser OCI gate reached actual Chromium startup but disconnected; startup diagnostics identified a Chromium zygote chroot denial. The corrected deny-default CI profile permits chroot in the Chromium user namespace without adding container capabilities. All six real CI jobs passed at run 51698644557. The next CI run 51699150922 passed real model streaming and verified tool execution using local Qwen2.5 3B; real Chromium also passed its isolated fixture. The public-site assertion failed because the example domain HTML had changed. The versioned public policy file passed in run 51736719553. A new screenshot-coordinate link-click test found a navigation context race; the fix retries observation only, never the action. The follow-up run 51737211703 passed **all seven jobs**, including the previously failing screenshot link test, live public web, and real Ollama. The new staging preflight, concurrent queue stress and quarantine tests were then added; a new CI run is required for that commit.
+- No live third-party OAuth consent or provider tests or deployment were verified in this workspace. The preceding GitHub CI run passed all three Python versions and real UI; the OCI gates initially failed on Docker containerd image-ID resolution. Immutable repository digest support is now implemented and tested locally. The next CI run passed the real isolated shell and UI gates and all three Python versions. The browser OCI gate reached actual Chromium startup but disconnected; startup diagnostics identified a Chromium zygote chroot denial. The corrected deny-default CI profile permits chroot in the Chromium user namespace without adding container capabilities. All six real CI jobs passed at run 51698644557. The next CI run 51699150922 passed real model streaming and verified tool execution using local Qwen2.5 3B; real Chromium also passed its isolated fixture. The public-site assertion failed because the example domain HTML had changed. The versioned public policy file passed in run 51736719553. A new screenshot-coordinate link-click test found a navigation context race; the fix retries observation only, never the action. The follow-up run 51737211703 passed **all seven jobs**, including the previously failing screenshot link test, live public web, and real Ollama. The staging preflight, concurrent queue stress and quarantine commit then passed all seven jobs in run 51737681168. A further capability-expansion run is required for the new UI, artifacts, upload and deployment templates.
 
 Completed follow-up: bounded immutable DOCX/PPTX text and XLSX literal cell editing, actual binary readback, and optional separate OAuth write consent for Gmail drafts and guest-free Calendar events, each exact-approved and verified by provider readback. Provider tests are contract fixtures; external credentials and consent remain required.
 
 The new `release-check` command is fail-closed for selected staging prerequisites and never certifies public production deployment. See [operations](operations.md).
+
+## Latest capability expansion
+
+- Validated interactive calculator arithmetic, filterable sortable tables,
+  line charts and local text/choice/checklist forms with actual JSON downloads.
+  No arbitrary model-supplied script; forms do not submit to external systems.
+- Native Word/PDF/PowerPoint reports with data tables and multi-sheet Excel
+  workbooks with native bar/line charts, content/structure readback, and
+  immutable table-cell revisions in Word/PowerPoint. PDF layout editing and
+  pixel-perfect rendering are not claimed.
+- Separately consented Drive artifact uploads with exact approval, immutable
+  filename/hash verification, private-root create request, metadata and byte
+  readback. Contract tested; live OAuth consent and provider accounts pending.
+- Portable supervised staging services and AWS/GCP/Azure private VM Terraform
+  definitions. No cloud resources provisioned. Local security/syntax and CI
+  provider schema validation; see [deployment](deployment.md).
+- [Hands-on acceptance guide](hands-on-testing.md) for testing the delivered
+  workspace independently with a real model and configured tools.

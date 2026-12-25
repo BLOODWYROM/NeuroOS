@@ -1,0 +1,86 @@
+{
+  "terraform": {
+    "required_version": ">= 1.6, < 2.0",
+    "required_providers": {
+      "aws": {
+        "source": "hashicorp/aws",
+        "version": "~> 5.0"
+      }
+    }
+  },
+  "provider": {
+    "aws": {
+      "region": "${var.region}"
+    }
+  },
+  "variable": {
+    "region": {
+      "description": "Existing authorized AWS region",
+      "type": "string"
+    },
+    "ami_id": {
+      "description": "Reviewed immutable Linux AMI supporting cloud-init",
+      "type": "string"
+    },
+    "subnet_id": {
+      "description": "Existing private subnet with reviewed outbound routing",
+      "type": "string"
+    },
+    "security_group_ids": {
+      "description": "Existing reviewed private security groups; no public ingress",
+      "type": "list(string)"
+    },
+    "ssh_key_name": {
+      "description": "Existing EC2 SSH key pair name; public key only",
+      "type": "string"
+    },
+    "instance_type": {
+      "description": "Operator-approved instance class",
+      "type": "string"
+    },
+    "disk_gib": {
+      "description": "Encrypted root storage size in GiB",
+      "type": "number",
+      "default": 80,
+      "validation": {
+        "condition": "${var.disk_gib >= 40}",
+        "error_message": "Use at least 40 GiB."
+      }
+    }
+  },
+  "resource": {
+    "aws_instance": {
+      "floki": {
+        "ami": "${var.ami_id}",
+        "instance_type": "${var.instance_type}",
+        "subnet_id": "${var.subnet_id}",
+        "vpc_security_group_ids": "${var.security_group_ids}",
+        "key_name": "${var.ssh_key_name}",
+        "associate_public_ip_address": false,
+        "user_data": "${file(\"${path.module}/../bootstrap.sh\")}",
+        "metadata_options": {
+          "http_endpoint": "enabled",
+          "http_tokens": "required",
+          "http_put_response_hop_limit": 1
+        },
+        "root_block_device": {
+          "encrypted": true,
+          "volume_type": "gp3",
+          "volume_size": "${var.disk_gib}"
+        },
+        "tags": {
+          "Name": "floki-staging",
+          "Project": "Floki"
+        }
+      }
+    }
+  },
+  "output": {
+    "private_ip": {
+      "value": "${aws_instance.floki.private_ip}"
+    },
+    "instance_id": {
+      "value": "${aws_instance.floki.id}"
+    }
+  }
+}

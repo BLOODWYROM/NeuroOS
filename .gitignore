@@ -25,3 +25,12 @@ dist/
 .pytest_cache/
 *.sqlite3
 *.sqlite3-*
+
+# Cloud operator state, variable values and secret material must stay local.
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfvars
+*.tfvars.json
+*.env

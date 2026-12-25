@@ -161,7 +161,7 @@ class WorkStore:
             from .oauth import PROVIDERS
             if not isinstance(connected_provider,str) or connected_provider not in PROVIDERS or network_allowed or connector_allowed:
                 raise ValueError("Choose exactly one connected provider without public web or GitHub")
-        if type(connected_write_allowed) is not bool or (connected_write_allowed and (connected_provider not in ("gmail","calendar") or agent_id or skill_id or memory_enabled)):
+        if type(connected_write_allowed) is not bool or (connected_write_allowed and (connected_provider not in ("gmail","calendar","drive") or agent_id or skill_id or memory_enabled)):
             raise ValueError("Connector writes require explicit personal authorization without remembered or assistant instructions")
         if input_records and (network_allowed or connector_allowed or connected_provider):
             raise ValueError("Attachments are local-only; use a separate objective for network access")

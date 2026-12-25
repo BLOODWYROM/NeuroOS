@@ -1,0 +1,115 @@
+# Floki portable staging deployment — Linux, AWS, GCP and Azure
+
+This is a private single-host staging package. It is **not** a cloud computer
+fleet, managed multi-tenant service or authorization to incur cloud charges.
+No provider credentials or cloud resources are required for the syntax and
+provider-schema validation. The cloud templates deliberately use existing
+reviewed private networks and operator-selected Linux images; they do not
+create public IPs, open inbound ports, provision models or install secrets.
+Review the network, boot image, encryption, quotas, region and cost before
+any plan/apply. Actual provider provisioning and security acceptance require
+authorized accounts and an infrastructure operator.
+
+| Target | Definition | Boundary |
+|---|---|---|
+| Existing Linux host | `deployment/systemd/` and `deployment/cloud/bootstrap.sh` | Private direct TLS and per-account supervised process |
+| AWS | `deployment/cloud/aws/main.tf.json` | Private EC2, reviewed existing security groups, encrypted EBS, IMDSv2 |
+| Google Cloud | `deployment/cloud/gcp/main.tf.json` | Private Shielded VM, existing subnet, OS Login, no external IP |
+| Azure | `deployment/cloud/azure/main.tf.json` | Private NIC and existing NSG, SSH keys only, Trusted Launch-compatible image |
+
+## Validate without cloud credentials
+
+Install a supported Terraform 1.x CLI and execute only schema validation:
+
+```sh
+for target in aws gcp azure; do
+  terraform -chdir="deployment/cloud/$target" init -backend=false -input=false
+  terraform -chdir="deployment/cloud/$target" validate
+done
+```
+
+The provider plugins may be downloaded. Nothing is planned or provisioned.
+The new CI job performs these commands and verifies the service units.
+Provider version constraints resolve a compatible version; review and retain
+the generated provider lockfile for a real deployment. Keep Terraform state
+in a separate encrypted, permission-controlled backend; never commit state,
+variable values or secrets. Cloud resources can incur ongoing costs. Do not
+apply without explicit approval. Private VMs require operator-provisioned
+VPN/bastion or private access and permitted egress; AWS/GCP/Azure access rules
+and organization policy can affect reachability. The templates do not
+provision NAT, firewall policies, DNS, certificates, identity roles, GPU
+capacity, container daemon, persistent external storage or alerts.
+
+## Install the same release on any prepared Linux host
+
+1. Require modern systemd, Python 3.10+, encrypted live storage and swap, an
+   operator-reviewed rootless container daemon with resource limits, and
+   Ollama running privately. Use the reviewed cloud VM image or a pre-existing
+   Linux server. Run `sudo sh deployment/cloud/bootstrap.sh` if the cloud
+   bootstrap has not run. This only creates the Floki service user/directories.
+2. Build a wheel from the reviewed Git commit on a trusted build machine.
+   Prepare an offline wheelhouse of that exact wheel and pinned, verified
+   dependencies. Transfer the wheelhouse via approved private access; verify
+   its SHA-256 manifest on the host. As the operator, install to a root-owned
+   virtual environment:
+
+   ```sh
+   sudo python3 -m venv /opt/floki/venv
+   sudo /opt/floki/venv/bin/pip install --no-index \
+     --find-links /secure/reviewed-wheelhouse 'neuroos-agent[documents]==1.0.0'
+   ```
+
+3. Securely provision a certificate/key for the exact HTTPS origin. Place the
+   full chain and the private key in `/etc/floki/tls/` with the private key
+   owned by `floki` and mode 0600. Never use a self-signed certificate as a
+   substitute for externally trusted TLS. Copy and edit
+   `hosted.env.example` as `/etc/floki/hosted.env` (root-owned 0600);
+   select the actual origin and port. The included unit binds **loopback
+   only**; use an authorized private tunnel whose hostname and port match
+   the certificate. No public listener is enabled by the example.
+4. Provision an admin account as the service user from an interactive terminal
+   (choose the actual origin; password is prompted, not passed in argv):
+
+   ```sh
+   sudo -u floki /opt/floki/venv/bin/neuroos account --root /srv/floki \
+     --origin https://YOUR_PRIVATE_HOST:8443 create admin --role admin
+   sudo -u floki /opt/floki/venv/bin/neuroos account --root /srv/floki \
+     --origin https://YOUR_PRIVATE_HOST:8443 worker-dir admin
+   ```
+
+   The printed directory includes a 32-character tenant ID. For each
+   authorized tenant copy `worker.env.example` as
+   `/etc/floki/workers/TENANT_ID.env`, root-owned 0600. Set the real model,
+   immutable existing code/browser image references and dedicated rootless
+   Docker socket. Install the reviewed deny-default browser seccomp profile
+   as `/etc/floki/browser-seccomp.json`. Do not reuse the CI browser fixture
+   as a hardened production browser. Restrict/deny the chosen socket to the
+   API service; its included inaccessible-path policy covers conventional
+   rootful/rootless socket locations, not arbitrary operator paths.
+5. Install the two reviewed unit files in `/etc/systemd/system/`, then:
+
+   ```sh
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now floki-hosted.service
+   sudo systemctl enable --now floki-worker@TENANT_ID.service
+   sudo systemctl status floki-hosted.service floki-worker@TENANT_ID.service
+   ```
+
+   The worker starts with real configured runtimes or fails closed.
+   OAuth, paid models and MCP are optional and require separately reviewed
+   root-owned service overrides/secret configuration. Do not put API secrets
+   in unit argv, Terraform, or a shared env example. See [hosted](hosted.md)
+   and [operations](operations.md).
+
+6. Run the `neuroos release-check` command described in [operations](operations.md)
+   using the exact deployment parameters and `--require-workers`. Validate
+   live TLS, model inference, container isolation, browser and provider tasks,
+   backup/restore drill and monitoring. Perform an independent security
+   assessment. A passing staging preflight is **not** certification.
+
+**Limitations:** server and worker share the service UID because the current
+single-host SQLite/workspace architecture requires access to private data.
+Service hardening is defense in depth, not isolation from a compromised
+same-UID process, Docker daemon or host administrator. Cloud templates
+provision a staging VM after operator approval, not per-session VM isolation,
+distributed storage, database leases, managed connectors or public deployment.

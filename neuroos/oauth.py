@@ -49,8 +49,9 @@ OPERATIONS={
 }
 
 WRITE_SCOPES={"gmail":"https://www.googleapis.com/auth/gmail.compose",
+              "drive":"https://www.googleapis.com/auth/drive.file",
               "calendar":"https://www.googleapis.com/auth/calendar.events.owned"}
-WRITE_OPERATIONS={"gmail":{"create_draft"},"calendar":{"create_personal_event"}}
+WRITE_OPERATIONS={"gmail":{"create_draft"},"calendar":{"create_personal_event"},"drive":{"upload_artifact"}}
 
 class OAuthConfig:
     def __init__(self,origin,apps,write_providers=()):
@@ -80,7 +81,7 @@ class OAuthConfig:
 class ProviderTransport:
     """Fixed provider HTTPS origins, pinned DNS and capped responses. No redirects."""
     HOSTS={"accounts.google.com","oauth2.googleapis.com","gmail.googleapis.com","www.googleapis.com","login.microsoftonline.com","graph.microsoft.com","slack.com","api.notion.com"}
-    def request(self,method,url,headers=None,body=None,*,text=False):
+    def request(self,method,url,headers=None,body=None,*,text=False,binary=False):
         parts=urlsplit(url)
         if (method not in ("GET","POST") or parts.scheme!="https" or parts.hostname not in self.HOSTS or
             parts.netloc!=parts.hostname or parts.fragment or not parts.path.startswith("/") or not url.isascii()):
@@ -92,8 +93,10 @@ class ProviderTransport:
             response=conn.getresponse()
             if not 200<=response.status<300:raise RuntimeError(f"Provider request failed (HTTP {response.status})")
             if response.getheader("Content-Encoding","identity").lower() not in ("identity",""):raise RuntimeError("Provider encoding rejected")
-            raw=response.read(1_000_001)
-            if len(raw)>1_000_000:raise RuntimeError("Provider response exceeds limit")
+            limit=2_000_000 if binary else 1_000_000
+            raw=response.read(limit+1)
+            if len(raw)>limit:raise RuntimeError("Provider response exceeds limit")
+            if binary:return raw
             media=response.getheader("Content-Type","").split(";")[0].strip().lower()
             if text:
                 if media not in ("text/plain","text/markdown","text/csv"):raise RuntimeError("Provider returned unsupported file type")
@@ -260,11 +263,11 @@ class ConnectedReader:
 
 
 class ConnectedWriter:
-    """Only two fixed create operations, no send, invitation, delete or update."""
+    """Fixed create-only operations, no send, sharing, invitation, delete or update."""
     def __init__(self,service,name,job_id,cancelled=None):
         self.service=service;self.name=name;self.job_id=job_id;self.cancelled=cancelled or (lambda:False)
     def create(self,operation,arguments_json):
-        if operation not in WRITE_OPERATIONS.get(self.name,()) or not isinstance(arguments_json,str) or len(arguments_json)>16000:
+        if self.name not in ("gmail","calendar") or operation not in WRITE_OPERATIONS.get(self.name,()) or not isinstance(arguments_json,str) or len(arguments_json)>16000:
             raise ValueError("Unsupported connector write operation")
         args=json.loads(arguments_json)
         if not isinstance(args,dict) or not self.service.write_allowed(self.name):
@@ -330,3 +333,57 @@ class ConnectedWriter:
                 raise RuntimeError("Calendar event times not confirmed")
         return {"provider":self.name,"operation":operation,"resource_id":identifier,"confirmed":True,
                 "note":"Draft saved, not sent" if operation=="create_draft" else "Personal event created, no attendees supplied"}
+
+
+    def upload_artifact(self,name,data,expected_sha):
+        """Create a new root-owned Drive file and verify exact bytes via GET.
+
+        Caller supplies an immutable job-local artifact, not a path or URL.
+        No update, shared-folder targeting, permissions mutation or automatic retry.
+        """
+        from .work_tools import name_check
+        name_check(name)
+        types={".txt":"text/plain",".md":"text/markdown",".csv":"text/csv",".json":"application/json",
+               ".pdf":"application/pdf",".png":"image/png",".docx":"application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+               ".pptx":"application/vnd.openxmlformats-officedocument.presentationml.presentation",
+               ".xlsx":"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}
+        mime=types.get(Path(name).suffix.lower())
+        if (self.name!="drive" or not mime or not isinstance(data,bytes) or not 1<=len(data)<=2_000_000
+                or not isinstance(expected_sha,str) or not re.fullmatch(r"[0-9a-f]{64}",expected_sha)
+                or hashlib.sha256(data).hexdigest()!=expected_sha):
+            raise ValueError("Only bounded approved document/data artifacts with exact SHA-256 are uploadable")
+        if self.cancelled() or not self.service.write_allowed("drive"):raise ValueError("Drive upload permission unavailable")
+        token=self.service.token("drive")
+        if not self.service.write_allowed("drive"):raise RuntimeError("Drive permission changed")
+        headers={"Authorization":"Bearer "+token}
+        endpoint="https://www.googleapis.com/drive/v3/files"
+        ids=self.service.transport.request("GET",endpoint+"/generateIds?count=1&space=drive&type=files",headers)
+        found=ids.get("ids")
+        if (not isinstance(found,list) or len(found)!=1 or not isinstance(found[0],str)
+                or not re.fullmatch(r"[A-Za-z0-9_-]{1,200}",found[0])):
+            raise RuntimeError("Drive did not supply a file identifier")
+        identifier=found[0]
+        boundary="floki-"+secrets.token_hex(24)
+        while boundary.encode() in data:boundary="floki-"+secrets.token_hex(24)
+        delim=boundary.encode()
+        metadata=json.dumps({"id":identifier,"name":name,"mimeType":mime},ensure_ascii=True).encode()
+        body=b"--"+delim+b"\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n"+metadata+b"\r\n--"+delim+b"\r\nContent-Type: "+mime.encode()+b"\r\n\r\n"+data+b"\r\n--"+delim+b"--\r\n"
+        if self.cancelled() or not self.service.write_allowed("drive"):raise RuntimeError("Drive upload cancelled or permission changed")
+        # After dispatch an uncertain response is NOT automatically retried.
+        fields="id,name,mimeType,size,trashed,ownedByMe"
+        try:
+            result=self.service.transport.request("POST","https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&ignoreDefaultVisibility=true&fields="+fields,
+                         {**headers,"Content-Type":"multipart/related; boundary="+boundary},body)
+            if result.get("id")!=identifier:raise RuntimeError("Unexpected upload ID")
+            url=endpoint+"/"+quote(identifier,safe="")
+            readback=self.service.transport.request("GET",url+"?fields="+fields,headers)
+            if (readback.get("id")!=identifier or readback.get("name")!=name or readback.get("mimeType")!=mime
+                    or readback.get("size")!=str(len(data)) or readback.get("trashed") is not False or readback.get("ownedByMe") is not True):
+                raise RuntimeError("Drive metadata verification failed")
+            content=self.service.transport.request("GET",url+"?alt=media",headers,binary=True)
+            if not isinstance(content,bytes) or hashlib.sha256(content).hexdigest()!=expected_sha:
+                raise RuntimeError("Drive byte verification failed")
+        except (OSError,ValueError,RuntimeError,TypeError,AttributeError) as exc:
+            raise RuntimeError("Drive upload not independently confirmed; inspect Drive file ID "+identifier+" before retrying") from exc
+        return {"provider":"drive","operation":"upload_artifact","resource_id":identifier,"confirmed":True,
+                "name":name,"bytes":len(data),"sha256":expected_sha,"note":"New Drive file; no sharing changes requested"}

@@ -55,13 +55,28 @@ def fields(doc):
   for i,p in enumerate(doc.paragraphs):
    if i>=160:truncated=True;break
    add("p"+str(i),p.style.name+" · paragraph "+str(i+1),p.text,p,"Document")
+  for i,table in enumerate(doc.tables):
+   if i>=30:truncated=True;break
+   for r,row in enumerate(table.rows):
+    for c,cell in enumerate(row.cells):
+     props=cell._tc.tcPr
+     if props is not None and (props.gridSpan is not None or props.vMerge is not None):truncated=True;continue
+     for k,p in enumerate(cell.paragraphs):
+      add(f"t{i}r{r}c{c}p{k}",f"Row {r+1} · column {c+1} · text {k+1}",p.text,p,f"Table {i+1}")
  elif kind==".pptx":
   for i,slide in enumerate(doc.slides):
    if i>=60:truncated=True;break
    for j,shape in enumerate(slide.shapes):
-    if not shape.has_text_frame:continue
-    for k,p in enumerate(shape.text_frame.paragraphs):
-     add(f"s{i}h{j}p{k}",shape.name+" · paragraph "+str(k+1),p.text,p,"Slide "+str(i+1))
+    if shape.has_text_frame:
+     for k,p in enumerate(shape.text_frame.paragraphs):
+      add(f"s{i}h{j}p{k}",shape.name+" · paragraph "+str(k+1),p.text,p,"Slide "+str(i+1))
+    if shape.has_table:
+     for r in range(len(shape.table.rows)):
+      for c in range(len(shape.table.columns)):
+       cell=shape.table.cell(r,c)
+       if cell.is_spanned or cell.is_merge_origin:truncated=True;continue
+       for k,p in enumerate(cell.text_frame.paragraphs):
+        add(f"s{i}h{j}r{r}c{c}p{k}",f"Table {j+1} · row {r+1} · column {c+1}",p.text,p,"Slide "+str(i+1))
  else:
   if len(doc.worksheets)>12:raise ValueError("Too many sheets")
   for i,sheet in enumerate(doc.worksheets):

@@ -104,3 +104,32 @@ jobs:
       - name: Remove local test service
         if: always()
         run: docker rm -f floki-ci-ollama || true
+
+  deployment-validate:
+    # Offline schema/unit validation only. No cloud credentials, plan or apply.
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install '.[documents]'
+      - name: Verify portable host service units
+        run: |
+          sh -n deployment/cloud/bootstrap.sh
+          temp="$(mktemp -d)"
+          for f in deployment/systemd/*.service; do
+            sed "s|/opt/floki/venv/bin/neuroos|$(command -v neuroos)|" "$f" > "$temp/$(basename "$f")"
+          done
+          systemd-analyze verify --man=no "$temp/floki-hosted.service" "$temp/floki-worker@.service"
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.10.5"
+          terraform_wrapper: false
+      - name: Validate AWS, GCP, Azure provider schemas without provisioning
+        run: |
+          for target in aws gcp azure; do
+            terraform -chdir="deployment/cloud/$target" init -backend=false -input=false -no-color
+            terraform -chdir="deployment/cloud/$target" validate -no-color
+          done

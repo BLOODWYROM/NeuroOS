@@ -1,0 +1,122 @@
+{
+  "terraform": {
+    "required_version": ">= 1.6, < 2.0",
+    "required_providers": {
+      "azurerm": {
+        "source": "hashicorp/azurerm",
+        "version": "~> 4.0"
+      }
+    }
+  },
+  "provider": {
+    "azurerm": {
+      "features": [
+        {}
+      ],
+      "subscription_id": "${var.subscription_id}"
+    }
+  },
+  "variable": {
+    "subscription_id": {
+      "description": "Existing authorized Azure subscription",
+      "type": "string"
+    },
+    "location": {
+      "description": "Existing resource group region",
+      "type": "string"
+    },
+    "resource_group_name": {
+      "description": "Existing resource group",
+      "type": "string"
+    },
+    "subnet_id": {
+      "description": "Existing reviewed private subnet",
+      "type": "string"
+    },
+    "network_security_group_id": {
+      "description": "Existing reviewed NSG with no public ingress",
+      "type": "string"
+    },
+    "source_image_id": {
+      "description": "Reviewed Trusted Launch-compatible Linux managed/gallery image ID",
+      "type": "string"
+    },
+    "ssh_public_key": {
+      "description": "Operator SSH public key only; never provide private key",
+      "type": "string"
+    },
+    "vm_size": {
+      "description": "Operator-approved VM size",
+      "type": "string"
+    },
+    "disk_gib": {
+      "description": "OS disk storage size GiB",
+      "type": "number",
+      "default": 80,
+      "validation": {
+        "condition": "${var.disk_gib >= 40}",
+        "error_message": "Use at least 40 GiB."
+      }
+    }
+  },
+  "resource": {
+    "azurerm_network_interface": {
+      "floki": {
+        "name": "floki-staging-nic",
+        "location": "${var.location}",
+        "resource_group_name": "${var.resource_group_name}",
+        "ip_configuration": {
+          "name": "private",
+          "subnet_id": "${var.subnet_id}",
+          "private_ip_address_allocation": "Dynamic"
+        }
+      }
+    },
+    "azurerm_network_interface_security_group_association": {
+      "floki": {
+        "network_interface_id": "${azurerm_network_interface.floki.id}",
+        "network_security_group_id": "${var.network_security_group_id}"
+      }
+    },
+    "azurerm_linux_virtual_machine": {
+      "floki": {
+        "name": "floki-staging",
+        "resource_group_name": "${var.resource_group_name}",
+        "location": "${var.location}",
+        "size": "${var.vm_size}",
+        "admin_username": "flokiadmin",
+        "disable_password_authentication": true,
+        "source_image_id": "${var.source_image_id}",
+        "network_interface_ids": [
+          "${azurerm_network_interface.floki.id}"
+        ],
+        "admin_ssh_key": {
+          "username": "flokiadmin",
+          "public_key": "${var.ssh_public_key}"
+        },
+        "os_disk": {
+          "caching": "ReadWrite",
+          "storage_account_type": "Premium_LRS",
+          "disk_size_gb": "${var.disk_gib}"
+        },
+        "secure_boot_enabled": true,
+        "vtpm_enabled": true,
+        "custom_data": "${base64encode(file(\"${path.module}/../bootstrap.sh\"))}",
+        "depends_on": [
+          "azurerm_network_interface_security_group_association.floki"
+        ],
+        "tags": {
+          "project": "Floki"
+        }
+      }
+    }
+  },
+  "output": {
+    "private_ip": {
+      "value": "${azurerm_network_interface.floki.private_ip_address}"
+    },
+    "instance_id": {
+      "value": "${azurerm_linux_virtual_machine.floki.id}"
+    }
+  }
+}

@@ -94,3 +94,67 @@ class ConnectorWriteTests(unittest.TestCase):
         self.service.disconnect("gmail")
         with self.assertRaises(ValueError):writer.create("create_draft",json.dumps({"to":"a@example.com","subject":"x","body":"y"}))
         self.assertIsNone(self.transport.draft)
+
+
+class DriveUploadTransport(Transport):
+    def __init__(self):
+        super().__init__();self.name="drive";self.upload=None;self.corrupt=False
+    def request(self,method,url,headers=None,body=None,**kwargs):
+        from email.parser import BytesParser
+        from email.policy import default
+        if url.endswith("/token"):return super().request(method,url,headers,body,**kwargs)
+        self.requests.append((method,url,body))
+        if method=="GET" and "/generateIds?" in url:return {"ids":["file-generated-1"]}
+        if method=="POST" and "/upload/drive/v3/files?" in url:
+            assert "ignoreDefaultVisibility=true" in url
+            raw=("Content-Type: "+headers["Content-Type"]+"\r\nMIME-Version: 1.0\r\n\r\n").encode()+body
+            parts=list(BytesParser(policy=default).parsebytes(raw).iter_parts())
+            assert len(parts)==2
+            self.upload=(json.loads(parts[0].get_payload(decode=True)),parts[1].get_payload(decode=True))
+            return {"id":"file-generated-1"}
+        if method=="GET" and "/files/file-generated-1?fields=" in url:
+            meta,data=self.upload
+            return {**meta,"size":str(len(data)),"trashed":False,"ownedByMe":True}
+        if method=="GET" and "/files/file-generated-1?alt=media" in url:
+            assert kwargs.get("binary")
+            return b"wrong bytes" if self.corrupt else self.upload[1]
+        raise AssertionError("Unexpected Drive endpoint")
+
+
+class DriveUploadTests(unittest.TestCase):
+    def test_drive_requires_exact_approval_and_verifies_real_multipart_bytes(self):
+        import hashlib
+        from neuroos.work_tools import Workspace
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);key=root/"key";create_key(key);transport=DriveUploadTransport()
+            config=OAuthConfig("https://floki.example",{"drive":{"client_id":"client","client_secret":"secret"}},["drive"])
+            service=OAuthService(config,Vault(root,key),transport)
+            query=parse_qs(urlsplit(service.begin("drive","session")).query)
+            self.assertIn(WRITE_SCOPES["drive"],query["scope"][0])
+            service.finish(query["state"][0],"code","session")
+            store=WorkStore(root/"work");job=store.create("Save generated report",connected_provider="drive",connected_write_allowed=True)
+            ws=Workspace(store.artifact_dir(job["id"]));raw=b"Report data\n"
+            art=ws.create("report.txt",raw)
+            upload=tool("connected_upload",name=art["name"],expected_sha=art["sha256"])
+            def propose(job,context):
+                names={x["name"] for x in context["tools"]}
+                self.assertIn("connected_upload",names);self.assertNotIn("connected_create",names)
+                return calls(upload)
+            runtime=WorkRuntime(store,ScriptedModel(propose,finish),oauth_service=service)
+            runtime.run(store.claim());waiting=store.get(job["id"])
+            self.assertEqual(waiting["status"],"awaiting_approval");self.assertIsNone(transport.upload)
+            store.decide(job["id"],True,waiting["pending"]["id"]);runtime.run(store.claim())
+            result=store.get(job["id"]);self.assertEqual(result["status"],"delivered")
+            receipt=next(e["result"] for e in result["events"] if e["kind"]=="receipt")
+            self.assertTrue(receipt["confirmed"]);self.assertEqual(receipt["sha256"],hashlib.sha256(raw).hexdigest())
+            self.assertEqual(transport.upload[1],raw)
+            self.assertEqual(set(transport.upload[0]),{"id","name","mimeType"})
+            self.assertNotIn("test-token",json.dumps(result))
+            writer=service.writer("drive",job["id"])
+            with self.assertRaises(ValueError):writer.upload_artifact("report.txt",raw,"0"*64)
+            with self.assertRaises(ValueError):writer.upload_artifact("unsafe.html",raw,art["sha256"])
+            transport.corrupt=True
+            with self.assertRaisesRegex(RuntimeError,"not independently confirmed"):
+                writer.upload_artifact("report.txt",raw,art["sha256"])
+            service.disconnect("drive")
+            with self.assertRaises(ValueError):writer.upload_artifact("report.txt",raw,art["sha256"])

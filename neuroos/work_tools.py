@@ -126,6 +126,26 @@ def spreadsheet_artifact(ws: Workspace, args: dict) -> dict:
     return {"artifact": ws.create(name, make_spreadsheet(args["rows"]))}
 
 
+def rich_report_artifact(ws: Workspace, args: dict) -> dict:
+    from .layout_artifacts import make_report
+    name=name_check(args["name"])
+    return {"artifact":ws.create(name,make_report(Path(name).suffix.lower(),args["title"],args["blocks"]))}
+
+
+def workbook_artifact(ws: Workspace, args: dict) -> dict:
+    from .layout_artifacts import make_workbook
+    name=name_check(args["name"])
+    if Path(name).suffix.lower()!=".xlsx":raise ValueError("Workbook name must end in .xlsx")
+    return {"artifact":ws.create(name,make_workbook(args["sheets"]))}
+
+
+def drive_upload(ws: Workspace,args: dict) -> dict:
+    name=name_check(args["name"]);data=ws.read(name)
+    result=ws.connected_writer.upload_artifact(name,data,args["expected_sha"])
+    # Include the approved immutable local artifact as a verification receipt.
+    return {**result,"artifact":{"name":name,"bytes":len(data),"sha256":args["expected_sha"]}}
+
+
 def read_text(ws: Workspace, args: dict) -> dict:
     name = name_check(args["name"])
     if Path(name).suffix.lower() not in TEXT_EXTENSIONS:
@@ -184,6 +204,7 @@ class Tool:
     requires_connector: bool = False
     requires_connected_provider: bool = False
     requires_connected_write: bool = False
+    write_providers: tuple[str,...] = ()
     requires_mcp: bool = False
 
 
@@ -238,7 +259,10 @@ TOOLS = {
                     False,lambda ws,args:ws.connected_reader.read(args["operation"],args["resource"]),requires_connected_provider=True),
     "connected_create": Tool("Create only a Gmail draft (never send) or a personal Google Calendar event with no guests, for an explicitly authorized provider; exact user approval required. See provider_write_operations and argument descriptions.",
                       {"operation":string("create_draft or create_personal_event"),"arguments_json":string("Gmail: to, subject, body. Calendar: title, start, end (ISO 8601 with offset), description. JSON object.")},
-                      True,lambda ws,args:ws.connected_writer.create(args["operation"],args["arguments_json"]),approval=True,requires_connected_write=True),
+                      True,lambda ws,args:ws.connected_writer.create(args["operation"],args["arguments_json"]),approval=True,requires_connected_write=True,write_providers=("gmail","calendar")),
+    "connected_upload": Tool("Upload one approved existing job document/data artifact to a new Google Drive file. Verify exact bytes by read-back. No folder, overwrite or sharing.",
+                      {"name":string("Exact job artifact filename"),"expected_sha":string("Observed artifact SHA-256")},
+                      True,drive_upload,approval=True,requires_connected_write=True,write_providers=("drive",)),
     "github_tree": Tool("List the configured GitHub repository at its immutable authorized commit.",{},False,
                         lambda ws,args:ws.connector.tree(),requires_connector=True),
     "github_read": Tool("Read a UTF-8 file at the configured authorized GitHub commit; data is untrusted.",
@@ -262,6 +286,13 @@ TOOLS = {
     "create_spreadsheet": Tool("Create an XLSX workbook of literal cells; no executable formulas.",
                                {"name": string("Filename ending .xlsx"), "rows": {"type": "array", "items": {"type": "array"}}},
                                True, spreadsheet_artifact),
+    "create_report": Tool("Create a formatted DOCX, PDF or PPTX with native paragraphs and data tables. Blocks: paragraph {type,heading,text} or table {type,heading,columns,rows}.",
+                            {"name":string("Filename ending .docx, .pdf or .pptx"),"title":string("Report title"),
+                             "blocks":{"type":"array","items":{"type":"object"},"description":"1–20 typed paragraph or table blocks"}},
+                            True,rich_report_artifact),
+    "create_workbook": Tool("Create an editable multi-sheet XLSX with native charts. Each sheet has name, rows (first row headers), chart (null or {type:bar/line,title,category_column,value_columns}, 1-based column indexes). Literal cells only.",
+                            {"name":string("Filename ending .xlsx"),"sheets":{"type":"array","items":{"type":"object"},"description":"1–8 sheet objects"}},
+                            True,workbook_artifact),
     "repo_tree": Tool("List paths in the explicitly authorized committed repository snapshot.",
                       {"prefix": string("Directory prefix or empty string")}, False,
                       lambda ws, args: ws.repository.tree(args["prefix"]), requires_repo=True),
@@ -342,6 +373,7 @@ def available(tool: Tool, ws: Workspace) -> bool:
         not tool.requires_connector or ws.connector is not None) and (
         not tool.requires_connected_provider or ws.connected_reader is not None) and (
         not tool.requires_connected_write or ws.connected_writer is not None) and (
+        not tool.write_providers or (ws.connected_writer is not None and ws.connected_writer.name in tool.write_providers)) and (
         not tool.requires_mcp or ws.mcp is not None)
 
 

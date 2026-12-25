@@ -74,3 +74,13 @@
 #notification-records{display:grid;gap:6px}.notification-item{text-align:left}
 
 .office-fields{display:grid;gap:8px;max-height:380px;overflow:auto;padding:4px}.office-field{display:grid;gap:4px}.office-field input,.office-field select,.office-field textarea{width:100%;min-width:0}.office-pagination{display:flex;align-items:center;justify-content:space-between;gap:6px;margin:8px 0}
+.component-controls{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:4px}
+.component-controls input,.component-controls select{min-width:0;max-width:100%;padding:8px;border-radius:6px}
+.component-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:10px;margin:12px 0}
+.component-fields label{display:grid;gap:4px;overflow-wrap:anywhere}
+.component-fields input:not([type=checkbox]),.component-fields select{box-sizing:border-box;width:100%;min-width:0;padding:9px;border-radius:6px}
+.component-fields label.component-check{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.component-result{display:block;padding:12px;margin:12px 0;border:1px solid var(--line,#8884);border-radius:8px;font-size:1.2rem;font-weight:bold}
+.component-line{width:100%;display:block;min-width:180px;color:inherit}
+.component-range{display:flex;justify-content:space-between;gap:12px;font-size:.8rem}
+.component-range span{overflow-wrap:anywhere}

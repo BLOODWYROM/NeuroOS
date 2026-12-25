@@ -116,11 +116,28 @@ has been verified here.
 
 ### Optional approved creates
 
-Add `"write_providers": ["gmail", "calendar"]` as a top-level member of the private OAuth config only for the apps you have reviewed. Reconnect and consent to the additional Gmail compose or Calendar events-owned scope in the provider's own OAuth page. Missing explicit scope returns read-only access. The Gmail scope is broad enough to send in the provider API, but Floki's fixed implementation only creates drafts; no send endpoint is available. Calendar creates primary-calendar personal events without guests, attachments, conferencing, or recurrence.
+Add `"write_providers": ["gmail", "calendar", "drive"]` as a top-level member of the private OAuth config only for the apps you have reviewed. Reconnect and consent to the additional Gmail compose or Calendar events-owned scope in the provider's own OAuth page. Missing explicit scope returns read-only access. The Gmail scope is broad enough to send in the provider API, but Floki's fixed implementation only creates drafts; no send endpoint is available. Calendar creates primary-calendar personal events without guests, attachments, conferencing, or recurrence. Drive requests the per-file drive.file scope and permits creating a new file from an approved job artifact.
 
-A user must select the connected app and explicitly opt in to approved creates for a one-off objective without assistant/skill/memory instructions. The model proposes `connected_create` with exact arguments; approve the specific recipient, subject, draft body or event title, time-zone-aware start/end and description. The independent worker consumes the approval before dispatch, checks the current permission again and reads the provider resource back. If a network error makes the result uncertain, inspect the provider before approving any retry; Gmail draft creation has no automatic idempotency guarantee. There is never an automatic send, invitation, deletion or provider account update. Other providers remain read-only. Local tests use HTTP-contract fixtures, not real account mutations.
+A user must select the connected app and explicitly opt in to approved creates for a one-off objective without assistant/skill/memory instructions. The model proposes `connected_create` with exact arguments; approve the specific recipient, subject, draft body or event title, time-zone-aware start/end and description. The independent worker consumes the approval before dispatch, checks the current permission again and reads the provider resource back. If a network error makes the result uncertain, inspect the provider before approving any retry; Gmail draft creation has no automatic idempotency guarantee. There is never an automatic send, invitation, deletion or provider account update. Drive is described below; other providers remain read-only. Local tests use HTTP-contract fixtures, not real account mutations.
 
 References:
 - https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.drafts/create
 - https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.drafts/get
 - https://developers.google.com/workspace/calendar/api/v3/reference/events/insert
+
+### Optional Drive artifact uploads
+
+Authorize Drive with optional write consent, select Drive for a one-off job and
+explicitly opt in to creates. Generate the artifact in that job, inspect it,
+then approve `connected_upload` with its exact filename and SHA-256. The
+worker rechecks scope and permissions, allocates a provider file ID, multipart
+uploads a bounded document/data artifact, requests no default domain visibility
+and no folder/sharing changes, and confirms the returned metadata and exact
+media bytes using independent GET requests. No authenticated browser uploads,
+arbitrary local paths, overwrites, existing-folder targets or automatic retries.
+If a response is uncertain, inspect the indicated Drive file ID before retrying.
+
+Provider-specific behavior and access still require real consent and account
+acceptance testing. References: [Drive files.create](https://developers.google.com/workspace/drive/api/reference/rest/v3/files/create),
+[files.generateIds](https://developers.google.com/workspace/drive/api/reference/rest/v3/files/generateIds),
+[files.get](https://developers.google.com/workspace/drive/api/reference/rest/v3/files/get).
