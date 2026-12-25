@@ -19,6 +19,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+IMAGE_ID = r"sha256:[0-9a-f]{64}"
+IMAGE_DIGEST = r"[a-z0-9][a-z0-9._-]*(?::[0-9]{1,5})?(?:/[a-z0-9][a-z0-9._-]*)*@"+IMAGE_ID
+
 MAX_OUTPUT = 48_000
 MAX_PREVIEW_OUTPUT = 2_800_000
 RUNNER = 'set -eu; limit=$1; shift; tar -xf - -C /workspace; cd /workspace; exec timeout -k 2s "$limit" "$@"'
@@ -45,8 +48,8 @@ class DockerConfig:
     seccomp_profile: str | None = None
 
     def __post_init__(self):
-        if not isinstance(self.image, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", self.image):
-            raise ValueError("Sandbox image must be a locally installed immutable sha256 image ID")
+        if not isinstance(self.image, str) or len(self.image)>340 or not (re.fullmatch(IMAGE_ID, self.image) or re.fullmatch(IMAGE_DIGEST, self.image)):
+            raise ValueError("Sandbox image must be a local immutable image ID or repository@sha256 digest")
         if not isinstance(self.socket, str) or not Path(self.socket).is_absolute() or "\0" in self.socket:
             raise ValueError("Docker socket must be an absolute local Unix socket path")
 
@@ -94,12 +97,20 @@ class DockerSandbox:
         if not shutil.which("docker") or not Path(self.config.socket).is_socket():
             raise RuntimeError("Docker sandbox unavailable; install Docker and configure its local Unix socket")
         try:
-            check = subprocess.run(self.config.cli() + ["image", "inspect", "--format", "{{.Id}} {{json .Config.Volumes}}", self.config.image],
+            check = subprocess.run(self.config.cli() + ["image", "inspect", "--format", "{{json .}}", self.config.image],
                                    capture_output=True, check=True, timeout=10, env=self._env())
-            image, volumes = check.stdout.decode().strip().split(" ", 1)
+            data = json.loads(check.stdout)
+            if not isinstance(data, dict) or not isinstance(data.get("Config"), dict):
+                raise ValueError("Missing image configuration")
+            image = data.get("Id")
+            digests = data.get("RepoDigests") or []
+            volumes = data["Config"].get("Volumes")
         except (OSError, subprocess.SubprocessError, ValueError) as exc:
             raise RuntimeError("Configured Docker image is unavailable; no host fallback") from exc
-        if image != self.config.image or volumes not in ("null", "{}"):
+        if (not isinstance(image, str) or not re.fullmatch(IMAGE_ID, image)
+                or not (image == self.config.image if "@" not in self.config.image
+                        else isinstance(digests, list) and self.config.image in digests)
+                or volumes not in (None, {})):
             raise RuntimeError("Image identity mismatch or image declares writable volumes")
 
     def _remove(self, name: str):

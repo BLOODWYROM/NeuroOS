@@ -96,7 +96,7 @@ def main(argv=None) -> int:
     worker.add_argument("--oauth-config");worker.add_argument("--vault-key")
     worker.add_argument("--model", required=True, help="Installed local Ollama model")
     worker.add_argument("--port", type=int, default=11434, help="Local Ollama HTTP port")
-    worker.add_argument("--sandbox-image", help="Trusted locally installed immutable Docker sha256 image ID")
+    worker.add_argument("--sandbox-image", help="Trusted locally installed immutable Docker image ID or repository@sha256 digest")
     worker.add_argument("--docker-socket", default="/var/run/docker.sock", help="Explicit local Unix Docker socket")
     worker.add_argument("--browser-preview", action="store_true", help="Enable offline HTML screenshot tool in a compatible sandbox image")
     worker.add_argument("--research", action="store_true", help="Enable opt-in public HTTPS research; optional NEUROOS_BRAVE_API_KEY")

@@ -35,10 +35,10 @@ web actions are implemented.
 
 Provision a *trusted locally installed* Linux image with Python, Playwright,
 Chromium and a functioning Chromium sandbox, plus `/bin/sh` and coreutils
-`timeout`. Enable the browser with its immutable local image ID:
+`timeout`. Enable the browser with its immutable locally installed repository digest:
 
 ```bash
-BROWSER_IMAGE=$(docker image inspect --format '{{.Id}}' your-browser-image)
+BROWSER_IMAGE=$(docker image inspect --format '{{index .RepoDigests 0}}' your-browser-image)
 python -m neuroos worker --model YOUR_LOCAL_MODEL --research --live-browser-image "$BROWSER_IMAGE"
 ```
 
@@ -98,3 +98,5 @@ fixtures, real extraction/source files, DNS/URL policy tests, persistent quota
 and citation validation. Real external provider calls, target model inference,
 OCI Chromium rendering and live public browsing were not available for local
 testing. Credentials and a compatible Docker browser image are required.
+
+For Docker containerd image stores, prefer a trusted, already pulled repository digest (`repository@sha256:…`). Local image IDs are accepted when the daemon resolves them; mutable tags are never accepted. For custom builds, publish to your controlled registry and pull by digest before enabling the worker.

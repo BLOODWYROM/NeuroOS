@@ -18,7 +18,7 @@ desktop = ["numpy>=1.26,<3", "opencv-python>=4.9,<5", "mss>=9,<11", "pytesseract
 neuroos = "neuroos.cli:main"
 
 [tool.setuptools.packages.find]
-include = ["neuroos", "perception", "actions", "agents"]
+include = ["neuroos", "neuroos.*", "perception", "actions", "agents"]
 
 [tool.setuptools.package-data]
-neuroos = ["web/*.html", "web/*.css", "web/*.js"]
+"neuroos.web" = ["*.html", "*.css", "*.js"]

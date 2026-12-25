@@ -234,7 +234,7 @@ class SandboxTests(unittest.TestCase):
         self.assertEqual(command[command.index("--pull")+1],"never")
 
     def test_invalid_config_and_unavailable_runtime_fail_closed(self):
-        for value in ("python:latest","https://registry/image","sha256:bad"):
+        for value in ("python:latest","https://registry/image","sha256:bad","python:latest@"+IMAGE,"--flag@"+IMAGE,"python@sha256:bad"):
             with self.assertRaises(ValueError):
                 DockerConfig(value)
         sandbox = DockerSandbox(DockerConfig(IMAGE,"/not-a-real-socket"))
@@ -242,6 +242,25 @@ class SandboxTests(unittest.TestCase):
             sandbox.run(b"",["python","--version"],5)
         with self.assertRaises(ValueError):
             sandbox.run(b"",["x"],121)
+
+    def test_repository_digest_preflight_checks_identity_and_volume_policy(self):
+        ref="localhost:5000/floki-test@"+IMAGE
+        sandbox=DockerSandbox(DockerConfig(ref))
+        self.assertIn(ref,sandbox.command("test",["python","--version"]))
+        for payload,valid in (
+            ({"Id":IMAGE,"RepoDigests":[ref],"Config":{"Volumes":None}},True),
+            ({"Id":IMAGE,"RepoDigests":[],"Config":{"Volumes":None}},False),
+            ({"Id":IMAGE,"RepoDigests":[ref],"Config":{"Volumes":{"/data":{}}}},False),
+            ({"Id":"bad","RepoDigests":[ref],"Config":{}},False),
+            ({"Id":IMAGE,"RepoDigests":[ref]},False),
+        ):
+            with patch("neuroos.sandbox.shutil.which",return_value="/usr/bin/docker"), patch("neuroos.sandbox.Path.is_socket",return_value=True), patch("neuroos.sandbox.subprocess.run",return_value=subprocess.CompletedProcess([],0,json.dumps(payload).encode())) as run:
+                if valid:
+                    sandbox.preflight()
+                    self.assertEqual(run.call_args.args[0][-1],ref)
+                else:
+                    with self.assertRaises(RuntimeError):
+                        sandbox.preflight()
 
     def test_cleanup_registry_prevents_more_execution_and_recovers_exact_name(self):
         with tempfile.TemporaryDirectory() as tmp:

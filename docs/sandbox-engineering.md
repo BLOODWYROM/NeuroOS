@@ -39,10 +39,10 @@ install dependencies, delete source files or apply patches to the real repositor
 Install and configure Docker on a supported host separately. Use a trusted local
 Linux image containing `/bin/sh`, `tar`, `timeout` (coreutils) and the project
 runtime/dependencies required by your task. Provision and pin your own image;
-NeuroOS never downloads images. Obtain its immutable locally installed image ID:
+NeuroOS never downloads images. Obtain its immutable locally installed repository digest:
 
 ```bash
-IMAGE=$(docker image inspect --format '{{.Id}}' your-trusted-image)
+IMAGE=$(docker image inspect --format '{{index .RepoDigests 0}}' your-trusted-image)
 python -m neuroos worker --model YOUR_LOCAL_MODEL --sandbox-image "$IMAGE"
 ```
 
@@ -115,3 +115,5 @@ a preview work. Browser and true container execution are infrastructure-gated.
 Next: isolated live browser control and research with egress controls and
 source attribution; semantic verification of engineering outcomes, project
 history and user-authorized Git branch/PR integration.
+
+For Docker containerd image stores, prefer a trusted, already pulled repository digest (`repository@sha256:…`). Local image IDs are accepted when the daemon resolves them; mutable tags are never accepted. For custom builds, publish to your controlled registry and pull by digest before enabling the worker.

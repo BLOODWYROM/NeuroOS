@@ -101,7 +101,7 @@ subscription service.
 
 | Gate | Status in this workspace |
 |---|---|
-| Unit/integration headless suite | 84 passed, 4 optional integration gates skipped |
+| Unit/integration headless suite | 85 passed, 4 optional integration gates skipped |
 | Real HTTPS multi-account and access isolation | Exercised with real local TLS sockets |
 | Real worker concurrency and persisted queue | Exercised with independent worker process and model protocol fixture |
 | Real Office/PDF/Git/ZIP files | Exercised locally |
@@ -135,7 +135,7 @@ ready for unrestricted use.
 
 ### Latest local verification
 
-- 88 tests discovered: 84 passed and 4 skipped (real OCI shell, real OCI Chromium, real Playwright UI, live Ollama).
-- Python compilation, all JavaScript syntax checks and Git diff whitespace validation passed.
+- 89 tests discovered: 85 passed and 4 skipped (real OCI shell, real OCI Chromium, real Playwright UI, live Ollama).
+- Python compilation, all JavaScript syntax checks, wheel build with bundled UI assets, and Git diff whitespace validation passed.
 - `neuroos doctor --require-model --require-docker --require-ui` exited 1 as expected: no reachable Ollama install or model, no Docker socket/CLI, no usable local Chromium. OpenAI and Brave credentials were absent. This is a genuine release blocker rather than a passing acceptance gate.
-- No live third-party OAuth consent or provider tests, CI runs or deployment were verified in this workspace.
+- No live third-party OAuth consent or provider tests or deployment were verified in this workspace. The preceding GitHub CI run passed all three Python versions and real UI; the OCI gates initially failed on Docker containerd image-ID resolution. Immutable repository digest support is now implemented and tested locally; the new CI run must verify both real OCI gates.
