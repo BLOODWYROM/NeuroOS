@@ -83,8 +83,9 @@ def main():
                         label:(e.innerText||e.getAttribute('aria-label')||e.getAttribute('placeholder')||e.getAttribute('title')||'').trim().slice(0,180),
                         href:e.tagName==='A'?e.getAttribute('href')||'':'',role:e.getAttribute('role')||''})""")
                     element_id = "e" + str(len(elements)+1)
-                    handles[element_id] = (handle, info)
-                    elements.append({"id":element_id, **info, "bbox":{k:round(v) for k,v in box.items()}})
+                    observed_box = {k:round(v) for k,v in box.items()}
+                    handles[element_id] = (handle, info, observed_box)
+                    elements.append({"id":element_id, **info, "bbox":observed_box})
                     if len(elements) >= 60:
                         break
                 except Exception:
@@ -108,10 +109,35 @@ def main():
                     if response is None or response.status >= 400:
                         raise RuntimeError("Navigation did not return an accessible page")
                     current_status = response.status
-                elif action in ("click","type"):
-                    if args["observation_id"] != observation or args["element_id"] not in handles:
+                elif action in ("click","click_at","type"):
+                    if args["observation_id"] != observation:
                         raise ValueError("Stale browser observation; observe again")
-                    handle, before = handles[args["element_id"]]
+                    point = None
+                    if action == "click_at":
+                        x,y=args["x"],args["y"]
+                        if type(x) is not int or type(y) is not int or not (0<=x<1280 and 0<=y<800):
+                            raise ValueError("Coordinates outside screenshot")
+                        candidates=[]
+                        for element_id,(target,_,box) in handles.items():
+                            if not (box["x"]<=x<box["x"]+box["width"] and box["y"]<=y<box["y"]+box["height"]):
+                                continue
+                            try:
+                                current_box=target.bounding_box()
+                                if not current_box or {k:round(v) for k,v in current_box.items()}!=box:
+                                    continue
+                                depth=target.evaluate("""(e,p)=>{let n=document.elementFromPoint(p.x,p.y),d=0;while(n&&n!==e){n=n.parentElement;d++}return n===e?d:-1}""",{"x":x,"y":y})
+                                if depth>=0:candidates.append((depth,element_id,current_box))
+                            except Exception:
+                                continue
+                        if not candidates:
+                            raise ValueError("No unchanged observed control at that point; observe again")
+                        _,element_id,box=min(candidates,key=lambda item:item[0])
+                        point={"x":x-box["x"],"y":y-box["y"]}
+                    else:
+                        element_id=args["element_id"]
+                    if element_id not in handles:
+                        raise ValueError("Unknown observed element")
+                    handle, before, _ = handles[element_id]
                     if not handle.is_visible():
                         raise ValueError("Element no longer visible")
                     current = handle.evaluate("""e => ({tag:e.tagName.toLowerCase(),type:e.getAttribute('type')||'',
@@ -119,14 +145,15 @@ def main():
                         href:e.tagName==='A'?e.getAttribute('href')||'':'',role:e.getAttribute('role')||''})""")
                     if current != before:
                         raise ValueError("Element changed; observe again")
-                    if action == "click":
+                    if action in ("click","click_at"):
                         # Do not operate password/file inputs or submit real forms. Network
                         # relay blocks all non-GET methods even if script attempts them.
                         if current["type"].lower() in ("password","file","submit"):
                             raise ValueError("Sensitive or submit input is not permitted")
                         if handle.evaluate("e => !!e.closest('form')"):
                             raise ValueError("Form submission is not supported")
-                        handle.click(timeout=4000, no_wait_after=True)
+                        if point is None:handle.click(timeout=4000, no_wait_after=True)
+                        else:handle.click(position=point,timeout=4000,no_wait_after=True)
                     else:
                         if current["tag"] not in ("input","textarea") or current["type"].lower() not in ("","text","search"):
                             raise ValueError("Only nonsensitive text/search inputs are supported")

@@ -194,7 +194,7 @@ class BrowserManager:
                 self.sessions[job_id]=session
         if not session:raise RuntimeError("No active browser for this objective; navigate first")
         session.research,session.cancelled=research,cancelled
-        if action in ("click","type","scroll") and args["observation_id"]!=session.observation:
+        if action in ("click","click_at","type","scroll") and args["observation_id"]!=session.observation:
             raise ValueError("Browser observation is stale; observe again")
         try:
             value=session.action(action,args)

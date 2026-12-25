@@ -131,9 +131,33 @@ class IdentityStore:
             if count>=240:return False
             self._rates[uid]=(count+1,stamp);return True
     def diagnostics(self):
+        from .operations import worker_status
+        import shutil
         with self.connect() as db:
-            return {"accounts":db.execute("SELECT count(*) FROM users WHERE enabled=1").fetchone()[0],
-                    "sessions":db.execute("SELECT count(*) FROM sessions WHERE expires>?",(time.time(),)).fetchone()[0]}
+            ids=[row[0] for row in db.execute("SELECT id FROM users WHERE enabled=1")]
+            sessions=db.execute("SELECT count(*) FROM sessions WHERE expires>?",(time.time(),)).fetchone()[0]
+        workers={s:0 for s in ("online","offline","starting","unresponsive")}
+        jobs={}
+        unavailable=0
+        deadline=time.monotonic()+1.0
+        for uid in ids:
+            path=self.workspace_path(uid)
+            workers[worker_status(path)["state"]]+=1
+            workdb=path/"work.sqlite3"
+            if time.monotonic()>deadline or not workdb.is_file() or workdb.is_symlink():
+                unavailable+=1;continue
+            connection=None
+            try:
+                connection=sqlite3.connect(workdb.as_uri()+"?mode=ro",uri=True,timeout=.1)
+                for status,count in connection.execute("SELECT status,count(*) FROM jobs GROUP BY status"):
+                    jobs[status]=jobs.get(status,0)+count
+            except sqlite3.Error:
+                unavailable+=1
+            finally:
+                if connection is not None:connection.close()
+        usage=shutil.disk_usage(self.root)
+        return {"accounts":len(ids),"sessions":sessions,"workers":workers,"jobs":jobs,
+                "unavailable_workspaces":unavailable,"filesystem":{"free_bytes":usage.free,"total_bytes":usage.total}}
     def rotate_password(self,name,password):
         if not isinstance(password,str) or not 12<=len(password)<=256:raise ValueError("Password too short")
         uid=self.account(name)["id"];salt=secrets.token_bytes(16);hashed=password_hash(password,salt)

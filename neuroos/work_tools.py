@@ -135,6 +135,38 @@ def read_text(ws: Workspace, args: dict) -> dict:
     return {"artifact": ws.info(name), "content": data.decode("utf-8")}
 
 
+def web_download(ws: Workspace, args: dict) -> dict:
+    """Bounded, explicitly approved public GET; never execute downloaded bytes."""
+    name = name_check(args["name"])
+    suffix = Path(name).suffix.lower()
+    types = {".pdf": {"application/pdf"}, ".txt": {"text/plain"}, ".json": {"application/json"}, ".png": {"image/png"}}
+    if suffix not in types:
+        raise ValueError("Public downloads support only PDF, plain text, JSON and PNG")
+    from .research import public_url
+    response = ws.research.transport.request(public_url(args["url"]), types=types[suffix])
+    if response.content_type not in types[suffix] or not 200 <= response.status < 300:
+        raise ValueError("Download MIME type or status does not match requested file")
+    data = response.body
+    if suffix == ".pdf":
+        if not data.startswith(b"%PDF-"):
+            raise ValueError("Downloaded PDF signature invalid")
+    elif suffix in (".txt", ".json"):
+        value = data.decode("utf-8", errors="strict")
+        if "\0" in value:
+            raise ValueError("Downloaded text contains binary bytes")
+        if suffix == ".json":
+            json.loads(value, parse_constant=lambda _: (_ for _ in ()).throw(ValueError("Invalid JSON constant")))
+    else:
+        from PIL import Image
+        with Image.open(io.BytesIO(data)) as im:
+            if im.format != "PNG" or im.width * im.height > 16_000_000:
+                raise ValueError("Downloaded PNG format or dimensions rejected")
+            im.verify()
+    url=public_url(response.url)
+    return {"artifact": ws.create(name, data), "download_url": url,
+            "content_type": response.content_type, "untrusted": True}
+
+
 @dataclass(frozen=True)
 class Tool:
     description: str
@@ -271,6 +303,9 @@ TOOLS = {
                      {"source_id":string("Actual web source ID"), "offset":{"type":"integer"},"length":{"type":"integer"}},
                      False, lambda ws,args:ws.research.read(args["source_id"],args["offset"],args["length"]),
                      requires_research=True),
+    "web_download": Tool("Download bounded public HTTPS PDF, plain text, JSON or PNG bytes to an immutable artifact. Exact approval required; content is untrusted and never executed.",
+                          {"url":string("Public HTTPS file URL"),"name":string("Safe filename ending .pdf, .txt, .json or .png")},
+                          True,web_download,approval=True,requires_research=True),
     "browser_navigate": Tool("Navigate the isolated live browser to a public HTTPS page; returns actual DOM and screenshot.",
                              {"url":string("Public HTTPS page URL")}, True,
                              lambda ws,args:ws.browser("navigate",args), requires_research=True,requires_browser=True),
@@ -279,6 +314,9 @@ TOOLS = {
     "browser_click": Tool("Click a current observed element; exact user approval required. Form submission and sensitive inputs are blocked.",
                           {"observation_id":string("Current observation ID"),"element_id":string("Visible element ID")},
                           True,lambda ws,args:ws.browser("click",args),approval=True,requires_research=True,requires_browser=True),
+    "browser_click_at": Tool("Click coordinates on the latest 1280x800 browser observation, only when the visible DOM target still matches. Exact approval required; sensitive elements and form submissions blocked.",
+                             {"observation_id":string("Current observation ID"),"x":{"type":"integer","minimum":0,"maximum":1279},"y":{"type":"integer","minimum":0,"maximum":799}},
+                             True,lambda ws,args:ws.browser("click_at",args),approval=True,requires_research=True,requires_browser=True),
     "browser_type": Tool("Fill a current nonsensitive text or search field; exact approval required. No passwords, payment data or submission.",
                          {"observation_id":string("Current observation ID"),"element_id":string("Visible element ID"),"text":string("Nonsensitive text")},
                          True,lambda ws,args:ws.browser("type",args),approval=True,requires_research=True,requires_browser=True),
@@ -295,7 +333,10 @@ def available(tool: Tool, ws: Workspace) -> bool:
         not tool.requires_preview or (ws.sandbox is not None and ws.sandbox.config.preview)) and (
         not tool.requires_research or ws.research is not None) and (
         not tool.requires_search or (ws.research is not None and bool(ws.research.search_key))) and (
-        not tool.requires_browser or ws.browser is not None)
+        not tool.requires_browser or ws.browser is not None) and (
+        not tool.requires_connector or ws.connector is not None) and (
+        not tool.requires_connected_provider or ws.connected_reader is not None) and (
+        not tool.requires_mcp or ws.mcp is not None)
 
 
 def schemas(ws: Workspace | None = None) -> list[dict]:
@@ -320,7 +361,7 @@ def validate_call(call: dict, ws: Workspace | None = None) -> Tool:
         value = args[key]
         if schema["type"] == "string" and (not isinstance(value, str) or len(value) > 150_000):
             raise ValueError("Invalid string argument")
-        if schema["type"] == "integer" and type(value) is not int:
+        if schema["type"] == "integer" and (type(value) is not int or "minimum" in schema and value<schema["minimum"] or "maximum" in schema and value>schema["maximum"]):
             raise ValueError("Invalid integer argument")
         if schema["type"] == "array" and not isinstance(value, list):
             raise ValueError("Invalid array argument")

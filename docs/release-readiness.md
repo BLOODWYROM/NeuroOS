@@ -18,12 +18,11 @@ hosting are automatically activated.
   from actual NDJSON/SSE frames, usage tracking; cloud cost estimates only when
   the operator supplies prices. Autonomous tool responses remain withheld until
   validation; they stream activity rather than raw reasoning or draft decisions.
-- Pause/resume including manual DOM-based browser control, exact approved
+- Pause/resume including manual screenshot-coordinate and DOM-based browser control, exact approved
   operations, stale-observation rejection and separate bounded browser contexts.
-  Browser sessions expire; no login, arbitrary authenticated browsing, downloads,
-  uploads, transactions, host computer control or full remote desktop streaming.
+  Browser sessions expire; approval-gated bounded PDF/plain text/JSON/PNG downloads use the public HTTPS relay, not browser login or account sessions. No uploads, transactions, host computer control or full remote desktop streaming.
 - Parallel independent jobs (1–4 per worker), independent per-account workers,
-  durable queue, scheduler and authenticated idempotent webhook triggers.
+  durable queue, scheduler and authenticated idempotent webhook triggers. Durable in-app notifications for terminal outcomes and approvals, heartbeat-aware worker health, and aggregate admin monitoring.
   Worker locks are single-host; this is not a distributed lease or cloud VM fleet.
 - Project grouping and project-/assistant-/global-scoped opt-in memory,
   text/image/PDF/Office attachments, text extraction from public PDFs, citations,
@@ -100,14 +99,14 @@ subscription service.
 
 | Gate | Status in this workspace |
 |---|---|
-| Unit/integration headless suite | 94 passed, 5 optional integration gates skipped |
+| Unit/integration headless suite | 100 passed, 5 optional integration gates skipped |
 | Real HTTPS multi-account and access isolation | Exercised with real local TLS sockets |
 | Real worker concurrency and persisted queue | Exercised with independent worker process and model protocol fixture |
 | Real Office/PDF/Git/ZIP files | Exercised locally |
 | OAuth/MCP/cloud model protocols | Contract tests with deterministic provider transport fixtures; external credentials and consent not available |
 | Docker code execution | Real CI passed (run 51698644557); local Docker unavailable |
-| Live isolated Chromium + browser UI | Both real CI gates passed (run 51698644557); public network citation gate added |
-| Live Ollama model reasoning and verified tool delivery | Real CPU inference CI gate added; local Ollama unavailable |
+| Live isolated Chromium + browser UI | Both real CI gates passed (run 51698644557); live public-network assertion revised and rerun required |
+| Live Ollama model reasoning and verified tool delivery | Real CPU direct streaming and tool-verified execution passed (run 51699150922, Qwen2.5 3B); local Ollama unavailable |
 | Disaster recovery and request/cost controls | Actual encrypted backup/restore round trips and concurrent durable quota tests passed |
 | Actual Brave search and OAuth consent/account read | Requires keys, app registration, test accounts and explicit user authorization |
 | External deployment | Not performed; certificate, host, DNS, authenticated workers and reviewed operations plan required |
@@ -124,7 +123,7 @@ their results must actually pass before release.
 ## Remaining production work
 
 Real cloud computer/VM provisioning and full visual takeover, safe authorized
-account sessions and uploads/downloads, advanced rich document editors and
+account sessions and authenticated uploads/downloads, advanced rich document editors and
 interactive applications, provider-write permissions, cloud push notifications,
 full OAuth app review/revocation, MCP compatibility beyond the defined subset,
 distributed workers and database leases, strong tenant/OS isolation,
@@ -135,7 +134,7 @@ ready for unrestricted use.
 
 ### Latest local verification
 
-- 99 tests discovered: 94 passed and 5 skipped (real OCI shell, real OCI Chromium, real Playwright UI, actual public web browser/citations, live Ollama).
+- 105 tests discovered: 100 passed and 5 skipped (real OCI shell, real OCI Chromium, real Playwright UI, actual public web browser/citations, live Ollama).
 - Python compilation, all JavaScript syntax checks, wheel build with bundled UI assets, and Git diff whitespace validation passed.
 - `neuroos doctor --require-model --require-docker --require-ui` exited 1 as expected: no reachable Ollama install or model, no Docker socket/CLI, no usable local Chromium. OpenAI and Brave credentials were absent. This is a genuine release blocker rather than a passing acceptance gate.
-- No live third-party OAuth consent or provider tests or deployment were verified in this workspace. The preceding GitHub CI run passed all three Python versions and real UI; the OCI gates initially failed on Docker containerd image-ID resolution. Immutable repository digest support is now implemented and tested locally. The next CI run passed the real isolated shell and UI gates and all three Python versions. The browser OCI gate reached actual Chromium startup but disconnected; startup diagnostics identified a Chromium zygote chroot denial. The corrected deny-default CI profile permits chroot in the Chromium user namespace without adding container capabilities. All six real CI jobs passed at run 51698644557. The expanded CI adds actual public-network research and a real local open-weight model gate; their outcomes must be observed separately.
+- No live third-party OAuth consent or provider tests or deployment were verified in this workspace. The preceding GitHub CI run passed all three Python versions and real UI; the OCI gates initially failed on Docker containerd image-ID resolution. Immutable repository digest support is now implemented and tested locally. The next CI run passed the real isolated shell and UI gates and all three Python versions. The browser OCI gate reached actual Chromium startup but disconnected; startup diagnostics identified a Chromium zygote chroot denial. The corrected deny-default CI profile permits chroot in the Chromium user namespace without adding container capabilities. All six real CI jobs passed at run 51698644557. The next CI run 51699150922 passed real model streaming and verified tool execution using local Qwen2.5 3B; real Chromium also passed its isolated fixture. The public-site assertion failed because the example domain HTML had changed. The test now uses a versioned official public policy file; rerun required.

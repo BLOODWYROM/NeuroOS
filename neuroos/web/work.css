@@ -68,3 +68,7 @@
 [data-theme=light] .job-item[aria-current=true],[data-theme=light] button[aria-pressed=true]{background:#dcefeb;border-color:#4e9288;color:#163f39}
 [data-theme=light] #job-detail .response,[data-theme=light] .job-status,[data-theme=light] a{color:#184a46}
 [data-theme=light] #file-text,[data-theme=light] .pending-call{background:#edf2f6;color:#1c3043}
+
+#browser-image.manual-target{cursor:crosshair}
+
+#notification-records{display:grid;gap:6px}.notification-item{text-align:left}

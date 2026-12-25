@@ -203,6 +203,7 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_p
                     return self.json_response({"error": "Work service not configured"}, 503)
                 try:
                     if path=="/api/work/metrics":return self.json_response(work.metrics())
+                    if path=="/api/work/notifications":return self.json_response(work.notifications())
                     if path=="/api/work/connectors":
                         service=self.oauth(work)
                         return self.json_response({"providers":service.status() if service else []})
@@ -245,22 +246,11 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_p
                             stream_slots.release()
                         return
                     if path == "/api/work/jobs":
-                        online = False
-                        try:
-                            import fcntl
-                            with (work.root / "worker.lock").open("r") as lock:
-                                try:
-                                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                                except BlockingIOError:
-                                    online = True
-                        except (ImportError, OSError):
-                            pass
-                        capabilities={}
-                        if online:
-                            try:capabilities=json.loads((work.root/"worker.json").read_text())
-                            except (OSError,ValueError):pass
-                        return self.json_response({"jobs": work.list(), "worker_online": online,"capabilities":capabilities, "repository_available": repository is not None,
-                                                   "repository_name": repository.name if repository else None})
+                        from .operations import worker_status
+                        worker=worker_status(work.root)
+                        return self.json_response({"jobs":work.list(),"notifications":work.notifications(),"worker_online":worker["state"]=="online",
+                                                   "worker_state":worker["state"],"capabilities":worker["capabilities"],"repository_available":repository is not None,
+                                                   "repository_name":repository.name if repository else None})
                     export=re.fullmatch(r"/api/work/jobs/([0-9a-f]{32})/export",path)
                     if export:return self.send(work.export_job(export[1]),content_type="application/zip",filename="floki-"+export[1]+".zip")
                     preview=re.fullmatch(r"/api/work/jobs/([0-9a-f]{32})/files/([^/]+)/preview",path)
@@ -379,6 +369,8 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_p
                         else:
                             raise ValueError("Invalid personal action")
                         return self.json_response({"ok":True})
+                    if path=="/api/work/notifications/read" and set(data)=={"seq","through"}:
+                        return self.json_response(work.read_notifications(data["seq"],through=data["through"]))
                     if path == "/api/work/jobs":
                         include_repo = data.pop("include_repository", False)
                         new_project = data.pop("new_project", False)

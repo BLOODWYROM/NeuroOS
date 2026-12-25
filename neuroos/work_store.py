@@ -13,6 +13,7 @@ from .memory import now
 
 EFFORTS = {"instant": 4, "medium": 8, "high": 16, "extra_high": 24}
 TERMINAL = {"answered", "delivered", "reported_done", "failed", "blocked", "cancelled", "interrupted"}
+NOTIFIABLE = tuple(sorted(TERMINAL | {"awaiting_approval"}))
 
 
 class WorkStore:
@@ -39,6 +40,10 @@ class WorkStore:
                     FOREIGN KEY(job_id) REFERENCES jobs(id)
                 );
                 CREATE INDEX IF NOT EXISTS work_events_job ON work_events(job_id, seq);
+                CREATE INDEX IF NOT EXISTS work_events_kind ON work_events(kind,seq);
+                CREATE TABLE IF NOT EXISTS notification_reads(
+                    seq INTEGER PRIMARY KEY REFERENCES work_events(seq) ON DELETE CASCADE
+                );
                 CREATE TABLE IF NOT EXISTS model_budget(
                     day TEXT PRIMARY KEY, local_calls INTEGER NOT NULL DEFAULT 0,
                     remote_calls INTEGER NOT NULL DEFAULT 0, reserved_usd TEXT NOT NULL DEFAULT '0'
@@ -276,7 +281,7 @@ class WorkStore:
         job=self.get(job_id,events=False)
         if job["status"]!="paused" or not job["network_allowed"]:
             raise ValueError("Pause a web-authorized objective before taking control")
-        if not isinstance(call,dict) or call.get("tool") not in ("browser_navigate","browser_observe","browser_click","browser_type","browser_scroll"):
+        if not isinstance(call,dict) or call.get("tool") not in ("browser_navigate","browser_observe","browser_click","browser_click_at","browser_type","browser_scroll"):
             raise ValueError("Manual action must be a supported browser operation")
         validate_call(call)
         pending={"id":uuid.uuid4().hex,"call":call,"approved":True,"manual":True}
@@ -393,6 +398,30 @@ class WorkStore:
                 research=Research(research_path,PublicHTTP())
                 for item in research.inventory():add("sources/"+item["id"]+".json",json.dumps(research.get(item["id"]),ensure_ascii=False).encode())
         return buffer.getvalue()
+
+    def notifications(self):
+        placeholders=",".join("?" for _ in NOTIFIABLE)
+        with self.connect() as db:
+            unread=db.execute(f"""SELECT count(*) FROM work_events e
+                LEFT JOIN notification_reads n ON n.seq=e.seq
+                WHERE e.kind IN ({placeholders}) AND n.seq IS NULL""",NOTIFIABLE).fetchone()[0]
+            rows=db.execute(f"""SELECT e.seq,e.job_id,e.at,e.kind,j.goal,(n.seq IS NOT NULL) AS read
+                FROM work_events e JOIN jobs j ON e.job_id=j.id
+                LEFT JOIN notification_reads n ON n.seq=e.seq
+                WHERE e.kind IN ({placeholders}) ORDER BY e.seq DESC LIMIT 30""",NOTIFIABLE).fetchall()
+            return {"items":[{**dict(r),"read":bool(r["read"]),"goal":r["goal"][:180]} for r in rows],"unread":unread}
+
+    def read_notifications(self,seq,*,through=False):
+        if type(seq) is not int or not 1<=seq<=2**63-1 or type(through) is not bool:
+            raise ValueError("Invalid notification cursor")
+        placeholders=",".join("?" for _ in NOTIFIABLE)
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if not db.execute(f"SELECT 1 FROM work_events WHERE seq=? AND kind IN ({placeholders})",(seq,*NOTIFIABLE)).fetchone():
+                raise ValueError("Notification not found")
+            op="<=" if through else "="
+            db.execute(f"INSERT OR IGNORE INTO notification_reads SELECT seq FROM work_events WHERE seq {op} ? AND kind IN ({placeholders})",(seq,*NOTIFIABLE))
+        return self.notifications()
 
     def metrics(self):
         from decimal import Decimal,InvalidOperation

@@ -33,6 +33,12 @@ class ReleaseGates(unittest.TestCase):
                     page.locator("#submit-job").click()
                     expect(page.locator("#job-detail")).to_contain_text("Real UI objective")
                     expect(page.locator("#job-list")).to_contain_text("Real UI objective")
+                    page.get_by_role("button",name="Cancel",exact=True).click()
+                    expect(page.locator("#notifications-title")).to_contain_text("Notifications (1)")
+                    page.locator("#notifications-title").click()
+                    expect(page.locator("#notification-records")).to_contain_text("Cancelled")
+                    page.get_by_role("button",name="Mark all read").click()
+                    expect(page.locator("#notifications-title")).to_have_text("Notifications")
                     page.locator("#theme-toggle").click()
                     expect(page.locator("html")).to_have_attribute("data-theme","light")
                     page.set_viewport_size({"width":390,"height":844})
@@ -63,6 +69,12 @@ class ReleaseGates(unittest.TestCase):
                 after=manager.act(a["id"],ra,lambda:False,wa,"type",{"observation_id":one["observation_id"],"element_id":field["id"],"text":"hello"})
                 self.assertNotEqual(after["observation_id"],one["observation_id"])
                 with self.assertRaises(ValueError):manager.act(a["id"],ra,lambda:False,wa,"scroll",{"observation_id":one["observation_id"],"pixels":200})
+                link=next(x for x in after["elements"] if x["tag"]=="a")
+                box=link["bbox"]
+                clicked=manager.act(a["id"],ra,lambda:False,wa,"click_at",{"observation_id":after["observation_id"],"x":box["x"]+box["width"]//2,"y":box["y"]+box["height"]//2})
+                if clicked["url"]!="https://example.com/next":
+                    clicked=manager.act(a["id"],ra,lambda:False,wa,"observe",{})
+                self.assertEqual(clicked["url"],"https://example.com/next")
             finally:manager.close()
 
 
@@ -71,20 +83,21 @@ class ReleaseGates(unittest.TestCase):
         from neuroos.research import PublicHTTP
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder);store=WorkStore(root/"work")
-            job=store.create("Read the public IANA example domain",network_allowed=True)
+            job=store.create("Read the public versioned Playwright policy",network_allowed=True)
             research=Research(store.research_dir(job["id"]),PublicHTTP())
-            direct=research.open("https://example.com/")
-            self.assertIn("Example Domain",direct["content"])
+            url="https://raw.githubusercontent.com/microsoft/playwright/v1.66.0/utils/docker/seccomp_profile.json"
+            direct=research.open(url)
+            self.assertIn("defaultAction",direct["content"])
             config=DockerConfig(os.environ["NEUROOS_TEST_BROWSER_IMAGE"],os.environ.get("NEUROOS_TEST_DOCKER_SOCKET","/var/run/docker.sock"),seccomp_profile=os.environ.get("NEUROOS_TEST_BROWSER_SECCOMP"))
             manager=BrowserManager(config,root/"recovery")
             try:
                 ws=Workspace(store.artifact_dir(job["id"]))
-                page=manager.act(job["id"],research,lambda:False,ws,"navigate",{"url":"https://example.com/"})
-                self.assertIn("Example Domain",page["content"])
+                page=manager.act(job["id"],research,lambda:False,ws,"navigate",{"url":url})
+                self.assertIn("defaultAction",page["content"])
                 self.assertTrue(ws.read(page["artifact"]["name"]).startswith(b"\x89PNG"))
                 source=page["web_source"]
-                citation=research.verify_citations([{"source_id":source["id"],"claim":"The page is titled Example Domain","quote":"Example Domain"}],{source["id"]})
-                self.assertEqual(citation[0]["url"],"https://example.com/")
+                citation=research.verify_citations([{"source_id":source["id"],"claim":"The policy specifies a default action","quote":"defaultAction"}],{source["id"]})
+                self.assertEqual(citation[0]["url"],url)
                 self.assertEqual(citation[0]["method"],"browser_dom")
             finally:manager.close()
 

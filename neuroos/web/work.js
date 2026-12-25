@@ -4,7 +4,7 @@
   const token = document.querySelector('meta[name="neuroos-token"]').content;
   const active = new Set(["queued", "running", "cancel_requested", "awaiting_approval","pause_requested","paused"]);
   const labels = {paused:"Paused · user control",pause_requested:"Pausing at safe boundary",queued:"Queued",running:"Working",cancel_requested:"Cancelling",awaiting_approval:"Approval needed",answered:"Answered",delivered:"Tool outputs verified",reported_done:"Reported, not verified",failed:"Failed",blocked:"Blocked",cancelled:"Cancelled",interrupted:"Interrupted"};
-  let jobs = [], selected = null, revision = 0, refreshing = false, sending = false, rendered = "", previewUrl = null, browserUrl = null, browserKey = "", parentId=null, stream=null, capabilities={};
+  let jobs = [], selected = null, revision = 0, refreshing = false, sending = false, rendered = "", previewUrl = null, browserUrl = null, browserKey = "", browserDisplayedKey = "", parentId=null, stream=null, capabilities={};
   function node(tag, value, className) {
     const result = document.createElement(tag);
     if (value !== undefined) result.textContent = value;
@@ -28,7 +28,7 @@
     selected = id; revision++; rendered=""; $("file-preview").hidden = true;
     if(previewUrl){URL.revokeObjectURL(previewUrl);previewUrl=null;}
     if(browserUrl){URL.revokeObjectURL(browserUrl);browserUrl=null;}
-    browserKey="";$("browser-preview").hidden=true;$("browser-control").hidden=true;$("source-panel").hidden=true;
+    browserKey="";browserDisplayedKey="";$("browser-image").onclick=null;$("browser-preview").hidden=true;$("browser-control").hidden=true;$("source-panel").hidden=true;
     $("job-actions").replaceChildren();$("structured-response").replaceChildren();
     if (!id) {
       $("job-detail").replaceChildren(node("h2","What would you like to accomplish?"),node("p","Ask a question, calculate a result, or create a document, spreadsheet, presentation or code file."));
@@ -148,12 +148,12 @@
     }));
     const latest=[...j.events].reverse().find(e=>e.kind==="receipt"&&e.ok&&e.tool.startsWith("browser_")&&e.result?.artifact&&e.result?.url);
     if(latest&&browserKey!==latest.result.artifact.sha256){
-      const key=latest.result.artifact.sha256;browserKey=key;
+      const key=latest.result.artifact.sha256;browserKey=key;browserDisplayedKey="";
       $("browser-url").textContent=latest.result.url;$("browser-preview").hidden=false;
       fetch("/api/work/jobs/"+j.id+"/files/"+encodeURIComponent(latest.result.artifact.name),{headers:{"X-NeuroOS-Token":token}})
         .then(r=>{if(!r.ok)throw Error("Browser image unavailable");return r.blob()})
         .then(blob=>{if(selected!==j.id||browserKey!==key)return;if(browserUrl)URL.revokeObjectURL(browserUrl);
-          browserUrl=URL.createObjectURL(new Blob([blob],{type:"image/png"}));$("browser-image").src=browserUrl;})
+          browserUrl=URL.createObjectURL(new Blob([blob],{type:"image/png"}));const img=$("browser-image");img.src=browserUrl;return img.decode().then(()=>{if(selected===j.id&&browserKey===key)browserDisplayedKey=key;});})
         .catch(e=>{if(selected===j.id)error(e.message);});
     }
     if(j.status==="delivered") detail.append(node("p","Referenced tool outputs were checked; the overall answer may still require review.","muted"));
@@ -173,6 +173,7 @@
     if(["running","queued","awaiting_approval"].includes(j.status)) $("job-actions").append(action("Pause","jobs/"+j.id+"/pause"));
     if(["paused","interrupted"].includes(j.status)) $("job-actions").append(action("Resume Floki","jobs/"+j.id+"/resume"));
     const control=$("browser-control");control.hidden=!(j.status==="paused"&&j.network_allowed&&capabilities.browser);
+    const screenshot=$("browser-image");screenshot.onclick=null;screenshot.classList.toggle("manual-target",!control.hidden&&!!latest?.result.observation_id);
     if(!control.hidden){
       const url=node("input");url.type="url";url.placeholder="Public HTTPS URL";
       const element=node("select"), text=node("input");text.placeholder="Nonsensitive text";
@@ -181,6 +182,14 @@
       control.replaceChildren(node("h3","Manual browser control"),node("p","Public pages only. Floki remains paused.","muted"),url,manual("Navigate","browser_navigate",()=>({url:url.value})),manual("Observe","browser_observe",()=>({})));
       if(latest?.result.observation_id){
         const obs=latest.result.observation_id;
+        control.append(node("p","Click a visible control on the browser screenshot, or choose it below.","muted"));
+        screenshot.onclick=async event=>{
+          if(sending||selected!==j.id||browserDisplayedKey!==latest.result.artifact.sha256)return;
+          const rect=screenshot.getBoundingClientRect(),x=Math.max(0,Math.min(1279,Math.floor((event.clientX-rect.left-screenshot.clientLeft)*1280/screenshot.clientWidth))),y=Math.max(0,Math.min(799,Math.floor((event.clientY-rect.top-screenshot.clientTop)*800/screenshot.clientHeight)));
+          sending=true;
+          try{await request("jobs/"+j.id+"/browser-action",{tool:"browser_click_at",arguments:{observation_id:obs,x,y}});}
+          catch(e){error(e.message);}finally{sending=false;refresh();}
+        };
         control.append(manual("Scroll up","browser_scroll",()=>({observation_id:obs,pixels:-600})),manual("Scroll down","browser_scroll",()=>({observation_id:obs,pixels:600})));
         if(elements.length)control.append(element,manual("Click selected","browser_click",()=>({observation_id:obs,element_id:element.value})),text,manual("Type selected","browser_type",()=>({observation_id:obs,element_id:element.value,text:text.value})));
       }
@@ -208,12 +217,29 @@
       return row;
     }));
   }
+  function renderNotifications(notifications){
+    const items=notifications?.items||[], unread=notifications?.unread||0;
+    $("notifications-title").textContent=unread?"Notifications ("+unread+")":"Notifications";
+    const rows=items.map(item=>{
+      const button=node("button",(item.read?"":"● ")+(labels[item.kind]||item.kind),"job-item notification-item");
+      button.append(node("small",item.goal),node("small",new Date(item.at).toLocaleString()));
+      button.onclick=async()=>{try{await request("notifications/read",{seq:item.seq,through:false});select(item.job_id);}catch(e){error(e.message);}};
+      return button;
+    });
+    if(unread&&items.length){
+      const readAll=node("button","Mark all read");
+      readAll.onclick=async()=>{try{renderNotifications(await request("notifications/read",{seq:items[0].seq,through:true}));}catch(e){error(e.message);}};
+      rows.unshift(readAll);
+    }
+    $("notification-records").replaceChildren(...rows);
+    if(!rows.length)$("notification-records").append(node("p","No notifications yet.","muted"));
+  }
   async function refresh(){
     if(refreshing || $("work-view").hidden)return;
     refreshing=true;const epoch=revision, id=selected;
     try{
       const state=await request("jobs");
-      jobs=state.jobs;capabilities=state.capabilities||{};renderList();
+      jobs=state.jobs;capabilities=state.capabilities||{};renderList();renderNotifications(state.notifications);
       const modelSelect=$("model-select"),prior=modelSelect.value,models=["",...(capabilities.models||[])];
       if(JSON.stringify([...modelSelect.options].map(x=>x.value))!==JSON.stringify(models)){modelSelect.replaceChildren(...models.map(x=>{const opt=node("option",x||"Automatic (configured)");opt.value=x;return opt;}));if(models.includes(prior))modelSelect.value=prior;}
       $("mcp-option").hidden=!capabilities.mcp;if(!capabilities.mcp)$("allow-mcp").checked=false;
@@ -221,7 +247,7 @@
       $("repo-option").hidden=!state.repository_available;
       $("repo-name").textContent=state.repository_name?"("+state.repository_name+")":"";
       if(!state.repository_available)$("include-repo").checked=false;
-      $("worker-status").textContent=state.worker_online?"Local work worker online":"Worker offline. Start neuroos worker --model YOUR_LOCAL_MODEL.";
+      $("worker-status").textContent=state.worker_online?"Local work worker online":state.worker_state==="unresponsive"?"Worker heartbeat is stale. Check its process.":state.worker_state==="starting"?"Worker starting or waiting for heartbeat.":"Worker offline. Start neuroos worker --model YOUR_LOCAL_MODEL.";
       $("worker-status").classList.toggle("offline",!state.worker_online);
       if(id) {
         const job=await request("jobs/"+id);
