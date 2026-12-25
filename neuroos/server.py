@@ -7,7 +7,10 @@ import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, unquote
+import re
+from .work_store import WorkStore
+from .work_tools import Workspace
 
 from .backends import DemoBackend
 from .memory import Memory
@@ -59,21 +62,24 @@ class Controller:
             return self.state()
 
 
-def make_server(port: int, memory_path: str):
+def make_server(port: int, memory_path: str, work_dir: str | None = None):
     if not 0 <= port <= 65535:
         raise ValueError("Invalid port")
     controller = Controller(memory_path)
     token = secrets.token_urlsafe(32)
+    work = WorkStore(work_dir) if work_dir is not None else None
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):
             pass  # Do not log requests or query parameters.
 
-        def send(self, data: bytes, status=200, content_type="application/json; charset=utf-8"):
+        def send(self, data: bytes, status=200, content_type="application/json; charset=utf-8", filename=None):
             self.send_response(status)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
+            if filename:
+                self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("X-Frame-Options", "DENY")
@@ -98,9 +104,42 @@ def make_server(port: int, memory_path: str):
             if path == "/":
                 data = (WEB / "index.html").read_text().replace("__SESSION_TOKEN__", token)
                 return self.send(data.encode(), content_type="text/html; charset=utf-8")
-            if path in ("/style.css", "/app.js"):
-                types = {"/style.css": "text/css", "/app.js": "text/javascript"}
+            if path in ("/style.css", "/app.js", "/work.js", "/work.css"):
+                types = {"/style.css": "text/css", "/app.js": "text/javascript", "/work.js": "text/javascript", "/work.css": "text/css"}
                 return self.send((WEB / path[1:]).read_bytes(), content_type=types[path])
+            if path.startswith("/api/work/"):
+                if not secrets.compare_digest(self.headers.get("X-NeuroOS-Token", ""), token):
+                    return self.json_response({"error": "Unauthorized local request"}, 403)
+                if work is None:
+                    return self.json_response({"error": "Work service not configured"}, 503)
+                try:
+                    if path == "/api/work/jobs":
+                        online = False
+                        try:
+                            import fcntl
+                            with (work.root / "worker.lock").open("r") as lock:
+                                try:
+                                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                                except BlockingIOError:
+                                    online = True
+                        except (ImportError, OSError):
+                            pass
+                        return self.json_response({"jobs": work.list(), "worker_online": online})
+                    match = re.fullmatch(r"/api/work/jobs/([0-9a-f]{32})(?:/files/([^/]+))?", path)
+                    if match:
+                        job_id, filename = match.groups()
+                        job = work.get(job_id)
+                        ws = Workspace(work.artifact_dir(job_id))
+                        if filename is not None:
+                            filename = unquote(filename)
+                            return self.send(ws.read(filename), content_type="application/octet-stream", filename=filename)
+                        job["artifacts"] = ws.list()
+                        return self.json_response(job)
+                    return self.json_response({"error": "Not found"}, 404)
+                except FileNotFoundError:
+                    return self.json_response({"error": "Artifact not found"}, 404)
+                except (ValueError, OSError):
+                    return self.json_response({"error": "Invalid job or artifact"}, 400)
             if path == "/api/state":
                 return self.json_response(controller.state())
             if path == "/api/screen":
@@ -116,12 +155,30 @@ def make_server(port: int, memory_path: str):
                 if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
                     raise ValueError("JSON required")
                 size = int(self.headers.get("Content-Length", "0"))
-                if not 2 <= size <= 8192:
+                if not 2 <= size <= 65_536:
                     raise ValueError("Request body size invalid")
                 data = json.loads(self.rfile.read(size))
                 if not isinstance(data, dict):
                     raise ValueError("Expected a JSON object")
                 path = urlsplit(self.path).path
+                if path.startswith("/api/work/"):
+                    if work is None:
+                        return self.json_response({"error": "Work service not configured"}, 503)
+                    if path == "/api/work/jobs":
+                        if set(data) != {"goal", "effort", "approve_writes"}:
+                            raise ValueError("Goal, effort and approval preference required")
+                        return self.json_response(work.create(**data), 201)
+                    match = re.fullmatch(r"/api/work/jobs/([0-9a-f]{32})/(cancel|approve|resume)", path)
+                    if not match:
+                        return self.json_response({"error": "Not found"}, 404)
+                    job_id, command = match.groups()
+                    if command == "approve" and set(data) == {"allowed", "approval_id"}:
+                        return self.json_response(work.decide(job_id, data["allowed"], data["approval_id"]))
+                    if command == "cancel" and not data:
+                        return self.json_response(work.cancel(job_id))
+                    if command == "resume" and not data:
+                        return self.json_response(work.resume(job_id))
+                    raise ValueError("Invalid work command")
                 return self.json_response(controller.command(path, data))
             except (ValueError, RuntimeError, KeyError) as exc:
                 return self.json_response({"error": str(exc)}, 400)
@@ -130,10 +187,10 @@ def make_server(port: int, memory_path: str):
     return server, controller
 
 
-def serve(port: int, memory_path: str, *, open_browser: bool = True):
-    server, controller = make_server(port, memory_path)
+def serve(port: int, memory_path: str, *, open_browser: bool = True, work_dir: str = "memory/work"):
+    server, controller = make_server(port, memory_path, work_dir)
     url = f"http://127.0.0.1:{server.server_port}"
-    print(f"NeuroOS control center: {url}\nSimulator only. Press Ctrl+C to stop.")
+    print(f"NeuroOS control center: {url}\nDesktop lab is simulated. Work jobs require the separately running worker. Press Ctrl+C to stop.")
     if open_browser:
         webbrowser.open(url)
     try:

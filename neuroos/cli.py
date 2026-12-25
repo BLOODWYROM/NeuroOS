@@ -73,12 +73,26 @@ def main(argv=None) -> int:
     dashboard.add_argument("--port", type=int, default=8765)
     dashboard.add_argument("--memory", default="memory/neuroos.sqlite3")
     dashboard.add_argument("--no-browser", action="store_true")
+    dashboard.add_argument("--work-dir", default="memory/work", help="Local persistent job store")
+    worker = sub.add_parser("worker", help="Run the independent local work queue service")
+    worker.add_argument("--work-dir", default="memory/work")
+    worker.add_argument("--model", required=True, help="Installed local Ollama model")
+    worker.add_argument("--port", type=int, default=11434, help="Local Ollama HTTP port")
+    for effort in ("instant", "medium", "high", "extra-high"):
+        worker.add_argument(f"--{effort}-model", help="Optional installed model override")
     try:
         args = parser.parse_args(argv)
         if args.command == "run":
             return run(args)
+        if args.command == "worker":
+            from .work_runtime import OllamaGateway, serve_worker
+            from .work_store import EFFORTS, WorkStore
+            overrides = {effort: getattr(args, effort + "_model") for effort in EFFORTS
+                         if getattr(args, effort + "_model")}
+            serve_worker(WorkStore(args.work_dir), OllamaGateway(args.model, overrides, args.port))
+            return 0
         from .server import serve
-        serve(args.port, args.memory, open_browser=not args.no_browser)
+        serve(args.port, args.memory, open_browser=not args.no_browser, work_dir=args.work_dir)
         return 0
     except (ValueError, RuntimeError, OSError) as exc:
         print(f"NeuroOS: {exc}", file=sys.stderr)

@@ -1,22 +1,87 @@
-# NeuroOS — Your AI Desktop Assistant
+# NeuroOS — Floki
 
-**Meet Floki.** A local-first AI desktop assistant that turns
-natural language into real actions across applications,
-websites and documents.
+NeuroOS is a local-first autonomous assistant project. It includes a guarded
+desktop-agent lab and a model-driven work workspace. This release is a bounded
+local foundation, not a production cloud operating system.
 
-[![Floki AI Assistant](docs/floki-workflow.png)](https://neuroos-floki.vercel.app/)
+## Start the work workspace
 
-[🌐 Live Website](https://neuroos-floki.vercel.app/) ·
-[📥 Download Floki](https://neuroos-floki.vercel.app/#install) ·
-[⚙️ Architecture](#architecture)
+Use Python 3.10+ on macOS/Linux and install/start Ollama separately with a
+compatible **local** instruction model already downloaded.
 
-> “Hey Floki, open Notes, then search YouTube for neural networks.”
+```bash
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install -e '.[documents]'
+```
 
-One voice command. Multiple desktop actions.
+In one terminal run the real independent work service (replace YOUR_LOCAL_MODEL
+with an installed model name):
 
-- 🎙️ Hands-free voice activation on macOS
-- 🧠 Local AI inference powered by Ollama
-- ⚡ Multi-application task execution
-- 👁️ Screen perception and OCR
-- 💬 Optional conversational memory
-- 🔐 Local-first architecture and permission-based control
+```bash
+python -m neuroos worker --model YOUR_LOCAL_MODEL
+```
+
+Optionally configure per-effort models with `--instant-model`, `--medium-model`,
+`--high-model`, and `--extra-high-model`. Reasoning settings control the configured
+model and maximum tool/model rounds (4, 8, 16, 24); they are not guarantees of
+model-internal reasoning effort.
+
+In a second terminal, start the workspace:
+
+```bash
+python -m neuroos dashboard
+```
+
+Open `http://127.0.0.1:8765`. Work objectives are queued even when the worker
+is offline, and processed when it starts. The worker continues locally when
+you close the tab. Each process uses the same `--work-dir` (default `memory/work`).
+The queue supports cancellation, optional exact-write approvals and explicit
+resume after interrupted execution.
+
+Try: **Calculate 12 * 8 + 5, then create a short report as a Word document
+with the result.** The local model must select actual tools. The UI shows real
+receipts and downloadable artifacts. A language-only answer is not marked
+tool-verified. File outputs are read back and hashed; office formats are reopened.
+This does not certify factual accuracy or visual layout.
+
+The optional documents extra enables PDF, DOCX, PPTX and XLSX. Plain text,
+Markdown, CSV, JSON, HTML and code artifacts work without it; generated code and
+HTML are downloads, never executed. Text previews are rendered as literal text.
+PDF generation currently requires ASCII text.
+
+## Desktop agent (existing)
+
+The Desktop Lab tab contains a clearly labelled simulated desktop with Notes,
+Calculator and Settings. Run it independently via CLI:
+
+```bash
+python -m neuroos run "Calculate 12 * 8 + 5" --memory :memory:
+```
+
+For opt-in macOS desktop input and local vision, see [macOS setup](docs/macos.md).
+The existing per-action approval and stale-screen guards remain intact.
+
+## Safety and scope
+
+The workspace listens on loopback only and is designed for a single local user.
+Work goals, answers, tool receipts and files are stored in the local work folder;
+they are not encrypted. Do not use it with confidential or regulated data.
+The separate desktop audit DB still stores only structured outcomes.
+
+There is no cloud VM, web search, actual browser control, terminal/code
+execution, OAuth, scheduling, external account action or multi-user
+authentication in this phase. Only job-scoped artifacts and bounded arithmetic
+are accessible to the work model. Do not expose the HTTP server remotely.
+Live Ollama quality, native desktop behavior, and browser compatibility require
+testing on target hardware.
+
+## Development
+
+```bash
+python -m unittest discover -s neuroos_tests -v
+python -m neuroos.benchmark --repetitions 10
+```
+
+See the [architecture audit, parity matrix and phased roadmap](docs/autonomous-roadmap.md)
+and [baseline evaluation](docs/evaluation.md).

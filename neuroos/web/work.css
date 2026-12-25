@@ -1,0 +1,34 @@
+[hidden]{display:none!important}
+.workspace-nav{display:flex;gap:6px;padding:5px;border:1px solid #304157;border-radius:12px}
+.workspace-nav button{border:0;background:transparent;color:inherit;padding:8px 14px;white-space:nowrap}
+.workspace-nav button[aria-pressed=true]{background:#25495b;color:#e0fff5}
+.work-layout{display:grid;grid-template-columns:minmax(200px,260px) minmax(0,1fr) minmax(230px,300px);gap:16px;align-items:start;margin-top:25px}
+.work-layout .card{min-width:0;padding:20px}
+.work-main{min-height:580px;display:flex;flex-direction:column;gap:20px}
+.work-main h1{font-size:1.55rem;margin:0}
+.work-main h2{font-size:1.2rem;line-height:1.5;overflow-wrap:anywhere}
+.work-main p{line-height:1.6}
+.job-sidebar input,.composer-options select{width:100%;padding:10px;border:1px solid #40556c;border-radius:8px;background:#132136;color:#edf3fc}
+.job-sidebar label,.work-main label{font-size:13px;color:#aac2d4}
+.job-list{display:grid;gap:8px;margin-top:15px;max-height:65vh;overflow:auto}
+.job-item{display:block;width:100%;text-align:left;padding:12px;border:1px solid transparent;border-radius:8px;background:#18273d;color:#e8f3fc;overflow-wrap:anywhere}
+.job-item[aria-current=true]{border-color:#65d2c3;background:#234453}
+.job-item small{display:block;margin-top:5px;color:#a8bfd2}
+.work-main #job-detail{flex:1;min-height:180px}
+#job-detail .response{white-space:pre-wrap;overflow-wrap:anywhere;color:#e6edf6}
+.job-status{font-weight:600;color:#81dcca}
+#work-form{border-top:1px solid #304157;padding-top:16px;margin-top:auto;display:grid;gap:10px}
+#work-form textarea{width:100%;box-sizing:border-box;resize:vertical}
+.composer-options{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}
+.composer-options select{width:auto;margin-left:5px}
+.work-actions,.file-actions{display:flex;flex-wrap:wrap;gap:7px}
+.work-inspector .activity-heading{margin-top:22px}
+.activity-row,.file-row{border-bottom:1px solid #304157;padding:10px 0;overflow-wrap:anywhere}
+.activity-row small,.file-row small{display:block;color:#9db5c9;margin-top:5px}
+.file-actions{margin-top:8px}
+.file-actions button{padding:5px 9px;font-size:12px}
+#work-events{max-height:440px;overflow:auto}
+#file-text,.pending-call{max-height:300px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;background:#101c2c;padding:12px;border-radius:8px}
+#worker-status.offline{color:#f1c57f}
+@media(max-width:1100px){.work-layout{grid-template-columns:200px minmax(0,1fr)}.work-inspector{grid-column:2}}
+@media(max-width:700px){.work-layout{grid-template-columns:1fr}.work-inspector{grid-column:1}.job-list{max-height:180px}.workspace-nav{order:3}.topbar{flex-wrap:wrap;height:auto}.work-main{min-height:490px}.head-right .version{display:none}}

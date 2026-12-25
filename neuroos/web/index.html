@@ -7,13 +7,50 @@
   <title>NeuroOS · Agent Control Center</title>
   <link rel="stylesheet" href="/style.css">
   <script src="/app.js" defer></script>
+  <link rel="stylesheet" href="/work.css">
+  <script src="/work.js" defer></script>
 </head>
 <body>
 <header class="topbar">
   <div class="brand"><div class="logo" aria-hidden="true"><span></span><span></span><span></span></div><div><strong>Neuro<span>OS</span></strong><small>Agent control center</small></div></div>
-  <div class="head-right"><span class="pill"><i></i> Local sandbox</span><span class="version">v1.0</span></div>
+  <nav class="workspace-nav" aria-label="Workspace"><button id="work-tab" aria-pressed="true">Work</button><button id="lab-tab" aria-pressed="false">Desktop lab</button></nav><div class="head-right"><span class="pill"><i></i> Local sandbox</span><span class="version">v1.0</span></div>
 </header>
-<main>
+<main id="work-view">
+  <section class="work-layout">
+    <aside class="card job-sidebar">
+      <div class="card-heading"><h2>Objectives</h2><button id="new-job">New</button></div>
+      <label for="job-search">Search history</label><input id="job-search" type="search" placeholder="Find an objective">
+      <div id="job-list" class="job-list"></div>
+    </aside>
+    <section class="card work-main">
+      <header class="card-heading"><div><h1>Floki workspace</h1><p id="worker-status" role="status">Checking work service…</p></div></header>
+      <div id="job-detail" aria-live="polite">
+        <h2>What would you like to accomplish?</h2>
+        <p>Ask a question, calculate a result, or create a document, spreadsheet, presentation or code file.</p>
+      </div>
+      <div id="job-actions" class="work-actions"></div>
+      <form id="work-form">
+        <label for="objective">Your objective</label>
+        <textarea id="objective" maxlength="6000" rows="4" required placeholder="Create a project roadmap as a Word document…"></textarea>
+        <div class="composer-options">
+          <label>Reasoning budget <select id="effort"><option value="instant">Instant</option><option value="medium" selected>Medium</option><option value="high">High</option><option value="extra_high">Extra high</option></select></label>
+          <label><input type="checkbox" id="approve-writes"> Approve each file write</label>
+          <button class="primary" id="submit-job" type="submit">Run objective</button>
+        </div>
+        <p class="muted">Work goals, results and tool receipts are stored locally in the work history. Files are isolated by objective. No browser access or code execution in this release.</p>
+        <p id="work-error" class="error" role="alert" hidden></p>
+      </form>
+    </section>
+    <aside class="card work-inspector">
+      <div class="card-heading"><h2>Artifacts</h2></div>
+      <div id="work-artifacts"><p class="muted">Created files appear here.</p></div>
+      <div id="file-preview" hidden><h3>Text preview</h3><pre id="file-text"></pre></div>
+      <div class="card-heading activity-heading"><h2>Activity</h2></div>
+      <div id="work-events"><p class="muted">No active objective.</p></div>
+    </aside>
+  </section>
+</main>
+<main id="lab-view" hidden>
   <section class="intro">
     <div><p class="eyebrow">AUTONOMOUS DESKTOP AGENT</p><h1>From intent to action.</h1><p>Watch the agent observe, plan, execute, and verify a goal in a safe virtual workspace.</p></div>
     <div class="status" id="status" role="status" aria-live="polite">Idle</div>

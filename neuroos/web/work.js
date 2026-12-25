@@ -1,0 +1,141 @@
+"use strict";
+(() => {
+  const $ = id => document.getElementById(id);
+  const token = document.querySelector('meta[name="neuroos-token"]').content;
+  const active = new Set(["queued", "running", "cancel_requested", "awaiting_approval"]);
+  const labels = {queued:"Queued",running:"Working",cancel_requested:"Cancelling",awaiting_approval:"Approval needed",answered:"Answered",delivered:"Tool outputs verified",reported_done:"Reported, not verified",failed:"Failed",blocked:"Blocked",cancelled:"Cancelled",interrupted:"Interrupted"};
+  let jobs = [], selected = null, revision = 0, refreshing = false, sending = false, rendered = "";
+  function node(tag, value, className) {
+    const result = document.createElement(tag);
+    if (value !== undefined) result.textContent = value;
+    if (className) result.className = className;
+    return result;
+  }
+  function error(message) { $("work-error").hidden = !message; $("work-error").textContent = message || ""; }
+  async function request(path, data) {
+    const options = {headers:{"X-NeuroOS-Token":token}};
+    if (data !== undefined) {
+      options.method = "POST"; options.headers["Content-Type"] = "application/json"; options.body = JSON.stringify(data);
+    }
+    const response = await fetch("/api/work/" + path, options);
+    const result = await response.json();
+    if (!response.ok) throw Error(result.error || "Request failed");
+    return result;
+  }
+  function select(id) {
+    selected = id; revision++; rendered=""; $("file-preview").hidden = true;
+    $("job-actions").replaceChildren();
+    if (!id) {
+      $("job-detail").replaceChildren(node("h2","What would you like to accomplish?"),node("p","Ask a question, calculate a result, or create a document, spreadsheet, presentation or code file."));
+      $("work-artifacts").replaceChildren(node("p","Created files appear here.","muted"));
+      $("work-events").replaceChildren(node("p","No active objective.","muted"));
+      $("objective").focus();
+    } else {
+      $("job-detail").replaceChildren(node("p","Loading objective…"));
+    }
+    renderList();
+    refresh();
+  }
+  function renderList() {
+    const q = $("job-search").value.toLocaleLowerCase();
+    const buttons = jobs.filter(j=>j.goal.toLocaleLowerCase().includes(q)).map(j=>{
+      const button = node("button", j.goal.length > 90 ? j.goal.slice(0,87)+"…" : j.goal, "job-item");
+      button.setAttribute("aria-current", String(j.id===selected));
+      button.append(node("small",labels[j.status] || j.status));
+      button.addEventListener("click",()=>select(j.id)); return button;
+    });
+    $("job-list").replaceChildren(...buttons);
+    if (!buttons.length) $("job-list").append(node("p","No matching objectives.","muted"));
+  }
+  function action(label, path, data={}) {
+    const button=node("button",label);
+    button.addEventListener("click",async()=>{
+      if (sending) return;
+      sending=true;button.disabled=true;error("");
+      try { await request(path,data); }
+      catch(e){error(e.message);}
+      finally{sending=false;button.disabled=false;refresh();}
+    });
+    return button;
+  }
+  async function getFile(id, file, preview) {
+    const response = await fetch("/api/work/jobs/"+id+"/files/"+encodeURIComponent(file.name), {headers:{"X-NeuroOS-Token":token}});
+    if (!response.ok) throw Error("Artifact is unavailable");
+    const blob = await response.blob();
+    if (preview) {
+      if (selected !== id) return;
+      $("file-text").textContent = (await blob.text()).slice(0,24000);
+      $("file-preview").hidden=false;
+    } else {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");a.href=url;a.download=file.name;a.click();
+      setTimeout(()=>URL.revokeObjectURL(url),1000);
+    }
+  }
+  function renderJob(j) {
+    const detail = $("job-detail");
+    detail.replaceChildren(node("h2",j.goal),node("p",labels[j.status] || j.status,"job-status"),
+      node("p",j.effort.replace("_"," ")+" · "+j.rounds+" model round(s)"+(j.model?" · "+j.model:""),"muted"));
+    if(j.output) detail.append(node("div",j.output,"response"));
+    if(j.status==="delivered") detail.append(node("p","Referenced tool outputs were checked; the overall answer may still require review.","muted"));
+    if(j.status==="queued") detail.append(node("p","Waiting for the independent local worker."));
+    $("job-actions").replaceChildren();
+    if(j.status==="awaiting_approval" && j.pending) {
+      detail.append(node("h3","Review exact file write"),node("pre",JSON.stringify(j.pending.call,null,2),"pending-call"));
+      $("job-actions").append(action("Approve write","jobs/"+j.id+"/approve",{allowed:true,approval_id:j.pending.id}),action("Decline","jobs/"+j.id+"/approve",{allowed:false,approval_id:j.pending.id}));
+    }
+    if(active.has(j.status) && j.status!=="cancel_requested") $("job-actions").append(action("Cancel","jobs/"+j.id+"/cancel"));
+    if(j.status==="interrupted") $("job-actions").append(action("Resume","jobs/"+j.id+"/resume"));
+    $("work-artifacts").replaceChildren(...j.artifacts.map(file=>{
+      const row=node("div",undefined,"file-row"), controls=node("div",undefined,"file-actions");
+      row.append(node("strong",file.name),node("small",file.bytes+" bytes · SHA-256 "+file.sha256.slice(0,12)+"…"));
+      for(const preview of [false,true]){
+        if(preview && /\.(pdf|docx|xlsx|pptx)$/i.test(file.name))continue;
+        const b=node("button",preview?"Preview":"Download");
+        b.addEventListener("click",()=>getFile(j.id,file,preview).catch(e=>error(e.message)));controls.append(b);
+      }
+      row.append(controls);return row;
+    }));
+    if(!j.artifacts.length)$("work-artifacts").append(node("p","No artifacts yet.","muted"));
+    $("work-events").replaceChildren(...[...j.events].reverse().map(e=>{
+      const row=node("div",undefined,"activity-row");
+      row.append(node("strong",e.kind==="receipt"?e.tool+(e.ok?" · verified output":" · failed"):e.message || e.kind),node("small",new Date(e.at).toLocaleTimeString()));
+      if(e.kind==="receipt"&&!e.ok)row.append(node("small",e.error));
+      if(e.kind==="receipt"&&e.ok&&e.result.value!==undefined)row.append(node("small","Result: "+e.result.value));
+      return row;
+    }));
+  }
+  async function refresh(){
+    if(refreshing || $("work-view").hidden)return;
+    refreshing=true;const epoch=revision, id=selected;
+    try{
+      const state=await request("jobs");
+      jobs=state.jobs;renderList();
+      $("worker-status").textContent=state.worker_online?"Local work worker online":"Worker offline. Start neuroos worker --model YOUR_LOCAL_MODEL.";
+      $("worker-status").classList.toggle("offline",!state.worker_online);
+      if(id) {
+        const job=await request("jobs/"+id);
+        const signature=JSON.stringify([job.id,job.status,job.rounds,job.events.length,job.artifacts]);
+        if(epoch===revision && id===selected && signature!==rendered){renderJob(job);rendered=signature;}
+      }
+    }catch(e){$("worker-status").textContent=e.message;$("worker-status").classList.add("offline");}
+    finally{refreshing=false;}
+  }
+  $("work-form").addEventListener("submit",async e=>{
+    e.preventDefault();if(sending)return;sending=true;$("submit-job").disabled=true;error("");
+    try{
+      const j=await request("jobs",{goal:$("objective").value,effort:$("effort").value,approve_writes:$("approve-writes").checked});
+      $("objective").value="";select(j.id);
+    }catch(err){error(err.message);}finally{sending=false;$("submit-job").disabled=false;}
+  });
+  $("new-job").addEventListener("click",()=>select(null));
+  $("job-search").addEventListener("input",renderList);
+  for(const [tab,showWork] of [["work-tab",true],["lab-tab",false]]){
+    $(tab).addEventListener("click",()=>{
+      $("work-view").hidden=!showWork;$("lab-view").hidden=showWork;
+      $("work-tab").setAttribute("aria-pressed",String(showWork));$("lab-tab").setAttribute("aria-pressed",String(!showWork));
+      if(showWork)refresh();
+    });
+  }
+  refresh();setInterval(refresh,1500);
+})();
