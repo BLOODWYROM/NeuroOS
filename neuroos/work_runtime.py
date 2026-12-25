@@ -123,13 +123,14 @@ def validate_decision(raw: dict, ws: Workspace | None = None) -> dict:
 
 class WorkRuntime:
     def __init__(self, store: WorkStore, model: Model, sandbox: DockerConfig | None = None,
-                 *, research_enabled=False, search_key=None, browser_manager=None, research_factory=None, embedding=None, connector=None):
+                 *, research_enabled=False, search_key=None, browser_manager=None, research_factory=None, embedding=None, connector=None, oauth_service=None):
         self.store, self.model, self.sandbox_config = store, model, sandbox
         self.research_enabled, self.search_key = research_enabled, search_key
         self.browser_manager, self.research_factory = browser_manager, research_factory
         self.personal=PersonalStore(store)
         self.embedding=embedding
         self.connector=connector
+        self.oauth_service=oauth_service
 
     def active(self, job_id):
         state = self.store.get(job_id, events=False)["status"]
@@ -215,6 +216,14 @@ class WorkRuntime:
             if job.get("connector_allowed") and self.connector:
                 directory=self.store.research_dir(job_id)
                 ws.connector=self.connector.for_job(PublicHTTP(cancelled=cancelled,quota_path=directory/"connector-quota.json"))
+            provider_operations=[]
+            if job.get("connected_provider"):
+                if not self.oauth_service:
+                    self.store.update(job_id,"running","blocked","OAuth worker is not configured",output="Start the worker with the provider configuration and vault key.")
+                    return
+                from .oauth import OPERATIONS
+                ws.connected_reader=self.oauth_service.reader(job["connected_provider"],cancelled)
+                provider_operations=sorted(OPERATIONS[job["connected_provider"]])
             memory={"mode":"disabled","entries":[]}
             if job.get("memory_enabled"):
                 memory=self.personal.retrieve(job["goal"], job.get("agent_id"),self.embedding)
@@ -275,7 +284,7 @@ class WorkRuntime:
                     observations.append(item)
                 current_fingerprint = repository.fingerprint() if repository else None
                 context = {"objective": job["goal"], "effort": job["effort"], "tools": schemas(ws),
-                           "attachments_untrusted":input_context,"_images":images,"conversation":conversation,"assistant_instructions":job.get("agent_instructions"),"skill_instructions":job.get("skill_instructions"),"memory":memory["entries"],
+                           "connected_provider":job.get("connected_provider"),"provider_operations":provider_operations,"attachments_untrusted":input_context,"_images":images,"conversation":conversation,"assistant_instructions":job.get("agent_instructions"),"skill_instructions":job.get("skill_instructions"),"memory":memory["entries"],
                            "repository": repository.summary() if repository else None,
                            "research_sources": research.inventory() if research else [],
                            "observations_untrusted": observations, "artifact_inventory": ws.list(),
@@ -375,7 +384,7 @@ class WorkRuntime:
             self.active(job_id)
 
 
-def serve_worker(store: WorkStore, model: Model, sandbox: DockerConfig | None = None, *, research_enabled=False, search_key=None, browser_config=None,embedding=None,connector=None):
+def serve_worker(store: WorkStore, model: Model, sandbox: DockerConfig | None = None, *, research_enabled=False, search_key=None, browser_config=None,embedding=None,connector=None,oauth_service=None):
     """Real independent process; exclusive local lock prevents unsafe duplicate recovery."""
     try:
         import fcntl
@@ -398,7 +407,7 @@ def serve_worker(store: WorkStore, model: Model, sandbox: DockerConfig | None = 
         elif browser_recovery.exists() and any(browser_recovery.glob("neuroos-*.json")):
             raise RuntimeError("Unconfirmed browser cleanup; restart with original browser image/socket")
         store.recover_interrupted()
-        runtime = WorkRuntime(store, model, sandbox,research_enabled=research_enabled,search_key=search_key,browser_manager=manager,embedding=embedding,connector=connector)
+        runtime = WorkRuntime(store, model, sandbox,research_enabled=research_enabled,search_key=search_key,browser_manager=manager,embedding=embedding,connector=connector,oauth_service=oauth_service)
         personal=runtime.personal
         print("NeuroOS work worker online. Ctrl+C stops at the current process boundary.", flush=True)
         try:

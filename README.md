@@ -116,3 +116,7 @@ authorization. See [setup, permissions and limits](docs/personal-workspace.md).
 The independent worker must be running. External infrastructure and actual
 model/browser/provider validation remain required; do not expose the local
 dashboard publicly.
+
+### Authenticated hosted preview
+
+The optional HTTPS hosted mode uses operator-provisioned accounts, separate per-account workspaces, revocable sessions, and AES-GCM credential storage. Configured Google, Microsoft 365, Slack and Notion read-only OAuth integrations are available. See [hosted setup and security limits](docs/hosted.md). This is not yet an internet-facing production release.

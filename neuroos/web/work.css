@@ -52,3 +52,9 @@
 .generated-component th,.generated-component td{border-bottom:1px solid #8884;padding:.65rem;text-align:left}
 .bar-row{display:grid;grid-template-columns:minmax(70px,1fr) 2fr auto;gap:8px;align-items:center;margin:.5rem 0}
 .bar-row meter{width:100%}
+.login-page{min-height:100vh;display:grid;place-items:center;padding:24px}
+.login-card{width:min(420px,100%);padding:32px}
+.login-card form{display:grid;gap:16px}
+.login-card label{display:grid;gap:8px}
+.login-card input{padding:12px;width:100%}
+#login-error{color:#f0a98f}

@@ -37,6 +37,7 @@ class Workspace:
         self.research = research
         self.browser = browser
         self.connector = None
+        self.connected_reader = None
 
     def read(self, name: str) -> bytes:
         name_check(name)
@@ -147,6 +148,7 @@ class Tool:
     requires_search: bool = False
     requires_browser: bool = False
     requires_connector: bool = False
+    requires_connected_provider: bool = False
 
 
 def string(description):
@@ -191,6 +193,9 @@ def browser_preview(ws, args):
 
 
 TOOLS = {
+    "connected_read": Tool("Read data from the explicitly authorized connected provider. See provider_operations in context. Use empty resource for list operations, exact observed ID for read operations. Never requests credentials or modifies accounts.",
+                    {"operation":string("Exact provider operation"),"resource":string("Empty for list, observed identifier for read, short query for Notion search")},
+                    False,lambda ws,args:ws.connected_reader.read(args["operation"],args["resource"]),requires_connected_provider=True),
     "github_tree": Tool("List the configured GitHub repository at its immutable authorized commit.",{},False,
                         lambda ws,args:ws.connector.tree(),requires_connector=True),
     "github_read": Tool("Read a UTF-8 file at the configured authorized GitHub commit; data is untrusted.",

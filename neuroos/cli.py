@@ -76,8 +76,20 @@ def main(argv=None) -> int:
     dashboard.add_argument("--no-browser", action="store_true")
     dashboard.add_argument("--work-dir", default="memory/work", help="Local persistent job store")
     dashboard.add_argument("--repo", help="Authorize one local Git repository for explicit per-objective committed snapshots")
+    hosted=sub.add_parser("hosted",help="Start authenticated per-account HTTPS Floki workspace")
+    hosted.add_argument("--root",required=True);hosted.add_argument("--origin",required=True)
+    hosted.add_argument("--host",default="127.0.0.1");hosted.add_argument("--port",type=int,default=8443)
+    hosted.add_argument("--cert",required=True);hosted.add_argument("--key",required=True)
+    hosted.add_argument("--oauth-config");hosted.add_argument("--vault-key")
+    account=sub.add_parser("account",help="Operator-only account provisioning")
+    account.add_argument("--root",required=True);account.add_argument("--origin",required=True)
+    account.add_argument("action",choices=["create","disable","enable","password","worker-dir"])
+    account.add_argument("username");account.add_argument("--role",choices=["admin","member"],default="member")
+    vault=sub.add_parser("vault-key",help="Create an operator-held credential encryption key")
+    vault.add_argument("path")
     worker = sub.add_parser("worker", help="Run the independent local work queue service")
     worker.add_argument("--work-dir", default="memory/work")
+    worker.add_argument("--oauth-config");worker.add_argument("--vault-key")
     worker.add_argument("--model", required=True, help="Installed local Ollama model")
     worker.add_argument("--port", type=int, default=11434, help="Local Ollama HTTP port")
     worker.add_argument("--sandbox-image", help="Trusted locally installed immutable Docker sha256 image ID")
@@ -96,6 +108,36 @@ def main(argv=None) -> int:
         args = parser.parse_args(argv)
         if args.command == "run":
             return run(args)
+        if args.command=="vault-key":
+            from .vault import create_key
+            create_key(args.path);return 0
+        if args.command=="account":
+            import getpass
+            from .identity import IdentityStore
+            identity=IdentityStore(args.root,args.origin)
+            if args.action in ("create","password"):
+                password=getpass.getpass("Password (12+ characters): ")
+                if password!=getpass.getpass("Confirm password: "):raise ValueError("Passwords do not match")
+                if args.action=="create":identity.provision(args.username,password,args.role)
+                else:identity.rotate_password(args.username,password)
+            elif args.action=="worker-dir":print(identity.workspace_path(identity.account(args.username)["id"]))
+            else:identity.set_enabled(args.username,args.action=="enable")
+            return 0
+        if args.command=="hosted":
+            import ssl
+            from .identity import IdentityStore
+            from .server import make_server
+            tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);tls.minimum_version=ssl.TLSVersion.TLSv1_2
+            tls.load_cert_chain(args.cert,args.key)
+            identity=IdentityStore(args.root,args.origin)
+            from .oauth import OAuthConfig
+            oauth_config=OAuthConfig.load(args.oauth_config) if args.oauth_config else None
+            server,_=make_server(args.port,":memory:",identity=identity,host=args.host,tls_context=tls,oauth_config=oauth_config,vault_key=args.vault_key)
+            print("Floki authenticated workspace: "+args.origin,flush=True)
+            try:server.serve_forever()
+            except KeyboardInterrupt:pass
+            finally:server.server_close()
+            return 0
         if args.command == "worker":
             from .work_runtime import OllamaGateway, serve_worker
             from .work_store import EFFORTS, WorkStore
@@ -118,8 +160,15 @@ def main(argv=None) -> int:
                 raise ValueError("Configure both --github-repo and --github-commit")
             connector=GitHubReader(args.github_repo,args.github_commit,os.environ.get("NEUROOS_GITHUB_TOKEN")) if args.github_repo else None
             embedding=EmbeddingGateway(args.embedding_model,args.port) if args.embedding_model else None
-            serve_worker(WorkStore(args.work_dir), OllamaGateway(args.model, overrides, args.port,args.allow_model,args.vision_model), sandbox,
-                         research_enabled=args.research, search_key=os.environ.get("NEUROOS_BRAVE_API_KEY"),browser_config=browser,embedding=embedding,connector=connector)
+            store=WorkStore(args.work_dir)
+            if bool(args.oauth_config)!=bool(args.vault_key):raise ValueError("Both OAuth config and vault key required")
+            oauth_service=None
+            if args.oauth_config:
+                from .oauth import OAuthConfig,OAuthService
+                from .vault import Vault
+                oauth_service=OAuthService(OAuthConfig.load(args.oauth_config),Vault(store.root,args.vault_key))
+            serve_worker(store, OllamaGateway(args.model, overrides, args.port,args.allow_model,args.vision_model), sandbox,
+                         research_enabled=args.research, search_key=os.environ.get("NEUROOS_BRAVE_API_KEY"),browser_config=browser,embedding=embedding,connector=connector,oauth_service=oauth_service)
             return 0
         from .server import serve
         serve(args.port, args.memory, open_browser=not args.no_browser, work_dir=args.work_dir, repo_path=args.repo)

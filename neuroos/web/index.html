@@ -22,6 +22,7 @@
       <div class="card-heading"><h2>Objectives</h2><button id="new-job">New</button></div>
       <label for="job-search">Search history</label><input id="job-search" type="search" placeholder="Find an objective">
       <div id="job-list" class="job-list"></div>
+      <details id="connector-panel" hidden><summary>Connected apps</summary><div id="connector-records"></div><p id="connector-error" role="alert"></p></details>
       <details id="personal-panel"><summary>Assistants, memory, skills &amp; schedules</summary>
       <p class="muted">Stored only on this host. Memory and connectors require opt-in per objective.</p>
       <div id="personal-error" role="alert"></div>
@@ -47,6 +48,7 @@
           <label>Skill <select id="skill-select"><option value="">None</option></select></label>
           <label>Model <input id="model-select" maxlength="100" placeholder="Automatic (configured)"></label>
           <label><input type="checkbox" id="allow-memory"> Use saved memory</label>
+          <label id="connected-option" hidden>Connected app <select id="connected-select"><option value="">None</option></select></label>
           <label><input type="checkbox" id="allow-connector"> Allow configured GitHub read access</label>
           <label><input type="checkbox" id="approve-writes"> Approve each file write</label>
           <label><input type="checkbox" id="new-project"> New source project</label>

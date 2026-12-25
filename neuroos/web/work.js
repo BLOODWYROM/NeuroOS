@@ -197,12 +197,13 @@
     try{
       const files=[...$("attachments").files];if(files.length>3||files.reduce((n,f)=>n+f.size,0)>750000)throw Error("Attach up to three files totaling 750 KB");
       const attachments=await Promise.all(files.map(file=>new Promise((resolve,reject)=>{const reader=new FileReader();reader.onerror=()=>reject(Error("Attachment read failed"));reader.onload=()=>resolve({name:file.name,base64:reader.result.split(",")[1]});reader.readAsDataURL(file);})));
-      const j=await request("jobs",{goal:$("objective").value,effort:$("effort").value,approve_writes:$("approve-writes").checked,include_repository:$("include-repo").checked,new_project:$("new-project").checked,network_allowed:$("allow-network").checked,agent_id:$("agent-select").value||null,parent_id:parentId,memory_enabled:$("allow-memory").checked,connector_allowed:$("allow-connector").checked,requested_model:$("model-select").value.trim()||null,skill_id:$("skill-select").value||null,attachments});
+      const j=await request("jobs",{goal:$("objective").value,effort:$("effort").value,approve_writes:$("approve-writes").checked,include_repository:$("include-repo").checked,new_project:$("new-project").checked,network_allowed:$("allow-network").checked,agent_id:$("agent-select").value||null,parent_id:parentId,memory_enabled:$("allow-memory").checked,connector_allowed:$("allow-connector").checked,requested_model:$("model-select").value.trim()||null,skill_id:$("skill-select").value||null,connected_provider:$("connected-select").value||null,attachments});
       $("objective").value="";$("attachments").value="";select(j.id);
     }catch(err){error(err.message);}finally{sending=false;$("submit-job").disabled=false;}
   });
-  $("allow-network").addEventListener("change",()=>{if($("allow-network").checked)$("allow-connector").checked=false;});
-  $("allow-connector").addEventListener("change",()=>{if($("allow-connector").checked)$("allow-network").checked=false;});
+  $("allow-network").addEventListener("change",()=>{if($("allow-network").checked){$("allow-connector").checked=false;$("connected-select").value="";}});
+  $("allow-connector").addEventListener("change",()=>{if($("allow-connector").checked){$("allow-network").checked=false;$("connected-select").value="";}});
+  $("connected-select").addEventListener("change",()=>{if($("connected-select").value){$("allow-network").checked=false;$("allow-connector").checked=false;}});
   $("include-repo").addEventListener("change",()=>{if($("include-repo").checked)$("new-project").checked=false;});
   $("new-project").addEventListener("change",()=>{if($("new-project").checked)$("include-repo").checked=false;});
   $("new-job").addEventListener("click",()=>select(null));

@@ -48,7 +48,7 @@ class WorkStore:
             db.execute("BEGIN IMMEDIATE")
             columns={row[1] for row in db.execute("PRAGMA table_info(jobs)")}
             migrations={"network_allowed":"INTEGER NOT NULL DEFAULT 0","memory_enabled":"INTEGER NOT NULL DEFAULT 0",
-                        "parent_id":"TEXT","agent_id":"TEXT","agent_instructions":"TEXT","schedule_id":"TEXT","requested_model":"TEXT","connector_allowed":"INTEGER NOT NULL DEFAULT 0","skill_id":"TEXT","skill_instructions":"TEXT"}
+                        "parent_id":"TEXT","agent_id":"TEXT","agent_instructions":"TEXT","schedule_id":"TEXT","requested_model":"TEXT","connector_allowed":"INTEGER NOT NULL DEFAULT 0","skill_id":"TEXT","skill_instructions":"TEXT","connected_provider":"TEXT"}
             for name,definition in migrations.items():
                 if name not in columns:
                     db.execute(f"ALTER TABLE jobs ADD COLUMN {name} {definition}")
@@ -78,14 +78,18 @@ class WorkStore:
         job["pending"] = json.loads(job["pending"]) if job["pending"] else None
         return job
 
-    def create(self, goal: str, effort: str = "medium", approve_writes: bool = False, *, repo_path: Path | None = None, new_project: bool = False, network_allowed: bool = False, memory_enabled: bool = False, parent_id: str | None = None, agent_id: str | None = None, requested_model: str | None = None, connector_allowed: bool = False, attachments=None, skill_id=None) -> dict:
+    def create(self, goal: str, effort: str = "medium", approve_writes: bool = False, *, repo_path: Path | None = None, new_project: bool = False, network_allowed: bool = False, memory_enabled: bool = False, parent_id: str | None = None, agent_id: str | None = None, requested_model: str | None = None, connector_allowed: bool = False, attachments=None, skill_id=None, connected_provider=None) -> dict:
         if not isinstance(goal, str) or not goal.strip() or len(goal) > 6000:
             raise ValueError("Goal must contain 1–6000 characters")
         if not isinstance(effort, str) or effort not in EFFORTS or type(approve_writes) is not bool or type(network_allowed) is not bool or type(memory_enabled) is not bool or type(connector_allowed) is not bool:
             raise ValueError("Invalid execution settings")
         from .inputs import validate_inputs
         input_records=validate_inputs([] if attachments is None else attachments)
-        if input_records and (network_allowed or connector_allowed):
+        if connected_provider is not None:
+            from .oauth import PROVIDERS
+            if not isinstance(connected_provider,str) or connected_provider not in PROVIDERS or network_allowed or connector_allowed:
+                raise ValueError("Choose exactly one connected provider without public web or GitHub")
+        if input_records and (network_allowed or connector_allowed or connected_provider):
             raise ValueError("Attachments are local-only; use a separate objective for network access")
         if connector_allowed and network_allowed:
             raise ValueError("GitHub connector and public web access cannot be combined in one objective")
@@ -95,8 +99,8 @@ class WorkStore:
                 raise ValueError("Continue only a finished objective")
             ancestor=parent
             # Do not send prior connector-derived conversation content to public web tools.
-            while (network_allowed or connector_allowed) and ancestor:
-                if (network_allowed and ancestor["connector_allowed"]) or self.inputs(ancestor["id"]):
+            while (network_allowed or connector_allowed or connected_provider) and ancestor:
+                if (ancestor["connector_allowed"] and (network_allowed or connected_provider)) or (ancestor["connected_provider"] and ancestor["connected_provider"]!=connected_provider) or self.inputs(ancestor["id"]):
                     raise ValueError("Start a new conversation before enabling network access after private inputs or GitHub access")
                 ancestor=self.get(ancestor["parent_id"],events=False) if ancestor["parent_id"] else None
             if agent_id != parent["agent_id"]:
@@ -134,9 +138,9 @@ class WorkStore:
                     raise RuntimeError("Active queue is full")
                 if agent_id is not None and not db.execute("SELECT 1 FROM personal_agents WHERE id=? AND enabled=1",(agent_id,)).fetchone():
                     raise ValueError("Assistant disabled")
-                db.execute("""INSERT INTO jobs(id,goal,effort,status,created,updated,approve_writes,network_allowed,memory_enabled,parent_id,agent_id,agent_instructions,requested_model,connector_allowed,skill_id,skill_instructions)
-                              VALUES(?,?,?,'queued',?,?,?,?,?,?,?,?,?,?,?,?)""",
-                           (job_id, goal.strip(), effort, timestamp, timestamp, approve_writes, network_allowed,memory_enabled,parent_id,agent_id,instructions,requested_model,connector_allowed,skill_id,skill_instructions))
+                db.execute("""INSERT INTO jobs(id,goal,effort,status,created,updated,approve_writes,network_allowed,memory_enabled,parent_id,agent_id,agent_instructions,requested_model,connector_allowed,skill_id,skill_instructions,connected_provider)
+                              VALUES(?,?,?,'queued',?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                           (job_id, goal.strip(), effort, timestamp, timestamp, approve_writes, network_allowed,memory_enabled,parent_id,agent_id,instructions,requested_model,connector_allowed,skill_id,skill_instructions,connected_provider))
                 for name,kind,content,sha in input_records:
                     db.execute("INSERT INTO work_inputs VALUES(?,?,?,?,?)",(job_id,name,kind,content,sha))
                 self._event(db, job_id, "queued", {"message": "Objective queued for the work service"})

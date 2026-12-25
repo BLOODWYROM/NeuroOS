@@ -5,12 +5,15 @@ import json
 import secrets
 import threading
 import time
+import ssl
+from http.cookies import SimpleCookie
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit, unquote, parse_qs
 import re
 from .work_store import WorkStore, TERMINAL
+from .identity import COOKIE, SESSION_SECONDS
 from .personal import PersonalStore
 from .repository import Repository
 from .work_tools import Workspace
@@ -65,13 +68,43 @@ class Controller:
             return self.state()
 
 
-def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_path: str | None = None):
+class BoundedServer(ThreadingHTTPServer):
+    """Bound connection concurrency, request lifetime and TLS handshakes."""
+    daemon_threads=True
+    def __init__(self,address,handler,tls_context=None):
+        self.slots=threading.BoundedSemaphore(48)
+        self.tls=tls_context
+        super().__init__(address,handler)
+    def get_request(self):
+        request,address=super().get_request();request.settimeout(15);return request,address
+    def process_request(self,request,client_address):
+        if not self.slots.acquire(blocking=False):
+            request.close();return
+        try:super().process_request(request,client_address)
+        except BaseException:
+            self.slots.release();raise
+    def process_request_thread(self,request,client_address):
+        try:
+            if self.tls:
+                request=self.tls.wrap_socket(request,server_side=True)
+            super().process_request_thread(request,client_address)
+        except (OSError,ssl.SSLError):
+            request.close()
+        finally:self.slots.release()
+
+def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_path: str | None = None, *, identity=None, host="127.0.0.1",tls_context=None,oauth_config=None,vault_key=None):
     if not 0 <= port <= 65535:
         raise ValueError("Invalid port")
-    controller = Controller(memory_path)
-    token = secrets.token_urlsafe(32)
-    work = WorkStore(work_dir) if work_dir is not None else None
-    personal = PersonalStore(work) if work else None
+    if identity and (tls_context is None or work_dir is not None or repo_path is not None):
+        raise ValueError("Hosted mode requires direct TLS and isolated per-account workspaces")
+    if bool(oauth_config)!=bool(vault_key) or (oauth_config and (not identity or oauth_config.origin!=identity.origin)):
+        raise ValueError("OAuth config and vault key require matching hosted HTTPS origin")
+    if not identity and (host!="127.0.0.1" or tls_context):
+        raise ValueError("Unauthenticated dashboard must remain loopback-only")
+    controller = Controller(memory_path) if not identity else None
+    local_token = secrets.token_urlsafe(32)
+    local_work = WorkStore(work_dir) if work_dir is not None else None
+    local_personal = PersonalStore(local_work) if local_work else None
     stream_slots=threading.BoundedSemaphore(8)
     repository = Path(repo_path).expanduser().resolve(strict=True) if repo_path else None
     snapshot_lock = threading.Lock()
@@ -80,7 +113,7 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_p
         def log_message(self, fmt, *args):
             pass  # Do not log requests or query parameters.
 
-        def send(self, data: bytes, status=200, content_type="application/json; charset=utf-8", filename=None):
+        def send(self, data: bytes, status=200, content_type="application/json; charset=utf-8", filename=None,headers=None):
             self.send_response(status)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(data)))
@@ -92,34 +125,86 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_p
             self.send_header("X-Frame-Options", "DENY")
             self.send_header("Content-Security-Policy",
                              "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'")
+            if identity:self.send_header("Strict-Transport-Security","max-age=31536000")
+            for key,value in (headers or {}).items():self.send_header(key,value)
             self.end_headers()
             try:
                 self.wfile.write(data)
             except (BrokenPipeError, ConnectionResetError):
                 pass
 
-        def json_response(self, data, status=200):
-            self.send(json.dumps(data).encode(), status)
+        def json_response(self,data,status=200,headers=None):
+            self.send(json.dumps(data).encode(),status,headers=headers)
 
         def check_host(self):
-            return self.headers.get("Host") == f"127.0.0.1:{self.server.server_port}"
+            return self.headers.get("Host") == (identity.host if identity else f"127.0.0.1:{self.server.server_port}")
+
+        def origin_ok(self):
+            return self.headers.get("Origin")== (identity.origin if identity else f"http://127.0.0.1:{self.server.server_port}")
+
+        def cookie(self):
+            jar=SimpleCookie()
+            try:jar.load(self.headers.get("Cookie",""))
+            except Exception:return None
+            return jar[COOKIE].value if COOKIE in jar else None
+
+        def scope(self):
+            if not identity:return local_work,local_personal,local_token
+            self.principal=identity.resolve(self.cookie())
+            if not self.principal:return None,None,None
+            work,personal=identity.workspace(self.principal.id)
+            return work,personal,self.principal.csrf
+
+
+        def oauth(self,work):
+            if not oauth_config or not work:return None
+            from .oauth import OAuthService
+            from .vault import Vault
+            return OAuthService(oauth_config,Vault(work.root,vault_key))
 
         def do_GET(self):
             if not self.check_host():
                 return self.json_response({"error": "Invalid host"}, 403)
             path = urlsplit(self.path).path
-            if path == "/":
-                data = (WEB / "index.html").read_text().replace("__SESSION_TOKEN__", token)
-                return self.send(data.encode(), content_type="text/html; charset=utf-8")
-            if path in ("/style.css", "/app.js", "/work.js", "/work.css", "/personal.js"):
-                types = {"/style.css": "text/css", "/app.js": "text/javascript", "/work.js": "text/javascript", "/work.css": "text/css", "/personal.js":"text/javascript"}
-                return self.send((WEB / path[1:]).read_bytes(), content_type=types[path])
+            if path in ("/style.css","/app.js","/work.js","/work.css","/personal.js","/login.js","/account.js"):
+                content_type="text/css" if path.endswith(".css") else "text/javascript"
+                return self.send((WEB / path[1:]).read_bytes(),content_type=content_type)
+            work,personal,token=self.scope()
+            if path=="/":
+                if identity and not token:
+                    return self.send((WEB/"login.html").read_bytes(),content_type="text/html; charset=utf-8")
+                data=(WEB/"index.html").read_text().replace("__SESSION_TOKEN__",token)
+                if identity:
+                    data=data.replace('<script src="/app.js" defer></script>','<script src="/account.js" defer></script>').replace('<button id="lab-tab" aria-pressed="false">Desktop lab</button>','<button id="lab-tab" hidden>Desktop lab</button>').replace('<span class="version">v1.0</span>','<button id="logout" type="button">Sign out</button>')
+                return self.send(data.encode(),content_type="text/html; charset=utf-8")
+            if identity and not token:
+                return self.json_response({"error":"Sign in required"},401)
+            if identity and not identity.allow_request(self.principal.id):
+                return self.json_response({"error":"Rate limit reached"},429)
+            if identity and path=="/api/admin/health":
+                if self.principal.role!="admin":return self.json_response({"error":"Forbidden"},403)
+                return self.json_response(identity.diagnostics())
+            if identity and path=="/api/oauth/callback":
+                service=self.oauth(work)
+                if not service:return self.json_response({"error":"OAuth not configured"},503)
+                query=parse_qs(urlsplit(self.path).query)
+                try:
+                    if "error" in query:raise ValueError("Authorization cancelled")
+                    service.finish(query.get("state",[""])[0],query.get("code",[""])[0],token)
+                except Exception:
+                    return self.send(b"Connection failed. Return to Floki and reconnect.",400,content_type="text/plain; charset=utf-8")
+                return self.send(b"",303,headers={"Location":"/"})
+            if identity and path=="/api/account":
+                return self.json_response({"username":self.principal.username,"role":self.principal.role})
             if path.startswith("/api/work/"):
                 if not secrets.compare_digest(self.headers.get("X-NeuroOS-Token", ""), token):
                     return self.json_response({"error": "Unauthorized local request"}, 403)
                 if work is None:
                     return self.json_response({"error": "Work service not configured"}, 503)
                 try:
+                    if path=="/api/work/connectors":
+                        service=self.oauth(work)
+                        return self.json_response({"providers":service.status() if service else []})
                     if path == "/api/work/personal":
                         return self.json_response(personal.list())
                     stream=re.fullmatch(r"/api/work/jobs/([0-9a-f]{32})/events",path)
@@ -142,6 +227,7 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_p
                             self.connection.settimeout(5)
                             until=time.monotonic()+20
                             while time.monotonic()<until:
+                                if identity and not identity.resolve(self.cookie()):break
                                 job=work.get(job_id)
                                 for ev in job["events"]:
                                     if ev["seq"]>since:
@@ -189,6 +275,7 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_p
                     return self.json_response({"error": "Artifact not found"}, 404)
                 except (ValueError, OSError):
                     return self.json_response({"error": "Invalid job or artifact"}, 400)
+            if identity:return self.json_response({"error":"Not found"},404)
             if path == "/api/state":
                 return self.json_response(controller.state())
             if path == "/api/screen":
@@ -196,23 +283,40 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_p
             self.json_response({"error": "Not found"}, 404)
 
         def do_POST(self):
-            if (not self.check_host() or
-                self.headers.get("Origin") != f"http://127.0.0.1:{self.server.server_port}" or
-                not secrets.compare_digest(self.headers.get("X-NeuroOS-Token", ""), token)):
-                return self.json_response({"error": "Unauthorized local request"}, 403)
+            if not self.check_host() or not self.origin_ok():
+                return self.json_response({"error":"Unauthorized request"},403)
+            path=urlsplit(self.path).path
+            if not (identity and path=="/api/login"):
+                work,personal,token=self.scope()
+                if not token or not secrets.compare_digest(self.headers.get("X-NeuroOS-Token",""),token):
+                    return self.json_response({"error":"Unauthorized request"},403)
+                if identity and not identity.allow_request(self.principal.id):return self.json_response({"error":"Rate limit reached"},429)
             try:
-                if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
+                if self.headers.get("Content-Type","").split(";")[0]!="application/json":
                     raise ValueError("JSON required")
-                size = int(self.headers.get("Content-Length", "0"))
-                if not 2 <= size <= (1_100_000 if urlsplit(self.path).path=="/api/work/jobs" else 65_536):
+                size=int(self.headers.get("Content-Length","0"))
+                if not 2<=size<=(1_100_000 if path=="/api/work/jobs" else 65_536):
                     raise ValueError("Request body size invalid")
-                data = json.loads(self.rfile.read(size))
-                if not isinstance(data, dict):
-                    raise ValueError("Expected a JSON object")
-                path = urlsplit(self.path).path
+                data=json.loads(self.rfile.read(size))
+                if not isinstance(data,dict):raise ValueError("Expected a JSON object")
+                if identity and path=="/api/login":
+                    if set(data)!={"username","password"}:raise ValueError("Username and password required")
+                    try:raw=identity.login(data["username"],data["password"],self.client_address[0])
+                    except RuntimeError:return self.json_response({"error":"Login temporarily rate limited"},429)
+                    if raw is None:return self.json_response({"error":"Invalid username or password"},401)
+                    return self.json_response({"ok":True},headers={"Set-Cookie":f"{COOKIE}={raw}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age={SESSION_SECONDS}"})
+                if identity and path=="/api/logout" and not data:
+                    identity.logout(self.cookie())
+                    return self.json_response({"ok":True},headers={"Set-Cookie":f"{COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0"})
                 if path.startswith("/api/work/"):
                     if work is None:
                         return self.json_response({"error": "Work service not configured"}, 503)
+                    if path in ("/api/work/connectors/begin","/api/work/connectors/disconnect") and set(data)=={"provider"}:
+                        service=self.oauth(work)
+                        if not service:return self.json_response({"error":"OAuth not configured"},503)
+                        if path.endswith("/begin"):return self.json_response({"url":service.begin(data["provider"],token)})
+                        service.disconnect(data["provider"])
+                        return self.json_response({"ok":True})
                     if path == "/api/work/agents" and set(data)<= {"name","instructions","agent_id"} and {"name","instructions"}<=set(data):
                         return self.json_response(personal.save_agent(**data))
                     if path == "/api/work/skills" and set(data)<={"name","instructions","skill_id"} and {"name","instructions"}<=set(data):
@@ -241,9 +345,12 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_p
                         include_repo = data.pop("include_repository", False)
                         new_project = data.pop("new_project", False)
                         network_allowed = data.pop("network_allowed", False)
-                        extras={key:data.pop(key) for key in ("parent_id","agent_id","requested_model","memory_enabled","connector_allowed","attachments","skill_id") if key in data}
+                        extras={key:data.pop(key) for key in ("parent_id","agent_id","requested_model","memory_enabled","connector_allowed","attachments","skill_id","connected_provider") if key in data}
                         if set(data) != {"goal", "effort", "approve_writes"} or type(include_repo) is not bool or type(new_project) is not bool or (include_repo and new_project) or type(network_allowed) is not bool:
                             raise ValueError("Goal, effort and approval preference required")
+                        if extras.get("connected_provider"):
+                            service=self.oauth(work)
+                            if not service or not any(x["provider"]==extras["connected_provider"] and x["connected"] for x in service.status()):raise ValueError("Connect provider first")
                         if include_repo and repository is None:
                             raise ValueError("No repository was authorized at dashboard startup")
                         if include_repo:
@@ -267,13 +374,14 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_p
                     if command == "resume" and not data:
                         return self.json_response(work.resume(job_id))
                     raise ValueError("Invalid work command")
+                if identity:return self.json_response({"error":"Not found"},404)
                 return self.json_response(controller.command(path, data))
             except (ValueError, RuntimeError, KeyError) as exc:
                 return self.json_response({"error": str(exc)}, 400)
             except OSError:
                 return self.json_response({"error": "Local filesystem operation failed"}, 400)
 
-    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    server = BoundedServer((host, port), Handler,tls_context)
     return server, controller
 
 
