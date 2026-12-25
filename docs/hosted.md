@@ -31,7 +31,7 @@ are operator CLI tasks. Passwords use salted scrypt, sessions are random,
 hashed, expiring and revocable, and CSRF/Origin checking protects mutations.
 Cookies are Secure and HttpOnly. Login and connection concurrency are bounded;
 per-account HTTP rate limiting is single-process. Disabling an account revokes
-sessions, pauses schedules and requests cancellation of active jobs.
+sessions, closes the durable workspace execution gate, pauses schedules/webhooks and requests cancellation of active jobs. Previously authenticated requests cannot admit new work after the gate commits; already-dispatched effects cannot be undone.
 
 Run one separate worker per authorized account, in its own supervised process:
 

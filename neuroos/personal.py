@@ -182,6 +182,7 @@ class PersonalStore:
         token=secrets.token_urlsafe(32);trigger_id=uuid.uuid4().hex
         with self.store.connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            self.store.require_execution(db)
             if not db.execute("SELECT 1 FROM personal_agents WHERE id=? AND enabled=1",(agent_id,)).fetchone():raise ValueError("Assistant disabled")
             if db.execute("SELECT count(*) FROM triggers").fetchone()[0]>=50:raise ValueError("Trigger limit reached")
             db.execute("INSERT INTO triggers VALUES(?,?,?,?,?,1,?,?,?)",(trigger_id,agent_id,goal,effort,hashlib.sha256(token.encode()).hexdigest(),network_allowed,memory_enabled,now()))
@@ -198,6 +199,7 @@ class PersonalStore:
             raise PermissionError("Invalid trigger authorization")
         with self.store.connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            if not self.store.execution_enabled(db):raise PermissionError("Workspace execution disabled")
             t=db.execute("SELECT t.*,a.instructions,a.enabled AS agent_enabled FROM triggers t JOIN personal_agents a ON a.id=t.agent_id WHERE t.id=?",(trigger_id,)).fetchone()
             if not t or not t["enabled"] or not t["agent_enabled"] or not hmac.compare_digest(t["secret_hash"],hashlib.sha256(token.encode()).hexdigest()):
                 raise PermissionError("Invalid trigger authorization")
@@ -250,6 +252,7 @@ class PersonalStore:
         schedule_id=uuid.uuid4().hex
         with self.store.connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            self.store.require_execution(db)
             if not db.execute("SELECT 1 FROM personal_agents WHERE id=? AND enabled=1",(agent_id,)).fetchone():
                 raise ValueError("Assistant disabled")
             if db.execute("SELECT count(*) FROM schedules").fetchone()[0]>=100:
@@ -263,6 +266,8 @@ class PersonalStore:
         if type(enabled) is not bool:
             raise ValueError("Invalid schedule state")
         with self.store.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if enabled:self.store.require_execution(db)
             row=db.execute("SELECT s.*,a.enabled AS agent_enabled FROM schedules s JOIN personal_agents a ON s.agent_id=a.id WHERE s.id=?",(schedule_id,)).fetchone()
             if row is None or (enabled and not row["agent_enabled"]):
                 raise ValueError("Schedule or active assistant not found")
@@ -281,6 +286,7 @@ class PersonalStore:
         enqueued=[]
         with self.store.connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            if not self.store.execution_enabled(db):return []
             due=db.execute("""SELECT s.*,a.name,a.instructions FROM schedules s JOIN personal_agents a ON s.agent_id=a.id
                               WHERE s.enabled=1 AND a.enabled=1 AND s.next_run<=? ORDER BY s.next_run LIMIT 10""",(t,)).fetchall()
             for s in due:

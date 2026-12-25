@@ -105,21 +105,26 @@ class IdentityStore:
             return dict(row)
     def set_enabled(self,name,enabled):
         if type(enabled) is not bool:raise ValueError("Invalid state")
-        account=self.account(name)
-        with self.connect() as db:
-            db.execute("UPDATE users SET enabled=? WHERE id=?",(enabled,account["id"]))
-            db.execute("DELETE FROM sessions WHERE uid=?",(account["id"],))
-            self._audit(db,account["id"],"account_enabled" if enabled else "account_disabled")
-        if not enabled:
+        # Serialize enable/disable across operator processes. Two SQLite
+        # databases cannot commit atomically, so ordering fails closed.
+        import fcntl
+        fd=os.open(self.root/".account-state.lock",os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600)
+        try:
+            fcntl.flock(fd,fcntl.LOCK_EX)
+            account=self.account(name)
             work,_=self.workspace(account["id"])
-            with work.connect() as db:
-                db.execute("BEGIN IMMEDIATE")
-                db.execute("UPDATE schedules SET enabled=0")
-                db.execute("UPDATE triggers SET enabled=0")
-                for row in db.execute("SELECT id,status FROM jobs WHERE status IN ('queued','running','awaiting_approval','paused','pause_requested')").fetchall():
-                    target="cancel_requested" if row["status"] in ("running","pause_requested") else "cancelled"
-                    db.execute("UPDATE jobs SET status=?,pending=NULL WHERE id=?",(target,row["id"]))
-                    work._event(db,row["id"],target,{"message":"Account access disabled by operator"})
+            if not enabled:
+                # Close the execution gate BEFORE revoking identity, so an
+                # already-authenticated HTTP request cannot race queue admission.
+                work.set_execution_enabled(False)
+            with self.connect() as db:
+                db.execute("UPDATE users SET enabled=? WHERE id=?",(enabled,account["id"]))
+                db.execute("DELETE FROM sessions WHERE uid=?",(account["id"],))
+                self._audit(db,account["id"],"account_enabled" if enabled else "account_disabled")
+            if enabled:
+                # If the process dies before this, the workspace stays blocked.
+                work.set_execution_enabled(True)
+        finally:os.close(fd)
     def enabled_id(self,uid):
         if not isinstance(uid,str) or not re.fullmatch(r"[0-9a-f]{32}",uid):return False
         with self.connect() as db:return bool(db.execute("SELECT 1 FROM users WHERE id=? AND enabled=1",(uid,)).fetchone())

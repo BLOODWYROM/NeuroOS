@@ -79,6 +79,15 @@ def main(argv=None) -> int:
     doctor=sub.add_parser("doctor",help="Check local dependencies and runtime readiness without spending API credits")
     doctor.add_argument("--port",type=int,default=11434);doctor.add_argument("--docker-socket",default="/var/run/docker.sock")
     doctor.add_argument("--require-model",action="store_true");doctor.add_argument("--require-docker",action="store_true");doctor.add_argument("--require-ui",action="store_true")
+    release=sub.add_parser("release-check",help="Check single-host staging prerequisites without deploying or spending credits")
+    release.add_argument("--root",required=True);release.add_argument("--origin",required=True)
+    release.add_argument("--cert",required=True);release.add_argument("--key",required=True);release.add_argument("--model",required=True)
+    release.add_argument("--port",type=int,default=11434,help="Local Ollama port")
+    release.add_argument("--sandbox-image");release.add_argument("--live-browser-image");release.add_argument("--browser-seccomp")
+    release.add_argument("--docker-socket",default="/var/run/docker.sock")
+    release.add_argument("--oauth-config");release.add_argument("--vault-key")
+    release.add_argument("--min-free-gib",type=int,default=2);release.add_argument("--min-cert-days",type=int,default=7)
+    release.add_argument("--require-workers",action="store_true")
     hosted=sub.add_parser("hosted",help="Start authenticated per-account HTTPS Floki workspace")
     hosted.add_argument("--root",required=True);hosted.add_argument("--origin",required=True)
     hosted.add_argument("--host",default="127.0.0.1");hosted.add_argument("--port",type=int,default=8443)
@@ -141,6 +150,14 @@ def main(argv=None) -> int:
             from .doctor import readiness
             checks=readiness(args.port,args.docker_socket);print(json.dumps(checks,indent=2))
             return int((args.require_model and (not checks["ollama"]["available"] or not checks["ollama"]["installed_models"])) or (args.require_docker and not checks["docker"]["available"]) or (args.require_ui and not checks["chromium"]["available"]))
+        if args.command=="release-check":
+            from .release_check import preflight
+            report=preflight(root=args.root,origin=args.origin,cert=args.cert,key=args.key,model=args.model,port=args.port,
+                             sandbox_image=args.sandbox_image,browser_image=args.live_browser_image,docker_socket=args.docker_socket,
+                             browser_seccomp=args.browser_seccomp,oauth_config=args.oauth_config,vault_key=args.vault_key,
+                             min_free_gib=args.min_free_gib,min_cert_days=args.min_cert_days,require_workers=args.require_workers)
+            print(json.dumps(report,indent=2))
+            return int(not report["staging_prerequisites_passed"])
         if args.command=="vault-key":
             from .vault import create_key
             create_key(args.path);return 0

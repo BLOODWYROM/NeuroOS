@@ -8,19 +8,27 @@ import subprocess
 import sys
 from pathlib import Path
 
-def readiness(port=11434,docker_socket="/var/run/docker.sock"):
-    result={}
-    for name in ("PIL","cryptography","pypdf","docx","openpyxl","pptx","reportlab","jsonschema"):
-        result[name]={"available":importlib.util.find_spec(name) is not None}
+def ollama_status(port=11434):
     try:
         conn=http.client.HTTPConnection("127.0.0.1",port,timeout=3)
         try:
             conn.request("GET","/api/tags");response=conn.getresponse()
-            data=json.loads(response.read(1_000_001)) if response.status==200 else {}
-            names=[x["name"] for x in data.get("models",[]) if isinstance(x,dict) and isinstance(x.get("name"),str)]
-            result["ollama"]={"available":response.status==200,"installed_models":names[:100]}
+            raw=response.read(1_000_001)
+            if response.status!=200 or len(raw)>1_000_000:
+                return {"available":False,"installed_models":[]}
+            data=json.loads(raw)
+            if not isinstance(data,dict) or not isinstance(data.get("models"),list):
+                return {"available":False,"installed_models":[]}
+            names=[x["name"] for x in data["models"] if isinstance(x,dict) and isinstance(x.get("name"),str)]
+            return {"available":True,"installed_models":names[:100]}
         finally:conn.close()
-    except (OSError,ValueError):result["ollama"]={"available":False,"installed_models":[]}
+    except (OSError,ValueError,http.client.HTTPException):return {"available":False,"installed_models":[]}
+
+def readiness(port=11434,docker_socket="/var/run/docker.sock"):
+    result={}
+    for name in ("PIL","cryptography","pypdf","docx","openpyxl","pptx","reportlab","jsonschema"):
+        result[name]={"available":importlib.util.find_spec(name) is not None}
+    result["ollama"]=ollama_status(port)
     result["docker"]={"available":bool(shutil.which("docker") and Path(docker_socket).is_socket()),"socket":docker_socket}
     result["chromium"]={"available":False}
     try:

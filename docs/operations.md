@@ -37,3 +37,47 @@ Do not publish the local HTTP dashboard on the internet. For the HTTPS hosted pr
 The admin-only hosted health API aggregates enabled accounts, sessions, worker states, task states and host filesystem free space without returning individual workspaces or objectives. The UI detects stale worker heartbeats. In-app notifications are durable per tenant, derived from actual approval and terminal events; acknowledgement never clears newer unobserved events. This is not external email, push, or infrastructure alert delivery.
 
 Office revisions edit existing paragraphs/slide text or literal spreadsheet cells, preserve original files, and reopen and verify edited binaries. This is not pixel-perfect document layout editing; mixed inline text formatting may be simplified. Files with formulas, macros, external relationships or embedded objects are rejected by the editor.
+
+## Automated staging preflight
+
+Run this on the intended host after provisioning at least one enabled admin and
+its workspace. Use the same immutable images and TLS files as the service and
+workers.
+
+```sh
+neuroos release-check --root /srv/floki --origin https://YOUR_HOST:8443 \
+  --cert /secure/fullchain.pem --key /secure/private.key \
+  --model YOUR_LOCAL_MODEL --sandbox-image YOUR_CODE_IMAGE_DIGEST \
+  --live-browser-image YOUR_BROWSER_IMAGE_DIGEST \
+  --browser-seccomp /secure/reviewed-browser-seccomp.json \
+  --require-workers
+```
+
+The command returns JSON and exits 1 if required prerequisites are missing.
+It checks existing private storage and disk headroom, actual TLS key/certificate
+matching, SAN and validity window, enabled identity and tenant database
+integrity, enabled execution gates, worker heartbeat (with `--require-workers`),
+document dependencies, loopback Ollama installed model list and immutable
+Docker image identity. It does not create containers, run inference, deploy,
+provision users or spend provider credits. It does not validate certificate
+trust chains or prove the images safe; independently run live acceptance tests.
+Optional `--oauth-config` and `--vault-key` check file configuration and key
+length, not provider consent. The report always records manual production
+release gates and `production_certified: false`. A green staging report
+does not authorize public deployment.
+
+Account disable now closes a durable per-workspace execution gate before
+revoking identity sessions; a request that passed authentication just before
+disable cannot create or claim a new job, grant stale approval, or start a
+scheduled/triggered task once the gate commits. Already-dispatched external
+actions cannot be rolled back. Re-enable opens the gate after identity commits
+without restarting cancelled jobs, schedules or triggers. Stop older binaries
+before upgrading, and rerun the account enable/disable command if interrupted
+between the two database commits. A workspace with a closed gate fails the
+staging check.
+
+The queue stress regression exercises two tenant databases, 120 concurrent
+admission attempts, 100 accepted jobs (50 per tenant), eight concurrent
+claim consumers, distinct claim receipts and full database integrity checks.
+It intentionally cancels synthetic jobs; this is a queue contention test, not
+a sustained production LLM/browser load benchmark.

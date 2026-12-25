@@ -25,9 +25,28 @@ class WorkStore:
         self.path = self.root / "work.sqlite3"
         fd = os.open(self.path, os.O_CREAT | os.O_WRONLY, 0o600)
         os.close(fd)
+        hosted_enabled=True
+        if (self.root.name=="work" and re.fullmatch(r"[0-9a-f]{32}",self.root.parent.name)
+                and self.root.parent.parent.name=="tenants"):
+            identity_path=self.root.parent.parent.parent/"identity.sqlite3"
+            # Hosted identity is authoritative when disabled, including
+            # legacy stores whose gate table was just migrated.
+            identity=None
+            try:
+                identity=sqlite3.connect(identity_path.as_uri()+"?mode=ro",uri=True,timeout=2)
+                allowed=identity.execute("SELECT enabled FROM users WHERE id=?",(self.root.parent.name,)).fetchone()
+            except sqlite3.Error:
+                allowed=None
+            finally:
+                if identity is not None:identity.close()
+            hosted_enabled=bool(allowed and allowed[0]==1)
         with self.connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript("""
+                CREATE TABLE IF NOT EXISTS workspace_gate(
+                    id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER NOT NULL CHECK(enabled IN (0,1))
+                );
+                INSERT OR IGNORE INTO workspace_gate VALUES(1,1);
                 CREATE TABLE IF NOT EXISTS jobs (
                     id TEXT PRIMARY KEY, goal TEXT NOT NULL, effort TEXT NOT NULL,
                     status TEXT NOT NULL, created TEXT NOT NULL, updated TEXT NOT NULL,
@@ -61,6 +80,7 @@ class WorkStore:
             for name,definition in migrations.items():
                 if name not in columns:
                     db.execute(f"ALTER TABLE jobs ADD COLUMN {name} {definition}")
+        if not hosted_enabled:self.set_execution_enabled(False)
 
     @contextmanager
     def connect(self):
@@ -72,6 +92,34 @@ class WorkStore:
                 yield db
         finally:
             db.close()
+
+    @staticmethod
+    def execution_enabled(db):
+        row=db.execute("SELECT enabled FROM workspace_gate WHERE id=1").fetchone()
+        return bool(row and row[0]==1)
+
+    @staticmethod
+    def require_execution(db):
+        if not WorkStore.execution_enabled(db):
+            raise ValueError("Workspace execution is disabled by the operator")
+
+    def set_execution_enabled(self, enabled):
+        """Durably quarantine claims, admissions and pending approvals at the DB boundary."""
+        if type(enabled) is not bool:
+            raise ValueError("Invalid workspace state")
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("UPDATE workspace_gate SET enabled=? WHERE id=1",(enabled,))
+            if not enabled:
+                # PersonalStore exists for hosted tenants; avoid re-enabling
+                # schedules or trigger authorizations on account recovery.
+                for table in ("schedules","triggers"):
+                    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(table,)).fetchone():
+                        db.execute("UPDATE "+table+" SET enabled=0")
+                for row in db.execute("SELECT id,status FROM jobs WHERE status IN ('queued','running','awaiting_approval','paused','pause_requested')").fetchall():
+                    target="cancel_requested" if row["status"] in ("running","pause_requested") else "cancelled"
+                    db.execute("UPDATE jobs SET status=?,updated=?,pending=NULL WHERE id=?",(target,now(),row["id"]))
+                    self._event(db,row["id"],target,{"message":"Account access disabled by operator"})
 
     @staticmethod
     def _event(db, job_id, kind, data):
@@ -170,6 +218,7 @@ class WorkStore:
         try:
             with self.connect() as db:
                 db.execute("BEGIN IMMEDIATE")
+                self.require_execution(db)
                 if db.execute("SELECT count(*) FROM jobs").fetchone()[0]>=500:
                     raise RuntimeError("Workspace history limit reached; export or delete finished objectives")
                 if db.execute("SELECT count(*) FROM jobs WHERE status IN ('queued','running','awaiting_approval','cancel_requested','paused','pause_requested')").fetchone()[0] >= 50:
@@ -213,6 +262,7 @@ class WorkStore:
     def claim(self) -> dict | None:
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            if not self.execution_enabled(db):return None
             row = db.execute("SELECT * FROM jobs WHERE status='queued' ORDER BY created LIMIT 1").fetchone()
             if row is None:
                 return None
@@ -228,6 +278,8 @@ class WorkStore:
     def update(self, job_id: str, expected: str, status: str, message: str,
                *, output: str | None = None, pending: dict | None = None) -> bool:
         with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if status in ("queued","running","awaiting_approval","paused") and not self.execution_enabled(db):return False
             changed = db.execute("""UPDATE jobs SET status=?,updated=?,output=?,pending=?
                                   WHERE id=? AND status=?""",
                                  (status, now(), output, json.dumps(pending) if pending else None, job_id, expected)).rowcount
@@ -250,6 +302,7 @@ class WorkStore:
             raise ValueError("Approval must include the exact approval ID and a boolean")
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            self.require_execution(db)
             row = db.execute("SELECT status,pending FROM jobs WHERE id=?", (job_id,)).fetchone()
             if row is None or row["status"] != "awaiting_approval" or not row["pending"]:
                 raise ValueError("No pending approval")

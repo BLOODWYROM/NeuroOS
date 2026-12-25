@@ -99,15 +99,16 @@ subscription service.
 
 | Gate | Status in this workspace |
 |---|---|
-| Unit/integration headless suite | 108 passed, 5 optional integration gates skipped |
+| Unit/integration headless suite | 113 passed, 5 optional integration gates skipped |
 | Real HTTPS multi-account and access isolation | Exercised with real local TLS sockets |
 | Real worker concurrency and persisted queue | Exercised with independent worker process and model protocol fixture |
 | Real Office/PDF/Git/ZIP files and Office editing | Exercised locally; edited DOCX/PPTX/XLSX binaries reopened and verified |
 | OAuth/MCP/cloud model protocols | Contract tests with deterministic provider transport fixtures; external credentials and consent not available |
 | Docker code execution | Real CI passed (run 51698644557); local Docker unavailable |
-| Live isolated Chromium + browser UI | Isolated Chromium and real UI passed (run 51698644557); actual public-network citations passed (run 51736719553); new screenshot link-click navigation race fixed, rerun required |
-| Live Ollama model reasoning and verified tool delivery | Real CPU direct streaming and tool-verified execution passed twice (runs 51699150922 and 51736719553, Qwen2.5 3B); local Ollama unavailable |
+| Live isolated Chromium + browser UI | Real isolated Chromium, screenshot-coordinate navigation, public-network citations, and real UI passed together (run 51737211703) |
+| Live Ollama model reasoning and verified tool delivery | Real CPU direct streaming and tool-verified execution passed three times (latest run 51737211703, Qwen2.5 3B); local Ollama unavailable |
 | Disaster recovery and request/cost controls | Actual encrypted backup/restore round trips and concurrent durable quota tests passed |
+| Single-host staging preflight and queue contention | Real certificate, database, disabled-account quarantine and concurrent 100-job tests passed locally; no target host configured |
 | Actual Brave search and OAuth consent/account read/create | Requires keys, app registration, test accounts and explicit user authorization |
 | External deployment | Not performed; certificate, host, DNS, authenticated workers and reviewed operations plan required |
 | Multi-host leasing, VM isolation, penetration testing, sustained load/cost limits, disaster recovery | Not completed; required before production launch |
@@ -134,9 +135,11 @@ ready for unrestricted use.
 
 ### Latest local verification
 
-- 113 tests discovered: 108 passed and 5 skipped (real OCI shell, real OCI Chromium, real Playwright UI, actual public web browser/citations, live Ollama).
+- 118 tests discovered: 113 passed and 5 skipped (real OCI shell, real OCI Chromium, real Playwright UI, actual public web browser/citations, live Ollama).
 - Python compilation, all JavaScript syntax checks, wheel build with bundled UI assets, and Git diff whitespace validation passed.
 - `neuroos doctor --require-model --require-docker --require-ui` exited 1 as expected: no reachable Ollama install or model, no Docker socket/CLI, no usable local Chromium. OpenAI and Brave credentials were absent. This is a genuine release blocker rather than a passing acceptance gate.
-- No live third-party OAuth consent or provider tests or deployment were verified in this workspace. The preceding GitHub CI run passed all three Python versions and real UI; the OCI gates initially failed on Docker containerd image-ID resolution. Immutable repository digest support is now implemented and tested locally. The next CI run passed the real isolated shell and UI gates and all three Python versions. The browser OCI gate reached actual Chromium startup but disconnected; startup diagnostics identified a Chromium zygote chroot denial. The corrected deny-default CI profile permits chroot in the Chromium user namespace without adding container capabilities. All six real CI jobs passed at run 51698644557. The next CI run 51699150922 passed real model streaming and verified tool execution using local Qwen2.5 3B; real Chromium also passed its isolated fixture. The public-site assertion failed because the example domain HTML had changed. The versioned public policy file passed in run 51736719553. A new screenshot-coordinate link-click test found a navigation context race; the fix retries observation only, never the action. Final CI rerun required.
+- No live third-party OAuth consent or provider tests or deployment were verified in this workspace. The preceding GitHub CI run passed all three Python versions and real UI; the OCI gates initially failed on Docker containerd image-ID resolution. Immutable repository digest support is now implemented and tested locally. The next CI run passed the real isolated shell and UI gates and all three Python versions. The browser OCI gate reached actual Chromium startup but disconnected; startup diagnostics identified a Chromium zygote chroot denial. The corrected deny-default CI profile permits chroot in the Chromium user namespace without adding container capabilities. All six real CI jobs passed at run 51698644557. The next CI run 51699150922 passed real model streaming and verified tool execution using local Qwen2.5 3B; real Chromium also passed its isolated fixture. The public-site assertion failed because the example domain HTML had changed. The versioned public policy file passed in run 51736719553. A new screenshot-coordinate link-click test found a navigation context race; the fix retries observation only, never the action. The follow-up run 51737211703 passed **all seven jobs**, including the previously failing screenshot link test, live public web, and real Ollama. The new staging preflight, concurrent queue stress and quarantine tests were then added; a new CI run is required for that commit.
 
 Completed follow-up: bounded immutable DOCX/PPTX text and XLSX literal cell editing, actual binary readback, and optional separate OAuth write consent for Gmail drafts and guest-free Calendar events, each exact-approved and verified by provider readback. Provider tests are contract fixtures; external credentials and consent remain required.
+
+The new `release-check` command is fail-closed for selected staging prerequisites and never certifies public production deployment. See [operations](operations.md).
