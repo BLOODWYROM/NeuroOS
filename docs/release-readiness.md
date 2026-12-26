@@ -5,6 +5,10 @@ of production readiness or a proprietary service clone. The hosted mode and
 provider implementations are configuration-gated. Neither paid APIs nor public
 hosting are automatically activated.
 
+See the [current status matrix](floki-status.md) for current capability and test
+coverage. Earlier test counts and workflow investigations below record the
+development history.
+
 ## Implemented and locally exercised
 
 - Real direct TLS, operator-provisioned accounts, scrypt passwords, secure
@@ -95,7 +99,7 @@ requests. Existing jobs are not automatically cancelled. Keep secrets out of
 logs. This is an authenticated inbound hook, not a provider-managed webhook
 subscription service.
 
-## Release gates
+## Historical release gates
 
 | Gate | Status in this workspace |
 |---|---|
@@ -133,7 +137,7 @@ large-deployment disaster recovery, and live provider/load/UX testing remain rel
 requirements. The local/hosted implementation is not an internet-facing service
 ready for unrestricted use.
 
-### Latest local verification
+### Earlier local verification
 
 - 126 tests discovered: 121 passed and 5 skipped (real OCI shell, real OCI Chromium, real Playwright UI, actual public web browser/citations, live Ollama).
 - Python compilation, all JavaScript syntax checks, wheel build with bundled UI assets, and Git diff whitespace validation passed.
@@ -144,7 +148,7 @@ Completed follow-up: bounded immutable DOCX/PPTX text and XLSX literal cell edit
 
 The new `release-check` command is fail-closed for selected staging prerequisites and never certifies public production deployment. See [operations](operations.md).
 
-## Latest capability expansion
+## Office and staging expansion
 
 - Validated interactive calculator arithmetic, filterable sortable tables,
   line charts and local text/choice/checklist forms with actual JSON downloads.

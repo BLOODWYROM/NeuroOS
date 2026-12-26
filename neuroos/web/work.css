@@ -123,3 +123,6 @@
   .job-sidebar{grid-row:3}
   .head-right{gap:4px}
 }
+#writing-editor{display:grid;gap:12px;padding:12px;border:1px solid var(--line);border-radius:12px}
+#writing-editor input,#writing-editor textarea{display:block;width:100%;margin-top:6px;padding:10px;border-radius:8px;line-height:1.55;font-size:16px}
+#writing-editor select{max-width:100%;padding:8px;border-radius:8px}

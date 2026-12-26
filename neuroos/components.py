@@ -84,6 +84,16 @@ def validate_components(items):
                 raise ValueError("Invalid chart")
             if any(not isinstance(x,dict) or set(x)!={"label","value"} or not _text(x["label"],100) or not _number(x["value"]) or (item["type"]=="bars" and x["value"]<0) for x in item["items"]):
                 raise ValueError("Invalid chart data")
+        elif item.get("type")=="map":
+            if (set(item)!={"type","title","points"} or not isinstance(item["points"],list)
+                    or not 1<=len(item["points"])<=60):
+                raise ValueError("Use 1–60 map points")
+            for point in item["points"]:
+                if (not isinstance(point,dict) or set(point)!={"label","lat","lon"}
+                        or not _text(point["label"],100) or not point["label"].strip()
+                        or not _number(point["lat"]) or not -90<=point["lat"]<=90
+                        or not _number(point["lon"]) or not -180<=point["lon"]<=180):
+                    raise ValueError("Invalid map coordinates")
         elif item.get("type")=="calculator":_calculator(item)
         elif item.get("type")=="form":_form(item)
         else:raise ValueError("Unknown component")

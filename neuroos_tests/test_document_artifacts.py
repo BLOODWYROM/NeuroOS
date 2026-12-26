@@ -58,3 +58,24 @@ class DocumentArtifactTests(unittest.TestCase):
             store.cancel(child["id"]);store.delete_job(child["id"]);store.delete_job(j["id"])
             self.assertFalse(ws.directory.exists())
             with self.assertRaises(ValueError):store.get(j["id"])
+
+    def test_edit_answer_keeps_original_and_exports_real_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store=WorkStore(tmp)
+            j=store.create("Draft a letter")
+            with self.assertRaises(ValueError):
+                store.save_writing(j["id"],"Draft","Too soon","txt")
+            store.claim()
+            store.update(j["id"],"running","answered","Answered",output="Original")
+            ws=Workspace(store.artifact_dir(j["id"]))
+            for fmt in ("md","txt","docx","pdf"):
+                saved=store.save_writing(j["id"],"Draft","New content",fmt)
+                raw=ws.read(saved["name"])
+                if fmt in ("md","txt"):
+                    self.assertEqual(raw,b"New content")
+                else:
+                    self.assertIn("New content",extract_document(raw,"."+fmt)["text"])
+            self.assertEqual(store.get(j["id"])["output"],"Original")
+            self.assertEqual(len(ws.list()),4)
+            with self.assertRaises(ValueError):
+                store.save_writing(j["id"],"Draft","New content","html")

@@ -79,6 +79,7 @@
   }
   function select(id) {
     resetAccess();
+    $("writing-editor").hidden=true;$("writing-editor").reset();
     if(stream){stream.abort();stream=null;}
     parentId=null;$("continuation").hidden=true;$("agent-select").disabled=false;$("project-select").disabled=false;
     selected = id; revision++; rendered="";componentKey=""; $("file-preview").hidden = true;
@@ -347,6 +348,18 @@
       const exportButton=node("button","Export objective");exportButton.onclick=async()=>{try{const r=await fetch("/api/work/jobs/"+j.id+"/export",{headers:{"X-NeuroOS-Token":token}});if(!r.ok)throw Error("Export unavailable");const url=URL.createObjectURL(await r.blob());const a=node("a");a.href=url;a.download="floki-"+j.id+".zip";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}catch(e){error(e.message);}};
       const remove=node("button","Delete objective");remove.onclick=async()=>{if(!confirm("Permanently delete this finished objective and its artifacts?"))return;try{await request("jobs/"+j.id+"/delete",{confirm:true});select(null);}catch(e){error(e.message);}};
       $("job-actions").append(exportButton,remove);
+      if(j.output&&["answered","delivered","reported_done"].includes(j.status)){
+        const edit=node("button","Edit answer");
+        edit.onclick=()=>{
+          if($("writing-editor").hidden){
+            $("writing-title").value=j.goal.replace(/\s+/g," ").slice(0,120);
+            $("writing-content").value=j.output;
+            $("writing-editor").hidden=false;
+          }
+          $("writing-content").focus();
+        };
+        $("job-actions").append(edit);
+      }
       const follow=node("button","Continue conversation");follow.onclick=()=>followUp(j);$("job-actions").prepend(follow);
     }
     if(["running","queued","awaiting_approval"].includes(j.status)) $("job-actions").append(action("Pause","jobs/"+j.id+"/pause"));
@@ -441,6 +454,16 @@
     }catch(e){$("worker-status").textContent=e.message;$("worker-status").classList.add("offline");}
     finally{refreshing=false;}
   }
+  $("writing-close").onclick=()=>{$("writing-editor").hidden=true;$("writing-editor").reset();};
+  $("writing-editor").onsubmit=async e=>{
+    e.preventDefault();if(sending||!selected)return;
+    const id=selected;sending=true;
+    try{
+      await request("jobs/"+id+"/writing",{title:$("writing-title").value,
+        content:$("writing-content").value,format:$("writing-format").value});
+      if(selected===id){$("writing-close").click();error("");refresh();}
+    }catch(err){error(err.message);}finally{sending=false;}
+  };
   $("work-form").addEventListener("submit",async e=>{
     e.preventDefault();if(sending)return;sending=true;$("submit-job").disabled=true;error("");
     try{

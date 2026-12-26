@@ -73,6 +73,45 @@
     block.append(node("p","Responses stay in this browser until you download them.","muted"),fields,exportButton);
   }
 
+  function pointMap(block,component){
+    const ns="http://www.w3.org/2000/svg",svg=document.createElementNS(ns,"svg");
+    svg.setAttribute("viewBox","-25 -20 774 406");
+    svg.setAttribute("aria-label",component.title+" coordinate map");
+    svg.setAttribute("role","img");svg.setAttribute("width","100%");
+    function shape(tag,attrs){
+      const el=document.createElementNS(ns,tag);
+      for(const [name,value] of Object.entries(attrs))el.setAttribute(name,value);
+      svg.append(el);return el;
+    }
+    shape("rect",{width:720,height:360,fill:"#0c2740",rx:10});
+    for(let x=60;x<720;x+=60){
+      shape("line",{x1:x,x2:x,y1:0,y2:360,stroke:x===360?"#75a8bc":"#385068"});
+      shape("text",{x,y:380,"text-anchor":"middle",fill:"currentColor"}).textContent=(x/2-180)+"°";
+    }
+    for(let y=60;y<360;y+=60){
+      shape("line",{x1:0,x2:720,y1:y,y2:y,stroke:y===180?"#75a8bc":"#385068"});
+      shape("text",{x:6,y:y-5,fill:"#d6effc"}).textContent=(90-y/2)+"°";
+    }
+    const choices=node("select"),output=node("p"),controls=node("div",undefined,"component-controls");
+    choices.setAttribute("aria-label","Select point on "+component.title);
+    const pins=component.points.map((p,i)=>{
+      const option=node("option",p.label);option.value=String(i);choices.append(option);
+      const dot=shape("circle",{cx:360+2*p.lon,cy:180-2*p.lat,r:7,fill:"#51e5bc",stroke:"#071b2b","stroke-width":2,cursor:"pointer"});
+      const title=document.createElementNS(ns,"title");title.textContent=p.label;dot.append(title);
+      dot.onclick=()=>{choices.value=String(i);highlight();};return dot;
+    });
+    function highlight(){
+      const i=choices.selectedIndex,p=component.points[i];
+      pins.forEach((el,k)=>{el.setAttribute("r",i===k?11:7);el.setAttribute("fill",i===k?"#ffbd51":"#51e5bc");});
+      svg.append(pins[i]);output.textContent=p.label+" · Latitude "+p.lat+"° · Longitude "+p.lon+"°";
+    }
+    choices.onchange=highlight;highlight();
+    const save=node("button","Download GeoJSON");save.type="button";
+    save.onclick=()=>downloadComponent("floki-points.geojson",{type:"FeatureCollection",
+      features:component.points.map(p=>({type:"Feature",properties:{name:p.label},
+        geometry:{type:"Point",coordinates:[p.lon,p.lat]}}))});
+    controls.append(choices,save);block.append(node("p","Longitude and latitude · offline projection","muted"),svg,controls,output);
+  }
   window.renderFlokiComponents = function(container,items){
     container.replaceChildren(...items.map(component=>{
       const block=node("section",undefined,"generated-component");block.append(node("h3",component.title));
@@ -82,6 +121,7 @@
       }else if(component.type==="line")lineChart(block,component);
       else if(component.type==="calculator")calculator(block,component);
       else if(component.type==="form")localForm(block,component);
+      else if(component.type==="map")pointMap(block,component);
       return block;
     }));
   };

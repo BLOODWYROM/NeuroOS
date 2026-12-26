@@ -1,5 +1,9 @@
 # NeuroOS autonomous operating system — audit and roadmap
 
+For current capabilities and remaining deployment work see the
+[Floki release matrix](floki-status.md). This audit preserves the original
+implementation baseline.
+
 Audit baseline: `BLOODWYROM/NeuroOS`, main commit
 `a18cfbaba46e47a76d8e9fe2a7969a448d937fca`. All tracked blobs were retrieved and
 hash-checked. The repository is a local-first Python desktop agent, not a cloud

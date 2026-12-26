@@ -121,9 +121,15 @@ class ReleaseGates(unittest.TestCase):
                     page.locator("#job-search").fill("verifiable search")
                     expect(page.locator("#job-list .job-item")).to_have_count(1)
                     page.locator("#job-list").get_by_text("Make an app").click()
+                    page.get_by_role("button",name="Edit answer").click()
+                    page.locator("#writing-content").fill("Revised draft")
+                    page.locator("#writing-format").select_option("docx")
+                    page.get_by_role("button",name="Save as new file").click()
+                    expect(page.locator("#work-artifacts")).to_contain_text("writing-")
+                    expect(page.locator("#job-detail")).to_contain_text("Verifiable search term")
                     page.get_by_role("button",name="Continue conversation").click()
                     page.locator("#continue-source").check()
-                    page.locator("#reuse-files input").check()
+                    page.locator("#reuse-files").get_by_label("notes.txt").check()
                     page.locator("#objective").fill("Add tests")
                     page.locator("#submit-job").click()
                     expect(page.locator("#job-detail")).to_contain_text("Add tests")
@@ -133,7 +139,9 @@ class ReleaseGates(unittest.TestCase):
                     self.assertEqual(Repository(store.repository_dir(child["id"]))._read("main.py"),b"print(42)")
                     from neuroos.dashboards import create_dashboard
                     result=create_dashboard(Workspace(store.artifact_dir(child["id"])),{
-                        "name":"interactive.html","title":"Offline analysis","components":[CALC,TABLE]})
+                        "name":"interactive.html","title":"Offline analysis","components":[CALC,TABLE,
+                         {"type":"map","title":"Cities","points":[{"label":"Delhi","lat":28.61,"lon":77.21},
+                          {"label":"Mumbai","lat":19.07,"lon":72.87}]}]})
                     store.event(child["id"],"receipt",{"tool":"create_dashboard","ok":True,"result":result})
                     expect(page.locator("#work-artifacts")).to_contain_text("interactive.html")
                     page.locator("#work-artifacts").get_by_role("button",name="Preview").click()
@@ -150,6 +158,12 @@ class ReleaseGates(unittest.TestCase):
                     standalone.get_by_label("Filter Sales").fill("<script>")
                     expect(standalone.locator("tbody tr")).to_have_count(1)
                     expect(standalone.locator("tbody tr")).to_contain_text("<script>not code</script>")
+                    standalone.get_by_label("Select point on Cities").select_option("1")
+                    expect(standalone.get_by_text("Mumbai · Latitude",exact=False)).to_be_visible()
+                    with standalone.expect_download() as points:
+                        standalone.get_by_role("button",name="Download GeoJSON").click()
+                    geo=json.loads(points.value.path().read_text())
+                    self.assertEqual(geo["features"][1]["geometry"]["coordinates"],[72.87,19.07])
                     standalone.close()
                     self.assertEqual(errors,[])
                     browser.close()

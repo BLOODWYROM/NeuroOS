@@ -57,6 +57,19 @@
         <p>Ask a question, calculate a result, or create a document, spreadsheet, presentation or code file.</p>
       </div>
       <div id="job-actions" class="work-actions"></div>
+      <form id="writing-editor" hidden>
+        <label>Document title <input id="writing-title" required maxlength="120"></label>
+        <label>Edited answer <textarea id="writing-content" required maxlength="30000" rows="12"></textarea></label>
+        <div class="work-actions">
+          <select id="writing-format" aria-label="Save writing as">
+            <option value="md">Markdown</option><option value="txt">Plain text</option>
+            <option value="docx">Word document</option><option value="pdf">PDF (ASCII)</option>
+          </select>
+          <button type="submit">Save as new file</button>
+          <button type="button" id="writing-close">Close editor</button>
+        </div>
+        <small>Edits stay separate from the original answer and its source checks.</small>
+      </form>
       <div id="structured-response"></div><section id="source-panel" hidden><h2>Verified sources</h2><div id="source-list"></div></section>
       <form id="work-form">
         <p id="continuation" hidden class="muted"></p>

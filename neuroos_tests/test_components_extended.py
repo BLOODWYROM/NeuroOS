@@ -41,3 +41,11 @@ class ExtendedComponents(unittest.TestCase):
                      {**LINE,"items":[{"label":"January","value":float("inf")},{"label":"February","value":1}]},
                      {**CALC,"inputs":[{**CALC["inputs"][0],"default":1001},CALC["inputs"][1]]}):
             with self.assertRaises(ValueError):validate_components([item])
+
+    def test_map_coordinate_schema(self):
+        point={"label":"Delhi","lat":28.61,"lon":77.21}
+        data={"type":"map","title":"Cities","points":[point]}
+        self.assertEqual(validate_components([data]),[data])
+        for change in [dict(lat=91),dict(lon=-182),dict(lat=True),dict(lon=float("inf")),dict(url="untrusted")]:
+            with self.assertRaises(ValueError):
+                validate_components([{**data,"points":[{**point,**change}]}])

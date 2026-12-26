@@ -470,6 +470,43 @@ class WorkStore:
         with self.connect() as db:
             return [dict(r) for r in db.execute("SELECT name,kind,content,sha256 FROM work_inputs WHERE job_id=? ORDER BY name",(job_id,))]
 
+    def save_writing(self, job_id, title, content, format):
+        """Copy a user-edited answer into a new artifact, retaining the original."""
+        from .work_tools import Workspace
+        from .work_documents import make_document
+        if (not isinstance(title,str) or not 1<=len(title.strip())<=120 or not title.isprintable()
+                or not isinstance(content,str) or not content.strip() or len(content)>30000
+                or format not in ("txt","md","docx","pdf")):
+            raise ValueError("Use a short title, 1–30000 characters and a supported format")
+        job = self.get(job_id, events=False)
+        if job["status"] not in ("answered","delivered","reported_done") or not job["output"]:
+            raise ValueError("A finished answer is required")
+        if format in ("txt","md"):
+            data = content.encode("utf-8")
+        else:
+            sections = []
+            remaining = content
+            while remaining:
+                end = min(6000,len(remaining))
+                if len(remaining)>end:
+                    for separator in ("\n"," "):
+                        cut = remaining.rfind(separator,4000,end)
+                        if cut>=0:
+                            end=cut+1
+                            break
+                sections.append({"heading":"","text":remaining[:end]})
+                remaining=remaining[end:]
+            data = make_document("."+format,title.strip(),sections)
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self.require_execution(db)
+            if not db.execute("SELECT 1 FROM jobs WHERE id=? AND status=?", (job_id,job["status"])).fetchone():
+                raise ValueError("Original answer unavailable")
+            folder = self.artifact_dir(job_id)
+            info = Workspace(folder).create("writing-"+uuid.uuid4().hex[:12]+"."+format,data)
+            self._event(db,job_id,"user_writing",{"message":"Saved edited answer","title":title.strip(),"artifact":info})
+            return info
+
     def revise_artifact(self,job_id,name,expected_sha,content):
         from .work_tools import Workspace,name_check,text_artifact,TEXT_EXTENSIONS
         directory=self.artifact_dir(job_id)

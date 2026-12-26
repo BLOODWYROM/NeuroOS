@@ -326,7 +326,7 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_p
                 if self.headers.get("Content-Type","").split(";")[0]!="application/json":
                     raise ValueError("JSON required")
                 size=int(self.headers.get("Content-Length","0"))
-                if not 2<=size<=(1_100_000 if path=="/api/work/jobs" else 650_000 if path.endswith(("/revise","/revise-office")) else 65_536):
+                if not 2<=size<=(1_100_000 if path=="/api/work/jobs" else 650_000 if path.endswith(("/revise","/revise-office","/writing")) else 65_536):
                     raise ValueError("Request body size invalid")
                 data=json.loads(self.rfile.read(size))
                 if not isinstance(data,dict):raise ValueError("Expected a JSON object")
@@ -405,7 +405,7 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_p
                         else:
                             job = work.create(**data, new_project=new_project, network_allowed=network_allowed,**extras)
                         return self.json_response(job, 201)
-                    match = re.fullmatch(r"/api/work/jobs/([0-9a-f]{32})/(cancel|approve|resume|pause|browser-action|revise|revise-office|delete)", path)
+                    match = re.fullmatch(r"/api/work/jobs/([0-9a-f]{32})/(cancel|approve|resume|pause|browser-action|revise|revise-office|writing|delete)", path)
                     if not match:
                         return self.json_response({"error": "Not found"}, 404)
                     job_id, command = match.groups()
@@ -413,6 +413,8 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_p
                         return self.json_response(work.decide(job_id, data["allowed"], data["approval_id"]))
                     if command == "cancel" and not data:
                         return self.json_response(work.cancel(job_id))
+                    if command=="writing" and set(data)=={"title","content","format"}:
+                        return self.json_response(work.save_writing(job_id,**data),201)
                     if command=="revise" and set(data)=={"name","expected_sha","content"}:return self.json_response(work.revise_artifact(job_id,**data),201)
                     if command=="revise-office" and set(data)=={"name","expected_sha","changes"}:return self.json_response(work.revise_office(job_id,**data),201)
                     if command=="delete" and data=={"confirm":True}:work.delete_job(job_id);return self.json_response({"ok":True})

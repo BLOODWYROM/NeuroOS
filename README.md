@@ -1,8 +1,13 @@
 # NeuroOS — Floki
 
-NeuroOS is a local-first autonomous assistant project. It includes a guarded
-desktop-agent lab and a model-driven work workspace. This release is a bounded
-local foundation with opt-in engineering workspaces, not a production cloud operating system.
+Floki is a local-first assistant with a model-driven workspace and a separate
+desktop lab. The current branch is for private evaluation. See the
+[current capabilities, test coverage and release gates](docs/floki-status.md).
+
+Floki can turn an attached CSV into an interactive offline dashboard, continue
+editing a copied source project, or compare public sources and export a cited
+report. Direct chat streams text. Agent tasks show actions, exact approvals,
+tool results and deliverables.
 
 ## Start the work workspace
 
@@ -46,15 +51,16 @@ tool-verified. File outputs are read back and hashed; office formats are reopene
 This does not certify factual accuracy or visual layout.
 
 The optional documents extra enables PDF, DOCX, PPTX and XLSX. Plain text,
-Markdown, CSV, JSON, HTML and code artifacts work without it; generated code and
-HTML are downloads, never executed. Text previews are rendered as literal text.
+Markdown, CSV, JSON, HTML and code artifacts work without it. Source previews
+use literal text. Interactive dashboards use Floki’s validated components
+and a fixed renderer, both in the preview and in portable HTML exports.
 PDF generation currently requires ASCII text.
 
 ## Engineering workspace and optional sandbox
 
 Start the dashboard with `--repo /absolute/path/to/repository`, then opt in to a
 committed source snapshot in the composer; or select **New source project**.
-The agent can inspect, edit and export a patch or ZIP without altering the
+The agent can inspect, edit and export a patch, ZIP or Git bundle without altering the
 source checkout. A separate operator-configured Docker image enables approved
 offline command execution and optional local HTML screenshots. See
 [Phase 2 setup, security model and limits](docs/sandbox-engineering.md).
