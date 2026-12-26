@@ -1,0 +1,53 @@
+# Floki capability and release matrix
+
+Branch `agentic-os-phase-1`, 26 December 2026. This matrix supersedes the
+phase-specific status in the original [architecture audit](autonomous-roadmap.md).
+**Private evaluation only.** This repository has no access to a closed product's
+internal systems or benchmark results.
+
+| Area | Working path | Remaining limit or acceptance gate |
+|---|---|---|
+| Chat and planning | Local model decisions, streaming chat, optional vision, effort and model selection, parallel reads, step plans tied to receipts, one bounded local recovery attempt | Plans are model-selected. A receipt verifies an operation, not semantic completion. No broad quality or cost benchmark |
+| Delivery | Required format selection or conservative English hints, atomic recording of verification and final output, rechecked hashes, exact approvals | Format detection is heuristic. Verify claims, accessibility and document layout independently |
+| Projects and context | Scoped conversation excerpts, original and recent turns, keyword retrieval for old turns, opt-in memory and embeddings, search across up to 500 jobs, explicit local file and source copies | No cross-host synchronization or automatic knowledge graph. Omitted context may matter |
+| Research | Public HTTPS, PDF reading, optional search, isolated browser and manual controls, two-host comparisons with checked quotes and a downloadable report | Two hosts can share a publisher. Source assessments are model judgments. Brave needs credentials. Multi-site quality needs evaluation |
+| Browser and terminal | Docker command snapshots, public Chromium DOM and screenshot interaction, pause and resume, bounded downloads | Public browsing remains separate from sign-in. No arbitrary site uploads or purchase flow |
+| [Personal browser](private-browser.md) | Local, per-site Chromium profiles, user sign-in, editable selection review, opt-in job attachment and profile deletion | Single-site local evaluation. No agent-driven account control, shared cookies or hosted profile storage. Real provider compatibility unverified |
+| [Isolated computer](computer.md) | Per-job Linux GUI, live frames, full-screen takeover, mouse and keyboard, editor, terminal, calculator, file transfer, approved text export and local vision actions | Offline 15-minute guest, sampled frames, printable ASCII input, 500 KB transfers. Docker shares the kernel by default. Optional per-job QEMU VM with separate kernel. KVM and Kata require validation on the target host |
+| Data and artifacts | Editable answers saved as Word, PDF, Markdown or text, immutable Office revisions, spreadsheets and slides, ZIP, PNG charts, CSV statistics and portable dashboards | ASCII PDF, limited binary editing, no arbitrary live application hosting or general-purpose image synthesis |
+| Interactive UI | Filterable tables, forms, calculators, charts, selectable projected coordinates, GeoJSON export and an offline HTML renderer | Maps plot supplied coordinates without basemap tiles, routes or geocoding. Form data stays in the browser |
+| Coding | Snapshot inspection, targeted edits, isolated test execution, patch and ZIP export, independent branch and commit in an approved Git bundle | No upstream history in bundles. Remote Git writes, PR publication, dependency egress and deployment require further integration |
+| Assistants and skills | Interval, daily, weekday and weekly jobs, time zones, webhook triggers, in-app notifications, reviewed JSON skill portability | Worker must run. No push service or third-party package installation |
+| Providers | Vault, OAuth, scoped reads and selected consented writes, allowlisted MCP tools, optional remote models | Contract tests only for third-party OAuth, MCP and paid models. No real provider accounts, subscriptions or billing acceptance |
+| Infrastructure | Local and private TLS modes, separate account workers, quotas, backup and restore, system service and three cloud template validations | No provisioned fleet, distributed leases, live volume encryption guarantee or failover certification |
+
+## Verification
+
+The local suite discovers 180 tests. Twelve integration cases require a
+different runtime on this editing host, including a Unix socket and real
+graphical desktops. Check the **push** workflow for the
+commit being evaluated. The pull-request workflow omits live inference.
+The push workflow runs tests on Python 3.10, 3.11 and 3.12 and separately runs
+Chromium UI, Docker terminal, Docker browser, public HTTPS/citation, Ollama,
+X11 desktop takeover, private test-site login persistence, VM boot and file isolation, TLS account separation and deployment schema checks.
+The push workflow also tests one approved application launch with local
+vision. Check each workflow result before relying on that model. The real model scenario tests approval, a reopened
+queue and numeric group totals from a CSV. It does not measure broad agent
+intelligence. No macOS host control, third-party provider accounts or public
+deployments were exercised.
+
+## Release sequence
+
+1. Expand task-level evaluations across representative models, languages and
+   larger files. Measure correct deliveries, blockers, runtime and spend.
+2. Complete provider registration, consent, revocation and scoped account
+   tests in isolated test tenants. Require readback before approving writes.
+3. Validate the image, encrypted storage, network boundaries, TLS, monitoring,
+   quota controls, backups and restore drills on each authorized staging host.
+4. Build distributed job ownership, failure recovery and per-session compute
+   isolation before a multi-host service. Review the resulting deployment and
+   measure sustained workload behavior before public availability.
+
+See [testing](hands-on-testing.md), [research](live-research.md),
+[engineering](sandbox-engineering.md), [operations](operations.md) and
+[deployments](deployment.md). The review above is scoped to code and tests.

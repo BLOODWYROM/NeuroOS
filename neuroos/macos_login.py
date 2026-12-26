@@ -1,0 +1,256 @@
+"""Per-user login service for the local Floki checkout. No microphone access."""
+import argparse
+import http.client
+import os
+from pathlib import Path
+import plistlib
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+from threading import Event
+import time
+
+from .doctor import ollama_status
+from .operations import worker_status
+
+LABEL = "com.neuroos.floki.local"
+ROOT = Path(__file__).resolve().parents[1]
+PLIST = Path.home() / "Library" / "LaunchAgents" / (LABEL + ".plist")
+DEFAULT_MODEL = "qwen2.5:3b-instruct"
+MODULE = "neuroos.macos_login"
+
+
+def definition(root, python, ollama, model):
+    return {
+        "Label": LABEL,
+        "ProgramArguments": [str(python), "-m", MODULE, "run", "--ollama", str(ollama),
+                             "--model", model],
+        "WorkingDirectory": str(root),
+        "EnvironmentVariables": {
+            "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+            "PYTHONUNBUFFERED": "1",
+        },
+        "RunAtLoad": True,
+        "KeepAlive": True,
+        "ThrottleInterval": 15,
+        "ExitTimeOut": 30,
+        "Umask": 0o077,
+        "StandardErrorPath": str(root / "memory" / "login.log"),
+    }
+
+
+def dashboard_state():
+    conn = http.client.HTTPConnection("127.0.0.1", 8765, timeout=2)
+    try:
+        conn.request("GET", "/")
+        response = conn.getresponse()
+        if response.status == 200 and b"<title>Floki " in response.read(1024):
+            return "online"
+    except ConnectionRefusedError:
+        return "offline"
+    except (OSError, http.client.HTTPException):
+        pass
+    finally:
+        conn.close()
+    return "port 8765 busy"
+
+
+def health(model):
+    local = ollama_status()
+    worker = worker_status(ROOT / "memory/work")
+    state = worker["state"]
+    if state == "online" and model not in worker["capabilities"].get("models", []):
+        state = "different model"
+    return {
+        "dashboard": dashboard_state(),
+        "worker": state,
+        "Ollama": ("offline" if not local["available"] else
+                   "online" if model in local["installed_models"] else f"missing {model}"),
+    }
+
+
+def commands(python, ollama, model):
+    return {
+        "dashboard": [python, "-m", "neuroos", "dashboard", "--no-browser"],
+        "Ollama": [ollama, "serve"],
+        "worker": [python, "-m", "neuroos", "worker", "--model", model,
+                   "--research", "--concurrency", "2"],
+    }
+
+
+def needed(states):
+    # A manually started instance can remain in use until its terminal closes.
+    if states["dashboard"] == "offline":
+        yield "dashboard"
+    if states["Ollama"] == "offline":
+        yield "Ollama"
+    elif states["Ollama"] == "online" and states["worker"] == "offline":
+        yield "worker"
+
+
+def supervise(ollama, model):
+    stop = Event()
+    signal.signal(signal.SIGTERM, lambda *_: stop.set())
+    signal.signal(signal.SIGINT, lambda *_: stop.set())
+    children = {}
+    args = commands(sys.executable, ollama, model)
+    retry = {}
+    try:
+        while not stop.is_set():
+            for name, proc in list(children.items()):
+                if proc.poll() is not None:
+                    print(f"{name} exited ({proc.returncode})", file=sys.stderr)
+                    del children[name]
+                    retry[name] = time.monotonic() + 15
+            for name in needed(health(model)):
+                if stop.is_set() or name in children or time.monotonic() < retry.get(name, 0):
+                    continue
+                env = os.environ.copy()
+                if name == "Ollama":
+                    env.update(OLLAMA_HOST="127.0.0.1:11434", OLLAMA_NO_CLOUD="1")
+                try:
+                    children[name] = subprocess.Popen(
+                        args[name], cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL if name == "Ollama" else None)
+                except OSError as exc:
+                    print(f"Cannot start {name}: {exc}", file=sys.stderr)
+                    retry[name] = time.monotonic() + 60
+            stop.wait(5)
+    finally:
+        # Never send signals to a separately managed model server or manual worker.
+        for name in ("worker", "dashboard", "Ollama"):
+            proc = children.get(name)
+            if proc is not None and proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=6)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+
+
+def current(path):
+    if path.is_symlink():
+        raise ValueError(f"Refusing symlink at {path}")
+    if not path.exists():
+        return None
+    data = plistlib.loads(path.read_bytes())
+    args = data.get("ProgramArguments", [])
+    if (data.get("Label") != LABEL or data.get("WorkingDirectory") != str(ROOT)
+            or args[1:4] != ["-m", MODULE, "run"] or len(args) != 8):
+        raise ValueError(f"Another installation owns {path}. Remove it from its checkout first.")
+    return data
+
+
+def save(path, config):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as temp:
+        try:
+            plistlib.dump(config, temp)
+            temp.close()
+            os.replace(temp.name, path)
+        finally:
+            Path(temp.name).unlink(missing_ok=True)
+
+
+def launchctl(*args, check=True):
+    result = subprocess.run(["/bin/launchctl", *args], capture_output=True, text=True, timeout=40)
+    if check and result.returncode:
+        raise RuntimeError(f"launchctl {args[0]} failed. {result.stderr.strip()}")
+    return result.returncode == 0
+
+
+def configure(config):
+    previous = current(PLIST)
+    domain = f"gui/{os.getuid()}"
+    service = f"{domain}/{LABEL}"
+    loaded = launchctl("print", service, check=False)
+    if loaded and not previous:
+        raise RuntimeError(f"An unmanaged service already uses {LABEL}")
+    if loaded and previous == config:
+        return
+    if loaded:
+        launchctl("bootout", service)
+    if config is None:
+        PLIST.unlink(missing_ok=True)
+        return
+    try:
+        save(PLIST, config)
+        launchctl("bootstrap", domain, str(PLIST))
+    except (OSError, RuntimeError, subprocess.SubprocessError):
+        if previous:
+            save(PLIST, previous)
+            if loaded:
+                launchctl("bootstrap", domain, str(PLIST))
+        else:
+            PLIST.unlink(missing_ok=True)
+        raise
+
+
+def report(model, timeout):
+    deadline = time.monotonic() + timeout
+    while True:
+        states = health(model)
+        ready = all(state == "online" for state in states.values())
+        if ready or time.monotonic() >= deadline:
+            print(", ".join(f"{k} {v}" for k, v in states.items()))
+            return ready
+        time.sleep(1)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("install", "status", "uninstall", "run"))
+    parser.add_argument("--model", default=DEFAULT_MODEL)
+    parser.add_argument("--ollama", type=Path)
+    args = parser.parse_args()
+    if sys.platform != "darwin" or os.getuid() == 0:
+        parser.error("Run as your regular macOS login user, without sudo.")
+    if args.action == "run":
+        if not args.ollama or not args.ollama.is_absolute():
+            parser.error("Missing absolute Ollama path")
+        supervise(str(args.ollama), args.model)
+        return 0
+    if args.action == "uninstall":
+        configure(None)
+        print("Floki login startup removed. Your workspace and shortcuts are unchanged.")
+        return 0
+    if args.action == "status":
+        config = current(PLIST)
+        if not config:
+            print("Floki login startup is not installed.")
+            return 1
+        loaded = launchctl("print", f"gui/{os.getuid()}/{LABEL}", check=False)
+        print("Login service loaded." if loaded else "Login service is not loaded.")
+        return 0 if report(config["ProgramArguments"][-1], 0) and loaded else 1
+
+    if sys.prefix == sys.base_prefix or not (ROOT / "pyproject.toml").is_file():
+        parser.error("Use .venv/bin/python from the Floki checkout.")
+    ollama = args.ollama or Path(shutil.which("ollama") or "/Applications/Ollama.app/Contents/Resources/ollama")
+    if not ollama.is_absolute() or not ollama.is_file() or not os.access(ollama, os.X_OK):
+        parser.error("Install Ollama or specify --ollama /absolute/path/to/ollama")
+    from .planners import LocalModelPlanner
+    LocalModelPlanner(args.model)
+    states = health(args.model)
+    if states["dashboard"].startswith("port") or states["worker"] == "different model":
+        parser.error(f"Check your running services first. {states}")
+    if states["Ollama"].startswith("missing"):
+        parser.error(f"Ollama needs {args.model}. Choose an installed model with --model.")
+    (ROOT / "memory").mkdir(mode=0o700, exist_ok=True)
+    configure(definition(ROOT, sys.executable, ollama, args.model))
+    print("Floki login startup installed. Checking services…", flush=True)
+    if report(args.model, 45):
+        print("Ready at http://127.0.0.1:8765")
+        return 0
+    print("Startup installed but not ready. Check memory/login.log and Ollama's installed models.")
+    return 1
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError, plistlib.InvalidFileException) as exc:
+        sys.exit(f"Floki login: {exc}")

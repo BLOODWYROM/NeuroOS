@@ -18,8 +18,256 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-      - run: python -m pip install -r requirements.txt
+      - run: python -m pip install '.[documents]'
       - run: python -m compileall -q neuroos
       - run: python -m unittest discover -s neuroos_tests -v
       - run: |
           python -m neuroos run "Calculate 12 * 8 + 5" --memory :memory:
+
+  oci-integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install '.[documents]'
+      - name: Run the real isolated container integration test
+        run: |
+          docker pull python:3.12-slim
+          export NEUROOS_TEST_SANDBOX_IMAGE="$(docker image inspect --format '{{index .RepoDigests 0}}' python:3.12-slim)"
+          python -m unittest neuroos_tests.test_repository.SandboxTests.test_real_oci_execution -v
+
+  private-browser:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install '.[documents,browser]'
+      - run: python -m playwright install --with-deps chromium
+      - name: Verify native profile persistence, review and revocation
+        run: NEUROOS_TEST_PRIVATE_UI=1 xvfb-run -a python -m unittest neuroos_tests.test_private_browser -v
+
+  dedicated-vm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install '.[documents,browser]'
+      - run: python -m playwright install --with-deps chromium
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-x86
+      - name: Boot two independent Linux desktops and verify cleanup
+        run: |
+          docker build --output "type=local,dest=$RUNNER_TEMP/floki-vm" -f deployment/Dockerfile.vm .
+          export NEUROOS_TEST_VM_BUNDLE="$RUNNER_TEMP/floki-vm"
+          python -m unittest neuroos_tests.test_virtual_machine -v
+          pin="$(sha256sum "$NEUROOS_TEST_VM_BUNDLE/SHA256SUMS" | cut -d' ' -f1)"
+          python -m neuroos vm-check --computer-runtime qemu-tcg --vm-bundle "$NEUROOS_TEST_VM_BUNDLE" --computer-image "sha256:$pin"
+      - name: Exercise KVM on compatible hosted runners
+        run: |
+          if test -c /dev/kvm; then
+            # On ephemeral Actions runners the device can be recreated
+            # between boots. Scope access to the runner group for this step.
+            rule="$(sudo mktemp /etc/udev/rules.d/99-floki-XXXXXXXX.rules)"
+            refresh_kvm() {
+              sudo udevadm control --reload-rules
+              sudo udevadm trigger --name-match=kvm
+              sudo udevadm settle
+            }
+            trap 'sudo rm -f "$rule"; refresh_kvm' EXIT
+            printf 'KERNEL=="kvm", GROUP="%s", MODE="0660"\n' "$(id -g)" | sudo tee "$rule"
+            refresh_kvm
+            test -r /dev/kvm && test -w /dev/kvm
+            export NEUROOS_TEST_VM_BUNDLE="$RUNNER_TEMP/floki-vm"
+            export NEUROOS_TEST_VM_RUNTIME=qemu-kvm
+            python -m unittest neuroos_tests.test_virtual_machine.LiveVMTests -v
+            NEUROOS_TEST_COMPUTER_UI=1 python -m unittest neuroos_tests.test_computer.DesktopDashboardTests -v
+          else
+            echo "::notice::KVM unavailable on this runner. Hardware validation remains open."
+          fi
+
+  isolated-computer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install '.[documents]'
+      - run: python -m pip install playwright==1.66.0
+      - run: python -m playwright install --with-deps chromium
+      - name: Build offline graphical computer
+        run: |
+          docker build --provenance=false -t floki-computer - < deployment/Dockerfile.computer
+          image="$(docker image inspect --format '{{.Id}}' floki-computer)"
+          docker image inspect "$image" >/dev/null
+          echo "NEUROOS_TEST_COMPUTER_IMAGE=$image" >> "$GITHUB_ENV"
+      - name: Exercise live graphical input and session isolation
+        run: NEUROOS_TEST_COMPUTER_UI=1 python -m unittest neuroos_tests.test_computer -v
+
+      - name: Live local vision, exact approval and verified desktop result
+        if: github.event_name == 'push'
+        run: |
+          docker run -d --name floki-vision -p 127.0.0.1:11434:11434 -e OLLAMA_NO_CLOUD=1 -e OLLAMA_NUM_PARALLEL=1 ollama/ollama:0.40.26
+          trap 'docker rm -f floki-vision' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:11434/api/tags && break; sleep 1; done
+          docker exec floki-vision ollama pull gemma3:4b
+          NEUROOS_TEST_DESKTOP_VISION=gemma3:4b python -m unittest neuroos_tests.test_computer.LiveVisionTests -v
+
+  browser-ui:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install '.[documents]' playwright==1.66.0
+      - run: python -m playwright install --with-deps chromium
+      - name: Real browser dashboard test
+        run: NEUROOS_TEST_UI=1 python -m unittest neuroos_tests.test_release_gates.ReleaseGates.test_browser_ui -v
+
+  browser-oci:
+    # Ubuntu 22.04 supports unprivileged user namespaces for the Chromium
+    # sandbox; never weaken the runtime container or browser security flags.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install '.[documents]'
+      - name: Build pinned browser integration fixture
+        run: |
+          docker build -f deployment/Dockerfile.browser-test -t floki-browser-test .
+          ref="$(docker image inspect --format '{{.Id}}' floki-browser-test)"
+          if ! docker image inspect "$ref" >/dev/null 2>&1; then
+            # Containerd's image store may need a repository digest instead of a bare ID.
+            docker run -d --name floki-ci-registry -p 127.0.0.1:5000:5000 registry:2
+            for i in $(seq 1 30); do curl -fsS http://127.0.0.1:5000/v2/ && break; sleep 1; done
+            docker tag floki-browser-test localhost:5000/floki-browser-test
+            docker push localhost:5000/floki-browser-test
+            ref="$(docker image inspect --format '{{index .RepoDigests 0}}' localhost:5000/floki-browser-test)"
+          fi
+          echo "NEUROOS_TEST_BROWSER_IMAGE=$ref" >> "$GITHUB_ENV"
+      - name: Real isolated Chromium integration gate
+        run: |
+          curl --retry 5 --retry-max-time 90 --fail --silent --show-error --location https://raw.githubusercontent.com/microsoft/playwright/v1.66.0/utils/docker/seccomp_profile.json --output "$RUNNER_TEMP/playwright-seccomp.json"
+          python deployment/browser-seccomp.py "$RUNNER_TEMP/playwright-seccomp.json" "$RUNNER_TEMP/browser-seccomp.json"
+          export NEUROOS_TEST_BROWSER_SECCOMP="$RUNNER_TEMP/browser-seccomp.json"
+          export NEUROOS_TEST_PUBLIC_WEB=1
+          python -m unittest neuroos_tests.test_release_gates.ReleaseGates.test_browser_oci neuroos_tests.test_release_gates.ReleaseGates.test_public_web_and_citations -v
+
+  live-model:
+    # Actual local open-weight inference on CPU: no paid provider, private
+    # credentials or cloud-hosted model. Only synthetic test objectives.
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install '.[documents]'
+      - name: Provision local Ollama test model
+        run: |
+          docker run -d --name floki-ci-ollama -p 127.0.0.1:11434:11434 -e OLLAMA_NO_CLOUD=1 -e OLLAMA_NUM_PARALLEL=1 ollama/ollama:0.40.26
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:11434/api/tags && break; sleep 1; done
+          docker exec floki-ci-ollama ollama pull qwen2.5:3b-instruct
+          python -m neuroos doctor --require-model
+      - name: Real model streaming and verified execution
+        run: NEUROOS_TEST_LIVE_OLLAMA_MODEL=qwen2.5:3b-instruct python -m unittest neuroos_tests.test_release_gates.ReleaseGates.test_live_model_acceptance -v
+      - name: Remove local test service
+        if: always()
+        run: docker rm -f floki-ci-ollama || true
+
+  deployment-validate:
+    # Offline schema/unit validation only. No cloud credentials, plan or apply.
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install '.[documents]'
+      - name: Verify portable host service units
+        run: |
+          sh -n deployment/cloud/bootstrap.sh
+          temp="$(mktemp -d)"
+          for f in deployment/systemd/*.service; do
+            sed "s|/opt/floki/venv/bin/neuroos|$(command -v neuroos)|" "$f" > "$temp/$(basename "$f")"
+          done
+          systemd-analyze verify --man=no "$temp/floki-hosted.service" "$temp/floki-worker@.service" "$temp/floki-vm-worker@.service"
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.10.5"
+          terraform_wrapper: false
+      - name: Validate AWS, GCP, Azure provider schemas without provisioning
+        run: |
+          for target in aws gcp azure; do
+            terraform -chdir="deployment/cloud/$target" init -backend=false -input=false -no-color
+            terraform -chdir="deployment/cloud/$target" validate -no-color
+          done
+      - name: Validate private VM host variants without applying
+        run: |
+          for target in aws gcp azure; do
+            folder="$RUNNER_TEMP/vm-$target"
+            python deployment/cloud/prepare_vm_host.py "$target" "$folder"
+            terraform -chdir="$folder/$target" init -backend=false -input=false -no-color
+            terraform -chdir="$folder/$target" validate -no-color
+          done
+
+  macos-login:
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Prepare local model on the disposable Mac
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          OLLAMA_NO_CLOUD: "1"
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install -e '.[documents]'
+          brew install ollama
+          ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" || true' EXIT
+          for i in {1..30}; do
+            curl -fsS http://127.0.0.1:11434/api/tags && break
+            sleep 1
+          done
+          ollama pull smollm2:135m
+          kill "$server"
+          wait "$server" || true
+          trap - EXIT
+      - name: Test login startup, repeat install and removal with launchd
+        run: |
+          floki_login() { .venv/bin/python -m neuroos.macos_login "$@"; }
+          trap 'cat memory/login.log || true; floki_login uninstall' EXIT
+          floki_login install --model smollm2:135m
+          plutil -lint "$HOME/Library/LaunchAgents/com.neuroos.floki.local.plist"
+          floki_login install --model smollm2:135m
+          floki_login status
+          curl -fsS http://127.0.0.1:8765/ | grep '<title>Floki '
+          floki_login uninstall
+          trap - EXIT
+          test ! -e "$HOME/Library/LaunchAgents/com.neuroos.floki.local.plist"
+          for i in {1..30}; do
+            if .venv/bin/python -c 'from neuroos.macos_login import health; assert set(health("smollm2:135m").values()) == {"offline"}'; then
+              exit 0
+            fi
+            sleep 1
+          done
+          exit 1

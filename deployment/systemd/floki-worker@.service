@@ -1,0 +1,30 @@
+[Unit]
+Description=Floki tenant worker (%i)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=floki
+Group=floki
+UMask=0077
+WorkingDirectory=/srv/floki/tenants/%i/work
+EnvironmentFile=/etc/floki/workers/%i.env
+ExecStart=/opt/floki/venv/bin/neuroos worker --work-dir /srv/floki/tenants/%i/work --model ${FLOKI_MODEL} --port ${FLOKI_OLLAMA_PORT} --concurrency ${FLOKI_CONCURRENCY} --research --sandbox-image ${FLOKI_CODE_IMAGE} --live-browser-image ${FLOKI_BROWSER_IMAGE} --browser-seccomp /etc/floki/browser-seccomp.json --docker-socket ${FLOKI_DOCKER_SOCKET} $FLOKI_COMPUTER_OPTIONS
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=180s
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ReadWritePaths=/srv/floki/tenants/%i/work /srv/floki
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LimitNOFILE=4096
+TasksMax=256
+
+[Install]
+WantedBy=multi-user.target

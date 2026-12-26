@@ -1,0 +1,4 @@
+# Integration-test image only; production browser images need a trusted build,
+# patching, vulnerability review and an independently reviewed isolation policy.
+FROM mcr.microsoft.com/playwright/python:v1.66.0-noble
+RUN python -m pip install --no-cache-dir playwright==1.66.0

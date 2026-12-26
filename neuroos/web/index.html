@@ -4,16 +4,176 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="neuroos-token" content="__SESSION_TOKEN__">
-  <title>NeuroOS · Agent Control Center</title>
+  <title>Floki · NeuroOS</title>
   <link rel="stylesheet" href="/style.css">
   <script src="/app.js" defer></script>
+  <link rel="stylesheet" href="/work.css">
+  <script src="/components.js" defer></script>
+  <script src="/computer.js" defer></script>
+  <script src="/work.js" defer></script>
+  <script src="/personal.js" defer></script>
+  <script src="/experience.js" defer></script>
 </head>
 <body>
 <header class="topbar">
-  <div class="brand"><div class="logo" aria-hidden="true"><span></span><span></span><span></span></div><div><strong>Neuro<span>OS</span></strong><small>Agent control center</small></div></div>
-  <div class="head-right"><span class="pill"><i></i> Local sandbox</span><span class="version">v1.0</span></div>
+  <div class="brand"><div class="logo" aria-hidden="true"><span></span><span></span><span></span></div><div><strong>Flo<span>ki</span></strong><small>NeuroOS</small></div></div>
+  <nav class="workspace-nav" aria-label="Workspace"><button id="work-tab" aria-pressed="true">Work</button><button id="lab-tab" aria-pressed="false">Desktop lab</button></nav><div class="head-right"><span id="runtime-badge" class="pill" hidden></span><button id="theme-toggle" type="button">Theme</button><span class="version">v1.0</span></div>
 </header>
-<main>
+<main id="work-view">
+  <section class="work-layout">
+    <aside class="card job-sidebar">
+      <div class="card-heading"><h2>Objectives</h2><button id="new-job">New</button></div>
+      <label>Project filter <select id="project-filter"><option value="">All objectives</option></select></label><label for="job-search">Search history</label><input id="job-search" type="search" maxlength="200" placeholder="Search goals and answers">
+      <select id="history-filter" aria-label="Filter history">
+        <option value="">Recent</option><option value="all">All history</option>
+        <option value="active">Active tasks</option><option value="awaiting_approval">Awaiting approval</option>
+        <option value="paused">Paused or interrupted</option><option value="problems">Failed or blocked</option>
+      </select>
+      <div id="job-list" class="job-list"></div>
+      <details id="notifications-panel"><summary id="notifications-title">Notifications</summary><div id="notification-records"></div></details>
+      <details id="connector-panel" hidden><summary>Connected apps</summary><div id="connector-records"></div><p id="connector-error" role="alert"></p></details>
+      <details id="personal-panel"><summary>Assistants, memory, skills &amp; schedules</summary>
+      <p class="muted">Stored only on this host. Memory and connectors require opt-in per objective.</p>
+      <div id="personal-error" role="alert"></div>
+      <form id="project-form"><h3>Projects</h3><input id="project-name" required maxlength="80" placeholder="Project name"><button type="submit">Create project</button></form><div id="project-records"></div><form id="agent-form"><h3>Assistants</h3><input id="agent-name" placeholder="Assistant name" required maxlength="80"><textarea id="agent-instructions" placeholder="Custom instructions" required maxlength="3000"></textarea><button type="submit">Save assistant</button><button type="button" id="agent-clear">Clear</button></form><div id="agent-records"></div>
+      <form id="memory-form"><h3>Memory</h3><label>Scope <select id="memory-scope"><option value="global">Global</option></select></label><textarea id="memory-content" placeholder="Fact or preference" required maxlength="1500"></textarea><button type="submit">Save memory</button><button type="button" id="memory-clear">Clear</button></form><div id="memory-records"></div>
+      <form id="skill-form"><h3>Reusable skills</h3>
+        <label>Import skill for review <input id="skill-import" type="file" accept=".json"></label>
+        <small id="skill-review" hidden>Review these instructions before saving. Imported skills cannot grant permissions.</small><input id="skill-name" placeholder="Skill name" required maxlength="80"><textarea id="skill-instructions" placeholder="Workflow instructions" required maxlength="3000"></textarea><button type="submit">Save skill</button><button type="button" id="skill-clear">Clear</button></form><div id="skill-records"></div><form id="schedule-form"><h3>Scheduled objectives</h3><label>Assistant <select id="schedule-agent" required></select></label><textarea id="schedule-goal" placeholder="Recurring objective" required maxlength="6000"></textarea><label>Repeat <select id="schedule-mode"><option value="interval">At intervals</option><option value="daily">Every day</option><option value="weekdays">Weekdays</option><option value="weekly">Weekly</option></select></label>
+        <div id="schedule-clock" hidden>
+          <label>Time <input type="time" id="schedule-time" value="09:00"></label>
+          <label>Time zone <input id="schedule-zone" maxlength="80"></label>
+          <select id="schedule-day" aria-label="Day of week" hidden>
+            <option>Monday</option><option>Tuesday</option><option>Wednesday</option><option>Thursday</option><option>Friday</option><option>Saturday</option><option>Sunday</option>
+          </select>
+        </div>
+        <label id="interval-field">Interval (minutes) <input id="schedule-min" type="number" min="15" max="10080" value="60" required></label><label><input type="checkbox" id="schedule-web"> Public research</label><label><input type="checkbox" id="schedule-deep"> Compare public sources</label>
+        <label><input type="checkbox" id="schedule-memory"> Saved memory</label><button type="submit">Create schedule</button></form><div id="schedule-records"></div><div id="trigger-panel" hidden><form id="trigger-form"><h3>Webhook triggers</h3><label>Assistant <select id="trigger-agent" required></select></label><textarea id="trigger-goal" maxlength="6000" required placeholder="Objective on a received event"></textarea><label><input id="trigger-web" type="checkbox"> Public web</label><button type="submit">Create trigger</button></form><pre id="trigger-secret" hidden></pre><div id="trigger-records"></div></div>
+      </details>
+    </aside>
+    <section class="card work-main">
+      <header class="card-heading"><div><h1>Floki workspace</h1><p id="worker-status" role="status">Checking work service…</p></div></header>
+      <div id="job-detail" aria-live="polite">
+        <h2>What would you like to accomplish?</h2>
+        <p>Ask a question, calculate a result, or create a document, spreadsheet, presentation or code file.</p>
+      </div>
+      <div id="job-actions" class="work-actions"></div>
+      <section id="computer-panel" aria-label="Linux desktop" hidden>
+        <div class="desk-row"><strong>Floki computer</strong><span id="computer-info"></span>
+          <button id="computer-expand" hidden>Full screen</button>
+          <button id="computer-take" class="primary" hidden>Take control</button>
+        </div>
+        <p id="computer-status" role="status"></p>
+        <img id="computer-screen" hidden draggable="false" alt="Current isolated Linux desktop" tabindex="0">
+        <div id="computer-input" hidden>
+          <div class="desk-row">
+            <button data-launch="terminal">Terminal</button><button data-launch="editor">Editor</button>
+            <button data-launch="calculator">Calculator</button>
+            <button data-key="Tab">Tab</button><button data-key="Escape">Esc</button><button data-key="ctrl+c">Ctrl+C</button>
+          </div>
+          <div class="desk-row">
+            <input id="computer-text" aria-label="Text to type" autocomplete="off" maxlength="500" placeholder="Type printable text in the active window">
+            <button id="computer-send">Type text</button><button data-key="Return">Enter</button>
+          </div>
+          <details><summary>Transfer files · /workspace · 500 KB each</summary>
+            <div class="desk-row"><input id="computer-file" aria-label="Local file" type="file"><button id="computer-upload">Upload copy</button></div>
+            <div class="desk-row"><input id="computer-name" aria-label="Guest filename" placeholder="Filename in /workspace"><button id="computer-download">Download</button></div>
+          </details>
+        </div>
+        <small>Offline guest · 15 minutes. Save files before ending. Keep secrets off screen. Floki saves screenshots when it has control.</small>
+      </section>
+      <form id="writing-editor" hidden>
+        <label>Document title <input id="writing-title" required maxlength="120"></label>
+        <label>Edited answer <textarea id="writing-content" required maxlength="30000" rows="12"></textarea></label>
+        <div class="work-actions">
+          <select id="writing-format" aria-label="Save writing as">
+            <option value="md">Markdown</option><option value="txt">Plain text</option>
+            <option value="docx">Word document</option><option value="pdf">PDF (ASCII)</option>
+          </select>
+          <button type="submit">Save as new file</button>
+          <button type="button" id="writing-close">Close editor</button>
+        </div>
+        <small>Edits stay separate from the original answer and its source checks.</small>
+      </form>
+      <div id="structured-response"></div><section id="source-panel" hidden><h2>Verified sources</h2><div id="source-list"></div></section>
+      <details id="private-panel" hidden>
+        <summary>Signed-in browsing · local profiles</summary>
+        <p class="muted">Sign in directly in the separate browser window. Select ordinary page text and review it here. Only the excerpt you include will be saved with your local objective.</p>
+        <label>Site <select id="private-origin"></select></label>
+        <div class="work-actions">
+          <button id="private-open">Open browser</button><button id="private-review">Review selection</button>
+          <button id="private-close">Close window</button><button id="private-forget">Forget profile</button>
+        </div>
+        <p id="private-status" role="status"></p>
+        <div id="private-preview" hidden>
+          <label for="private-text">Review and remove anything sensitive</label>
+          <textarea id="private-text" maxlength="6000" rows="5" autocomplete="off" spellcheck="false"></textarea>
+          <label><input type="checkbox" id="private-include"> Include the reviewed text in my next local objective</label>
+          <button id="private-clear">Discard excerpt</button>
+        </div>
+      </details>
+      <form id="work-form">
+        <p id="private-attached" hidden>Reviewed excerpt included · local-only</p>
+        <p id="continuation" hidden class="muted"></p>
+        <fieldset id="reuse-options" hidden>
+          <legend>Continue offline with selected files</legend>
+          <label id="continue-source-label"><input id="continue-source" type="checkbox"> Copy previous source workspace</label>
+          <div id="reuse-files"></div>
+        </fieldset><label for="objective">Your objective</label><div id="speech-controls"><button id="dictate" type="button" hidden>Dictate</button><span id="speech-status" role="status"></span></div>
+        <textarea id="objective" maxlength="6000" rows="4" required placeholder="Create a project roadmap as a Word document…"></textarea>
+        <div class="composer-options">
+          <label>Model <select id="model-select"><option value="">Automatic (configured)</option></select></label><label id="external-option" hidden><input type="checkbox" id="external-allowed"> Send objective and public context to selected cloud model (API charges may apply)</label>
+          <label>Reasoning budget <select id="effort"><option value="auto" selected>Automatic budget</option><option value="instant">Instant</option><option value="medium">Medium</option><option value="high">High</option><option value="extra_high">Extra high</option></select></label>
+        </div>
+        <div class="composer-options">
+          <label><input type="checkbox" id="allow-network"> Allow public web research</label>
+          <label><input type="checkbox" id="deep-research"> Deep research · compare at least two public sites</label>
+          <label id="computer-option" hidden>Computer <select id="computer-mode">
+            <option value="">Off</option><option value="manual">I’ll control it</option>
+            <option id="computer-agent" value="agent" disabled>Floki with approvals</option>
+          </select></label>
+          <label><input type="checkbox" id="new-project"> New source project</label>
+        </div>
+        <details id="work-settings">
+          <summary>Files, projects and tool permissions</summary>
+          <div class="settings-grid">
+            <label>Attachments (local-only, PNG/JPEG, PDF, Office or UTF-8 text, 750 KB total) <input id="attachments" type="file" multiple accept=".pdf,.docx,.xlsx,.pptx,.png,.jpg,.jpeg,.txt,.md,.csv,.json,.py,.js,.ts,.html,.css,.yaml,.yml,.sql,.xml"></label>
+            <label>Project <select id="project-select"><option value="">None</option></select></label><label>Assistant <select id="agent-select"><option value="">Floki</option></select></label>
+            <label>Skill <select id="skill-select"><option value="">None</option></select></label>
+            <label><input type="checkbox" id="allow-memory"> Use saved memory</label>
+            <label id="mcp-option" hidden><input type="checkbox" id="allow-mcp"> Allow configured MCP tools (each call requires approval)</label><label id="connected-option" hidden>Connected app <select id="connected-select"><option value="">None</option></select></label><label id="connected-write-option" hidden><input type="checkbox" id="connected-write"> Allow approved drafts, personal events or Drive artifact uploads</label>
+            <label><input type="checkbox" id="allow-connector"> Allow configured GitHub read access</label>
+            <label><input type="checkbox" id="approve-writes"> Approve each file write</label>
+            <label id="repo-option" hidden><input type="checkbox" id="include-repo"> Snapshot authorized repository <span id="repo-name"></span></label>
+            <label><input type="checkbox" id="direct-chat"> Stream direct chat (no tools)</label>
+            <label>Required output <select id="output-check">
+              <option value="auto">Detect format</option><option value="none">No format check</option>
+              <option value="pdf">PDF</option><option value="docx">Word</option>
+              <option value="pptx">PowerPoint</option><option value="xlsx">Excel</option>
+              <option value="dashboard">Interactive dashboard</option><option value="png">PNG chart</option>
+              <option value="csv">CSV</option><option value="zip">Source ZIP</option>
+              <option value="patch">Git patch</option><option value="bundle">Git bundle</option>
+            </select></label>
+          </div>
+          <p class="muted">Floki saves work history on this host. Public web access and file import require your permission. Terminal commands require separate approval in the isolated sandbox.</p>
+        </details>
+        <div class="composer-footer"><small id="option-summary" class="muted"></small>
+          <button class="primary" id="submit-job" type="submit">Run objective</button>
+        </div>
+        <p id="work-error" class="error" role="alert" hidden></p>
+      </form>
+    </section>
+    <aside class="card work-inspector">
+      <div class="card-heading"><h2>Artifacts</h2></div>
+      <div id="browser-control" hidden></div><div id="browser-preview" hidden><h3>Browser observation</h3><p id="browser-url" class="muted"></p><img id="browser-image" alt="Latest captured browser screen"></div>
+      <div id="work-artifacts"><p class="muted">Created files appear here.</p></div>
+      <div id="file-preview" hidden><h3>Artifact preview</h3><pre id="file-text"></pre><img id="file-image" hidden alt="Rendered repository HTML screenshot"><div id="artifact-editor"></div></div>
+      <div class="card-heading activity-heading"><h2>Activity</h2></div><p id="usage-summary" class="muted"></p>
+      <div id="work-events"><p class="muted">No active objective.</p></div>
+    </aside>
+  </section>
+</main>
+<main id="lab-view" hidden>
   <section class="intro">
     <div><p class="eyebrow">AUTONOMOUS DESKTOP AGENT</p><h1>From intent to action.</h1><p>Watch the agent observe, plan, execute, and verify a goal in a safe virtual workspace.</p></div>
     <div class="status" id="status" role="status" aria-live="polite">Idle</div>
