@@ -177,7 +177,7 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(model.decide.call_count,3)
 
 
-@unittest.skipUnless(os.getenv("NEUROOS_TEST_COMPUTER_UI")=="1","Requires Chromium and Docker")
+@unittest.skipUnless(os.getenv("NEUROOS_TEST_COMPUTER_UI")=="1","Requires Chromium and a configured guest runtime")
 class DesktopDashboardTests(unittest.TestCase):
     def test_takeover_through_workspace(self):
         import subprocess
@@ -189,9 +189,17 @@ class DesktopDashboardTests(unittest.TestCase):
             server,controller = make_server(0,":memory:",root)
             thread = threading.Thread(target=server.serve_forever,daemon=True)
             thread.start()
+            if os.getenv("NEUROOS_TEST_VM_BUNDLE"):
+                from hashlib import sha256
+                bundle=Path(os.environ["NEUROOS_TEST_VM_BUNDLE"])
+                digest=sha256((bundle/"SHA256SUMS").read_bytes()).hexdigest()
+                options=["--vm-bundle",str(bundle),"--computer-runtime",os.environ["NEUROOS_TEST_VM_RUNTIME"],
+                         "--computer-image","sha256:"+digest]
+            else:
+                options=["--computer-image",os.environ["NEUROOS_TEST_COMPUTER_IMAGE"],
+                         "--docker-socket",os.getenv("NEUROOS_TEST_DOCKER_SOCKET","/var/run/docker.sock")]
             worker = subprocess.Popen([sys.executable,"-m","neuroos","worker","--work-dir",root,
-                "--model","local","--computer-image",os.environ["NEUROOS_TEST_COMPUTER_IMAGE"],
-                "--docker-socket",os.getenv("NEUROOS_TEST_DOCKER_SOCKET","/var/run/docker.sock")])
+                                       "--model","local",*options])
             try:
                 with sync_playwright() as p:
                     browser = p.chromium.launch()
