@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 from .backends import evaluate
+from .dashboards import analyze_csv, chart_png, create_dashboard
 
 MAX_FILE = 2_000_000
 MAX_FILES = 24
@@ -40,6 +41,7 @@ class Workspace:
         self.connected_reader = None
         self.connected_writer = None
         self.mcp = None
+        self.csv_inputs = {}
 
     def read(self, name: str) -> bytes:
         name_check(name)
@@ -278,6 +280,17 @@ TOOLS = {
     "create_artifact": Tool("Create an immutable UTF-8 text, code, HTML, JSON or CSV file; no execution.",
                             {"name": string("Simple filename with supported extension"), "content": string("Text contents")},
                             True, text_artifact),
+    "create_chart": Tool("Render 1–20 nonnegative labelled values to a real PNG horizontal bar chart with short ASCII labels.",
+                         {"name":string("Filename ending .png"),"title":string("Chart title"),
+                          "items":{"type":"array","items":{"type":"object","properties":{"label":{"type":"string"},
+                          "value":{"type":"number"}},"required":["label","value"],"additionalProperties":False}}},True,chart_png),
+    "create_dashboard": Tool("Build a downloadable interactive offline HTML dashboard using 1–5 validated answer components. No arbitrary script.",
+                             {"name":string("Filename ending .html"),"title":string("Dashboard title"),
+                              "components":{"type":"array","items":{"type":"object"}}}, True, create_dashboard),
+    "analyze_csv": Tool("Read a real CSV, group a decimal column by category and save a filterable HTML dashboard of count, sum, mean, median, min and max.",
+                        {"csv":string("Exact CSV filename"),"origin":string("attachment or artifact"),
+                         "group":string("Category header"),"value":string("Decimal header"),"name":string("Output .html filename")},
+                        True, analyze_csv),
     "create_document": Tool("Create a real DOCX, PDF or PPTX from titled text sections.",
                             {"name": string("Filename ending .docx, .pdf or .pptx"), "title": string("Document title"),
                              "sections": {"type": "array", "items": {"type": "object", "required": ["heading", "text"],

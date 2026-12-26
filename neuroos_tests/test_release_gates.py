@@ -105,6 +105,26 @@ class ReleaseGates(unittest.TestCase):
                     self.assertEqual(child["parent_id"],parent["id"])
                     self.assertEqual(store.inputs(child["id"])[0]["content"],b"Keep me")
                     self.assertEqual(Repository(store.repository_dir(child["id"]))._read("main.py"),b"print(42)")
+                    from neuroos.dashboards import create_dashboard
+                    result=create_dashboard(Workspace(store.artifact_dir(child["id"])),{
+                        "name":"interactive.html","title":"Offline analysis","components":[CALC,TABLE]})
+                    store.event(child["id"],"receipt",{"tool":"create_dashboard","ok":True,"result":result})
+                    expect(page.locator("#work-artifacts")).to_contain_text("interactive.html")
+                    page.locator("#work-artifacts").get_by_role("button",name="Preview").click()
+                    expect(page.locator("#artifact-editor output")).to_have_text("Total: 42")
+                    with page.expect_download() as download:
+                        page.locator("#work-artifacts").get_by_role("button",name="Download").click()
+                    portable=Path(root)/"downloaded.html"
+                    download.value.save_as(portable)
+                    standalone=browser.new_page()
+                    standalone.on("pageerror",lambda error:errors.append(str(error)))
+                    standalone.goto(portable.as_uri())
+                    standalone.get_by_label("Price",exact=False).fill("5")
+                    expect(standalone.locator("output")).to_have_text("Total: 35")
+                    standalone.get_by_label("Filter Sales").fill("<script>")
+                    expect(standalone.locator("tbody tr")).to_have_count(1)
+                    expect(standalone.locator("tbody tr")).to_contain_text("<script>not code</script>")
+                    standalone.close()
                     self.assertEqual(errors,[])
                     browser.close()
             finally:server.shutdown();server.server_close();thread.join();controller.memory.close()

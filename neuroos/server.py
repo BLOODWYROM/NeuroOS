@@ -166,7 +166,7 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_p
             if not self.check_host():
                 return self.json_response({"error": "Invalid host"}, 403)
             path = urlsplit(self.path).path
-            if path in ("/style.css","/app.js","/work.js","/work.css","/personal.js","/login.js","/account.js","/experience.js"):
+            if path in ("/style.css","/app.js","/components.js","/work.js","/work.css","/personal.js","/login.js","/account.js","/experience.js"):
                 content_type="text/css" if path.endswith(".css") else "text/javascript"
                 return self.send((WEB / path[1:]).read_bytes(),content_type=content_type)
             work,personal,token=self.scope()
@@ -264,6 +264,9 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_p
                         job_id,filename=preview.groups();filename=unquote(filename)
                         from .document_read import FORMATS,extract_document
                         ws=Workspace(work.artifact_dir(job_id));suffix=Path(filename).suffix.lower()
+                        if suffix==".html":
+                            from .dashboards import dashboard_schema
+                            return self.json_response(dashboard_schema(ws.read(filename)))
                         if suffix not in FORMATS:raise ValueError("Unsupported document preview")
                         parsed=extract_document(ws.read(filename),suffix)
                         return self.json_response({"text":parsed["text"],"kind":"extracted_text"})

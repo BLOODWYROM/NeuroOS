@@ -195,3 +195,25 @@ contexts use extracts from the original request, up to five relevant older
 turns and three recent turns within the same assistant and project. Excerpts
 can omit details. No background summarization calls are made. Local tests cover
 a real Git tree, copied revisions, scope checks and a 57-turn history.
+
+### Offline applications and data tools
+
+- `create_dashboard` produces a portable HTML application from one to five
+  validated interactive components. Previews load the schema through the
+  authorized file API. The offline export embeds only the fixed renderer and
+  inert data, with hash-restricted scripts and no remote dependencies.
+  Arbitrary source HTML still opens as text inside the workspace.
+- `analyze_csv` operates on an attached CSV or job-created CSV. Choose a category
+  column and a decimal column. The agent can deliver an offline dashboard with
+  group counts, totals, means rounded to eight places, medians, minima and
+  maxima. Negative totals omit the bar chart. Inputs require unique headers
+  and complete rows. Limits are 10,000 rows, 30 groups, 500 KB for artifacts
+  and the existing smaller attachment limits. Input and output hashes are checked.
+- `create_chart` produces a verified 1200-pixel-wide PNG from up to 20
+  nonnegative values and compact printable ASCII labels. This renders data,
+  with no image synthesis service required. Photographic generation and
+  arbitrary full-stack application hosting remain separate work.
+
+Local verification covers the chart pixels, dashboard data and renderer hash,
+invalid inputs and source changes. The Chromium gate also opens the exported
+HTML offline and exercises a calculator and table filter.

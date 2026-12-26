@@ -250,6 +250,11 @@ class WorkRuntime:
             if "workspace_fingerprint" in result and (ws.repository is None or
                     (current_fingerprint or ws.repository.fingerprint()) != result["workspace_fingerprint"]):
                 return False
+            if "dataset" in result:
+                source = result["dataset"]
+                data = ws.csv_inputs.get(source["name"]) if source["origin"] == "attachment" else ws.read(source["name"])
+                if data is None or digest(data) != source["sha256"]:
+                    return False
             if "web_source" in result and (ws.research is None or
                     ws.research.public(ws.research.get(result["web_source"]["id"])) != result["web_source"]):
                 return False
@@ -353,6 +358,7 @@ class WorkRuntime:
                 self.store.event(job_id,"memory",{"message":f"Retrieved {len(memory['entries'])} opted-in memories ({memory['mode']})"})
             conversation=self.store.conversation(job_id, for_model=True)
             inputs=self.store.inputs(job_id)
+            ws.csv_inputs = {x["name"]:x["content"] for x in inputs if x["kind"]=="text" and x["name"].lower().endswith(".csv")}
             input_context=[{"name":x["name"],"kind":x["kind"],"sha256":x["sha256"],**({"content":x["content"].decode("utf-8")} if x["kind"]=="text" else {})} for x in inputs]
             input_images=[base64.b64encode(x["content"]).decode("ascii") for x in inputs if x["kind"]=="image"]
             if job.get("direct_chat"):
