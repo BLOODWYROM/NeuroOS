@@ -60,7 +60,7 @@ class VMConfig:
             raise RuntimeError("KVM unavailable. Software fallback is disabled.")
         return [binary,"-no-user-config","-nodefaults","-no-reboot","-display","none",
                 "-machine","q35","-accel","kvm" if kvm else "tcg","-cpu","host" if kvm else "max",
-                "-m","1536M","-smp","1","-nic","none","-monitor","none","-serial","none",
+                "-m","2048M","-smp","1","-nic","none","-monitor","none","-serial","none",
                 "-sandbox","on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny",
                 "-kernel",str(self.directory/"kernel"),"-initrd",str(self.directory/"initrd.gz"),
                 "-append","quiet panic=1 rdinit=/init random.trust_cpu=on",

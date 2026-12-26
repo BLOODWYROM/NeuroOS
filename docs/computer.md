@@ -106,7 +106,7 @@ a real cloud host still require separate verification.
 A Linux x86-64 worker can boot a fresh kernel and memory-only filesystem for
 each desktop. QEMU has no network adapter, writable host disk, host directory,
 monitor or display server. The worker uses the same bounded input and image
-protocol over a dedicated virtio serial port. Each VM has one vCPU, 1536 MiB
+protocol over a dedicated virtio serial port. Each VM has one vCPU, 2048 MiB
 RAM and a 15-minute lifetime. Closing the guest discards its filesystem.
 The worker checks the bundle digest before boot, verifies a real screen
 at startup and kills the guest on shutdown. Linux parent-death signaling
