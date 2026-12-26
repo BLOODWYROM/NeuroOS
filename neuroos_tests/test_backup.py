@@ -41,6 +41,17 @@ class BackupTests(unittest.TestCase):
         with self.assertRaises(ValueError): restore(self.archive, target, self.key)
         with self.assertRaises(ValueError): backup(store.root, self.archive, self.key)
 
+    def test_private_profile_excluded_from_restore(self):
+        work=WorkStore(self.root/"work")
+        profile=work.root/"private-sites"/"dedicated"
+        profile.mkdir(parents=True,mode=0o700)
+        (profile/"local-browser-data").write_text("test profile")
+        backup(work.root,self.archive,self.key)
+        restored=self.root/"restored"
+        restore(self.archive,restored,self.key)
+        self.assertFalse((restored/"private-sites").exists())
+        self.assertTrue((restored/"work.sqlite3").is_file())
+
     def test_wrong_key_and_tamper_leave_no_target(self):
         store = WorkStore(self.root / "work")
         backup(store.root, self.archive, self.key)

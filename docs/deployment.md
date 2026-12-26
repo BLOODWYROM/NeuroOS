@@ -163,3 +163,24 @@ Cloud templates describe the outer host. VM instances are created inside
 that host on demand, without provider credentials in Floki. Verify hardware
 virtualization availability on the actual host. A passing Terraform check
 does not validate nested virtualization or establish a running deployment.
+
+## Prepare a private VM host template
+
+For a separate staging project, generate an independent Terraform directory
+for a selected provider. Existing templates, state and infrastructure stay
+untouched. Example for Google Cloud on a trusted build machine with Terraform installed:
+
+    python deployment/cloud/prepare_vm_host.py gcp /tmp/floki-vm-host
+    terraform -chdir=/tmp/floki-vm-host/gcp init -backend=false -input=false
+    terraform -chdir=/tmp/floki-vm-host/gcp validate
+
+Use aws, gcp or azure with a new destination per target. AWS uses a separate
+v6 provider constraint and a launch template requesting nested virtualization.
+Google Cloud enables nested virtualization on the private compute instance.
+Azure retains secure boot and vTPM and requires the operator to select a
+compatible host. Support can vary with region, machine and security type.
+The generated startup script checks for KVM, the kvm group and QEMU on
+the supplied machine image. Check the startup logs and run vm-check before
+directing any work to it. Startup script failure alone may leave a billable
+instance running. Review costs, network, plan and provider policy separately.
+No provider commands that create, resize or delete machines are run in CI.

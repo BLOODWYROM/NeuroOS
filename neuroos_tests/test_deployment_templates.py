@@ -43,3 +43,25 @@ class DeploymentTemplateTests(unittest.TestCase):
         self.assertIn("InaccessiblePaths=-/run/docker.sock",hosted)
         self.assertIn("--work-dir /srv/floki/tenants/%i/work",worker)
         self.assertIn("--docker-socket",worker)
+
+
+class PrivateHostTests(unittest.TestCase):
+    def test_dedicated_templates_are_separate_and_fail_closed(self):
+        import sys,tempfile
+        with tempfile.TemporaryDirectory() as root:
+            for target in ("gcp","aws","azure"):
+                output=Path(root)/("staging-"+target)
+                subprocess.run([sys.executable,str(ROOT/"cloud"/"prepare_vm_host.py"),target,str(output)],check=True)
+                self.assertIn("test -c /dev/kvm",(output/"bootstrap.sh").read_text())
+                subprocess.run(["sh","-n",str(output/"bootstrap.sh")],check=True)
+                template=json.loads((output/target/"main.tf.json").read_text())
+                resources=template["resource"]
+                if target=="aws":
+                    self.assertFalse(resources["aws_instance"]["floki"]["associate_public_ip_address"])
+                    self.assertEqual(resources["aws_launch_template"]["floki_vm"]["cpu_options"]["nested_virtualization"],"enabled")
+                if target=="gcp":
+                    vm=resources["google_compute_instance"]["floki"]
+                    self.assertTrue(vm["advanced_machine_features"]["enable_nested_virtualization"])
+                    self.assertNotIn("access_config",vm["network_interface"])
+                if target=="azure":
+                    self.assertTrue(resources["azurerm_linux_virtual_machine"]["floki"]["secure_boot_enabled"])

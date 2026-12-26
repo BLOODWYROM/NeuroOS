@@ -82,6 +82,11 @@ terminal and transfer files. With a local vision model, Floki can propose
 actions on that same screen for review. Each desktop is temporary. See
 [private hosting](docs/deployment.md) for deployment and release checks.
 
+For dedicated kernel isolation on an approved Linux VM host, see
+[dedicated desktops](docs/computer.md#dedicated-vm-desktops). For a
+separate local sign-in window and reviewed text import, see
+[personal browser profiles](docs/private-browser.md).
+
 ## Desktop lab
 
 The Desktop Lab tab contains a clearly labelled simulated desktop with Notes,
