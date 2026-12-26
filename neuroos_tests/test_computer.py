@@ -248,6 +248,36 @@ class DesktopDashboardTests(unittest.TestCase):
 
 
 class VisionProtocolTests(unittest.TestCase):
+    def test_invalid_vision_response_pauses_for_manual_control(self):
+        from neuroos.work_runtime import WorkRuntime,OllamaGateway
+        from neuroos.work_store import WorkStore
+        from unittest.mock import Mock
+        with tempfile.TemporaryDirectory() as root:
+            store=WorkStore(root)
+            job=store.create("Open editor",computer_mode="agent")
+            desktop=Mock()
+            desktop.agent.return_value={**screen(),"revision":"r","seconds":10,"actions":0}
+            runtime=WorkRuntime(store,OllamaGateway("local",vision_model="local"),computers=desktop)
+            with patch("neuroos.work_runtime.LocalModelPlanner.request",return_value={
+                    "done_reason":"length","message":{"content":"sensitive raw output"}}) as request:
+                runtime.run(store.claim())
+                self.assertEqual(request.call_count,2)
+            desktop.agent.assert_called_once_with(job["id"],{"action":"view"},None)
+            result=store.get(job["id"])
+            self.assertEqual(result["status"],"paused")
+            self.assertNotIn("sensitive raw output",str(result))
+
+    def test_truncated_response_cannot_execute_even_if_prefix_parses(self):
+        from neuroos.computer_vision import parse_response
+        from neuroos.workflow import Feedback
+        command='{"action":"launch","app":"terminal"}'
+        with self.assertRaises(Feedback):
+            parse_response({"message":{"content":command},"done_reason":"length"},4)
+        with self.assertRaises(Feedback):
+            parse_response({"message":{"content":command[:-1]}},4)
+        self.assertEqual(parse_response({"message":{"content":command},"done_reason":"stop"},4)
+                         ["calls"][0]["arguments"]["screen"],4)
+
     def test_schema_enforces_one_operation(self):
         from jsonschema import Draft202012Validator
         from neuroos.computer_vision import action_schema

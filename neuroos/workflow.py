@@ -8,6 +8,10 @@ class Feedback(ValueError):
     """Only constant recovery instructions suitable for the next model turn."""
 
 
+class InvalidVisualResponse(Feedback):
+    """Invalid or truncated visual action, with no user content in the message."""
+
+
 PLAN_GUIDE = (
     'For multi-step tool work include a plan on tools and answer decisions. '
     'Example: "plan":[{"task":"Read data","after":[],"evidence":[]},'

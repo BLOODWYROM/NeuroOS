@@ -69,6 +69,18 @@ def payload(model,context):
             "options":{"temperature":0,"num_predict":512,"num_ctx":4096,"seed":42}}
 
 
+def parse_response(response,screen):
+    # Never repair, execute a prefix, or record a raw model response.
+    from .workflow import InvalidVisualResponse
+    if response.get("done_reason")=="length":
+        raise InvalidVisualResponse("Incomplete desktop decision. Return one short JSON action.")
+    try:
+        raw=json.loads(response["message"]["content"])
+    except (KeyError,TypeError,ValueError,RecursionError):
+        raise InvalidVisualResponse("Invalid desktop response. Return one short JSON action.") from None
+    return decision(raw,screen)
+
+
 def decision(raw,screen):
     if not isinstance(raw,dict):
         raise ValueError("Expected one desktop action")

@@ -19,7 +19,7 @@ from .research import Research, PublicHTTP, clean_text
 from .browser import BrowserManager
 from .personal import PersonalStore, EmbeddingGateway
 from .components import validate_components
-from .workflow import Feedback, PLAN_GUIDE, RESEARCH_GUIDE, check_outputs, check_plan, check_review
+from .workflow import Feedback, InvalidVisualResponse, PLAN_GUIDE, RESEARCH_GUIDE, check_outputs, check_plan, check_review
 from .inputs import normalize_image
 from .quota import ModelBudget,QuotaExceeded
 
@@ -100,7 +100,7 @@ class OllamaGateway:
             usage={k:response[k] for k in ("prompt_eval_count","eval_count","total_duration") if type(response.get(k)) is int and response[k]>=0}
             if usage and job.get("_usage_callback"):
                 job["_usage_callback"](usage)
-            return computer_vision.decision(json.loads(response["message"]["content"]),context["desktop"]["screen"])
+            return computer_vision.parse_response(response,context["desktop"]["screen"])
         planner = LocalModelPlanner(self.name_for_job(job), port=self.port, timeout=90)
         user={"role":"user","content":json.dumps({k:v for k,v in context.items() if k!="_images"},ensure_ascii=False,allow_nan=False)}
         if context.get("_images"):
@@ -533,6 +533,10 @@ class WorkRuntime:
                                 raise Feedback("Reference the successful output receipt IDs in the final answer.")
                 except Feedback as exc:
                     self.store.event(job_id, "invalid_decision", {"message": str(exc)})
+                    if ws.computer and isinstance(exc,InvalidVisualResponse) and str(exc) in context["recent_errors"]:
+                        self.store.update(job_id, "running", "paused",
+                                          "Vision model returned repeated invalid responses. Take control or resume with a compatible model.")
+                        return
                     continue
                 except QuotaExceeded as exc:
                     self.store.update(job_id,"running","blocked",str(exc),output=str(exc))

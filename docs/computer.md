@@ -75,10 +75,13 @@ Dedicated desktop objectives with automatic, medium or instant effort use
 a compact visual action format. Mixed objectives with required artifacts,
 project inputs, planning or previous context use the general tool registry.
 Both paths enforce the same validation, approvals and screenshot checks.
-The push workflow also exercises a local Qwen3-VL 2B model in Ollama against
+The push workflow also exercises a local Gemma 3 4B model in Ollama against
 a real guest. Its test approves only an exact calculator launch, checks
 the image changed, and requires the model to report the result with evidence.
 This is a narrow acceptance case. General visual accuracy remains unmeasured.
+Qwen3-VL 2B returned repeated truncated actions on this CPU test, including
+with schema constraints. It has not passed this gate. Repeated malformed
+visual responses pause the job so the owner can take control.
 
 ## Verification and file retention
 
