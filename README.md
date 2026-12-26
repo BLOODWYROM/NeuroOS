@@ -56,6 +56,46 @@ use literal text. Interactive dashboards use Floki’s validated components
 and a fixed renderer, both in the preview and in portable HTML exports.
 PDF generation currently requires ASCII text.
 
+## Optional macOS startup
+
+From your working local checkout with the virtual environment and Ollama already
+installed, run once as your regular login user. Choose the same installed model
+as your manual worker. The default is `qwen2.5:3b-instruct`.
+
+```bash
+.venv/bin/python -m neuroos.macos_login install
+.venv/bin/python -m neuroos.macos_login status
+```
+
+You can append `--model NAME:TAG` to install. A successful check shows the dashboard,
+worker and Ollama online. Finish any active tasks before closing your old Terminal
+windows. The service reuses running instances and starts missing ones in the
+background, including after your next graphical login. It starts the dashboard
+without opening a browser, waits for the installed model before launching the
+worker, and uses the existing memory directory. This worker enables opt-in research
+and two concurrent jobs. Previously authorized scheduled work can run at login.
+Custom worker flags, Terminal secrets, Docker and VM settings are not imported.
+
+To bring up Floki by voice, open `http://127.0.0.1:8765` in Safari, use
+**File → Add to Dock** and name it **Floki**. In Shortcuts create **Wake Floki**
+with **Open App → Floki**. On supported Apple silicon Macs, enable **Vocal Shortcuts**
+in Accessibility, select **Wake Floki** and train the word **Floki**.
+macOS handles the microphone. The login service never listens, submits commands
+or unlocks the Mac. Refresh any page left open across a dashboard restart.
+
+The per-user agent is `~/Library/LaunchAgents/com.neuroos.floki.local.plist`.
+Keep this trusted checkout and its virtual environment in place outside protected
+folders such as Downloads. If startup fails, check macOS background item permissions,
+`memory/login.log`, `ollama list` and the status command above. A missing model
+is never downloaded automatically. To stop automatic startup before moving the
+checkout or switching configurations, finish active work and run
+
+```bash
+.venv/bin/python -m neuroos.macos_login uninstall
+```
+
+This leaves your data, separate manually launched services and macOS shortcuts intact.
+
 ## Engineering workspace and optional sandbox
 
 Start the dashboard with `--repo /absolute/path/to/repository`, then opt in to a

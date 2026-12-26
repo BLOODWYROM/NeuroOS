@@ -224,3 +224,50 @@ jobs:
             terraform -chdir="$folder/$target" init -backend=false -input=false -no-color
             terraform -chdir="$folder/$target" validate -no-color
           done
+
+  macos-login:
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Prepare local model on the disposable Mac
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          OLLAMA_NO_CLOUD: "1"
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install -e '.[documents]'
+          brew install ollama
+          ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" || true' EXIT
+          for i in {1..30}; do
+            curl -fsS http://127.0.0.1:11434/api/tags && break
+            sleep 1
+          done
+          ollama pull smollm2:135m
+          kill "$server"
+          wait "$server" || true
+          trap - EXIT
+      - name: Test login startup, repeat install and removal with launchd
+        run: |
+          floki_login() { .venv/bin/python -m neuroos.macos_login "$@"; }
+          trap 'cat memory/login.log || true; floki_login uninstall' EXIT
+          floki_login install --model smollm2:135m
+          plutil -lint "$HOME/Library/LaunchAgents/com.neuroos.floki.local.plist"
+          floki_login install --model smollm2:135m
+          floki_login status
+          curl -fsS http://127.0.0.1:8765/ | grep '<title>Floki '
+          floki_login uninstall
+          trap - EXIT
+          test ! -e "$HOME/Library/LaunchAgents/com.neuroos.floki.local.plist"
+          for i in {1..30}; do
+            if .venv/bin/python -c 'from neuroos.macos_login import health; assert set(health("smollm2:135m").values()) == {"offline"}'; then
+              exit 0
+            fi
+            sleep 1
+          done
+          exit 1
