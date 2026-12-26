@@ -270,6 +270,17 @@
       node("p",j.effort.replace("_"," ")+" · "+j.rounds+" model round(s)"+(j.model?" · "+j.model:""),"muted"));
     if(j.inputs?.length)detail.append(node("p","Attachments: "+j.inputs.map(x=>x.name).join(", "),"muted"));
     if(j.conversation?.length){const history=node("details");history.append(node("summary","Prior conversation"));for(const turn of j.conversation){history.append(node("h3",turn.goal),node("p",turn.output));}detail.append(history);}
+    const plan=[...j.events].reverse().find(e=>e.kind==="plan");
+    if(plan){
+      const list=node("ol",undefined,"task-plan");
+      for(const step of plan.steps){
+        const item=node("li",step.task);
+        const refs=step.evidence.length?"Receipts "+step.evidence.join(", "):"Pending";
+        item.append(node("small",refs+(step.after.length?" · after step "+step.after.join(", "):"")));
+        list.append(item);
+      }
+      detail.append(node("h3","Task plan"),list);
+    }
     renderComponents(j);
     if(j.repository)detail.append(node("p",(j.repository.commit==="new"?"New source project":"Repository snapshot · "+j.repository.commit.slice(0,12))+" · "+j.repository.files+" files · "+j.repository.excluded_count+" excluded","muted"));
     const usage=j.events.filter(e=>e.kind==="usage");$("usage-summary").textContent=usage.length?usage.reduce((n,e)=>n+(e.input_tokens||e.prompt_eval_count||0)+(e.output_tokens||e.eval_count||0),0)+" reported model tokens":"";
@@ -287,8 +298,26 @@
       const link=node("a",(i+1)+". "+source.title);
       const safe=new URL(source.url);if(safe.protocol==="https:"){link.href=safe.href;link.target="_blank";link.rel="noopener noreferrer";}
       item.append(link,node("p",source.claim),node("blockquote",source.quote),node("small","Retrieved "+new Date(source.retrieved_at).toLocaleString()+" · "+source.method));
+      const assessment=citations.review?.sources.find(s=>s.source_id===source.id);
+      if(assessment)item.append(node("p",assessment.assessment,"muted"));
       return item;
     }));
+    if(citations?.review) {
+      const {comparison,limitations}=citations.review;
+      $("source-list").prepend(node("h3","Source comparison"),node("p",comparison),node("h3","Limitations"),node("p",limitations));
+    }
+    if(citations&&j.status==="delivered"){
+      const download=node("button","Download cited report");
+      download.onclick=async()=>{
+        try{
+          const r=await fetch("/api/work/jobs/"+j.id+"/report",{headers:{"X-NeuroOS-Token":token}});
+          if(!r.ok)throw Error("Research report unavailable");
+          const a=node("a");a.href=URL.createObjectURL(await r.blob());a.download="floki-research.txt";
+          a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+        }catch(err){error(err.message);}
+      };
+      $("source-list").append(download);
+    }
     const latest=[...j.events].reverse().find(e=>e.kind==="receipt"&&e.ok&&e.tool.startsWith("browser_")&&e.result?.artifact&&e.result?.url);
     if(latest&&browserKey!==latest.result.artifact.sha256){
       const key=latest.result.artifact.sha256;browserKey=key;browserDisplayedKey="";
@@ -405,14 +434,23 @@
     try{
       const files=[...$("attachments").files];if(files.length>3||files.reduce((n,f)=>n+f.size,0)>750000)throw Error("Attach up to three files totaling 750 KB");
       const attachments=await Promise.all(files.map(file=>new Promise((resolve,reject)=>{const reader=new FileReader();reader.onerror=()=>reject(Error("Attachment read failed"));reader.onload=()=>resolve({name:file.name,base64:reader.result.split(",")[1]});reader.readAsDataURL(file);})));
-      const j=await request("jobs",{goal:$("objective").value,effort:$("effort").value,approve_writes:$("approve-writes").checked,include_repository:$("include-repo").checked,new_project:$("new-project").checked,network_allowed:$("allow-network").checked,agent_id:$("agent-select").value||null,parent_id:parentId,memory_enabled:$("allow-memory").checked,connector_allowed:$("allow-connector").checked,requested_model:$("model-select").value.trim()||null,skill_id:$("skill-select").value||null,connected_provider:$("connected-select").value||null,connected_write_allowed:!!$("connected-select").value&&$("connected-write").checked,direct_chat:$("direct-chat").checked,project_id:$("project-select").value||null,external_model_allowed:$("external-allowed").checked,mcp_allowed:$("allow-mcp").checked,attachments});
+      const j=await request("jobs",{goal:$("objective").value,effort:$("effort").value,approve_writes:$("approve-writes").checked,include_repository:$("include-repo").checked,new_project:$("new-project").checked,deep_research:$("deep-research").checked,network_allowed:$("allow-network").checked,agent_id:$("agent-select").value||null,parent_id:parentId,memory_enabled:$("allow-memory").checked,connector_allowed:$("allow-connector").checked,requested_model:$("model-select").value.trim()||null,skill_id:$("skill-select").value||null,connected_provider:$("connected-select").value||null,connected_write_allowed:!!$("connected-select").value&&$("connected-write").checked,direct_chat:$("direct-chat").checked,project_id:$("project-select").value||null,external_model_allowed:$("external-allowed").checked,mcp_allowed:$("allow-mcp").checked,attachments});
       $("objective").value="";$("attachments").value="";select(j.id);
     }catch(err){error(err.message);}finally{sending=false;$("submit-job").disabled=false;}
+  });
+  $("deep-research").onchange=()=>{
+    if($("deep-research").checked){
+      $("allow-network").checked=true;
+      $("allow-network").dispatchEvent(new Event("change"));
+    }
+  };
+  $("work-form").addEventListener("change",()=>{
+    if(!$("allow-network").checked)$("deep-research").checked=false;
   });
   $("model-select").addEventListener("change",()=>{$("external-option").hidden=!$("model-select").value.startsWith("openai:");$("external-allowed").checked=false;});
   $("allow-mcp").addEventListener("change",()=>{if($("allow-mcp").checked){for(const id of ["direct-chat","allow-network","allow-connector","allow-memory","external-allowed","include-repo"])$(id).checked=false;$("connected-select").value="";$("connected-write").checked=false;$("connected-write-option").hidden=true;}});
   $("direct-chat").addEventListener("change",()=>{if($("direct-chat").checked){for(const id of ["allow-network","allow-connector","include-repo","new-project","allow-mcp"])$(id).checked=false;$("connected-select").value="";$("connected-write").checked=false;$("connected-write-option").hidden=true;}});
-  $("allow-network").addEventListener("change",()=>{if($("allow-network").checked){$("direct-chat").checked=false;$("allow-connector").checked=false;$("connected-select").value="";$("connected-write").checked=false;$("connected-write-option").hidden=true;}});
+  $("allow-network").addEventListener("change",()=>{if($("allow-network").checked){$("allow-mcp").checked=false;$("direct-chat").checked=false;$("allow-connector").checked=false;$("connected-select").value="";$("connected-write").checked=false;$("connected-write-option").hidden=true;}});
   $("allow-connector").addEventListener("change",()=>{if($("allow-connector").checked){$("direct-chat").checked=false;$("allow-network").checked=false;$("connected-select").value="";$("connected-write").checked=false;$("connected-write-option").hidden=true;}});
   $("connected-select").addEventListener("change",()=>{$("connected-write").checked=false;if($("connected-select").value){$("direct-chat").checked=false;$("allow-network").checked=false;$("allow-connector").checked=false;}});
   $("include-repo").addEventListener("change",()=>{if($("include-repo").checked){$("new-project").checked=false;$("direct-chat").checked=false;}});

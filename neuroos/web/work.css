@@ -84,3 +84,8 @@
 .component-line{width:100%;display:block;min-width:180px;color:inherit}
 .component-range{display:flex;justify-content:space-between;gap:12px;font-size:.8rem}
 .component-range span{overflow-wrap:anywhere}
+.task-plan{padding-left:1.4rem;overflow-wrap:anywhere}
+.task-plan li{padding:.45rem 0}
+.task-plan small{display:block;color:inherit;opacity:.8}
+#source-list{overflow-wrap:anywhere}
+#source-list button{margin-top:14px}

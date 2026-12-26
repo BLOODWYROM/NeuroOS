@@ -1,0 +1,91 @@
+"""Public task checkpoints and research deliverables, derived from the job journal."""
+from __future__ import annotations
+
+from urllib.parse import urlsplit
+
+
+class Feedback(ValueError):
+    """Only constant recovery instructions suitable for the next model turn."""
+
+
+PLAN_GUIDE = (
+    'For multi-step tool work include a plan on tools and answer decisions. '
+    'Example: "plan":[{"task":"Read data","after":[],"evidence":[]},'
+    '{"task":"Build chart","after":[1],"evidence":[]}]. '
+    'Use 1–10 concise public action labels, never private reasoning. '
+    'Number dependencies from 1 in earlier steps. Update the plan as needed. '
+    'Mark progress only with actual successful receipt IDs in each evidence list. '
+    'Finish with evidence for every step or return blocked.'
+)
+RESEARCH_GUIDE = (
+    'Open and cite at least two different texts on different public hosts. '
+    'Check source expertise, dates and limitations and seek contrary evidence. '
+    'In addition to citations, include "review":{"comparison":"Agreements and conflicts",'
+    '"limitations":"Uncertainty and gaps","sources":[{"source_id":"s_...",'
+    '"assessment":"Specific credibility and recency assessment"}]} on the answer. '
+    'Assess every cited source once. Return blocked if the standard cannot be met.'
+)
+
+
+def check_plan(plan, valid, final=False):
+    if not isinstance(plan, list) or not 1 <= len(plan) <= 10:
+        raise Feedback("Provide a list of 1–10 plan steps.")
+    for i, step in enumerate(plan, 1):
+        if not isinstance(step, dict) or set(step) != {"task", "after", "evidence"}:
+            raise Feedback("Each plan step needs only task, after and evidence.")
+        task, after, ids = step["task"], step["after"], step["evidence"]
+        if not isinstance(task, str) or not 1 <= len(task.strip()) <= 100 or not task.isprintable():
+            raise Feedback("Use a short single-line task label.")
+        if (not isinstance(after, list) or len(after) >= i or
+                any(type(n) is not int or not 1 <= n < i for n in after) or len(set(after)) != len(after)):
+            raise Feedback("Dependencies must refer to earlier steps numbered from 1.")
+        if (not isinstance(ids, list) or len(ids) > 12 or
+                any(type(n) is not int or n not in valid for n in ids) or len(ids) != len(set(ids))):
+            raise Feedback("Use only unique currently valid receipt IDs in the plan.")
+        if ids and any(not plan[n-1]["evidence"] or max(plan[n-1]["evidence"]) >= min(ids) for n in after):
+            raise Feedback("Each dependency needs successful evidence before the dependent step.")
+        if final and not ids:
+            raise Feedback("Complete remaining steps and update plan evidence, revise the plan, or return blocked.")
+    return plan
+
+
+def check_review(review, sources):
+    hosts = {urlsplit(s["url"]).hostname.removeprefix("www.") for s in sources}
+    if len(hosts) < 2 or len({s["sha256"] for s in sources}) < 2:
+        raise Feedback("Cite different observed texts from at least two different hosts.")
+    if not isinstance(review, dict) or set(review) != {"comparison", "limitations", "sources"}:
+        raise Feedback("Provide review with comparison, limitations and source assessments.")
+    for field in ("comparison", "limitations"):
+        if not isinstance(review[field], str) or not 1 <= len(review[field].strip()) <= 2000:
+            raise Feedback("Include a concise comparison and limitations in the review.")
+    rows = review["sources"]
+    expected = {s["id"] for s in sources}
+    if not isinstance(rows, list) or len(rows) != len(expected):
+        raise Feedback("Provide one credibility assessment for each cited source ID.")
+    for row in rows:
+        if (not isinstance(row, dict) or set(row) != {"source_id", "assessment"}
+                or not isinstance(row["source_id"], str) or row["source_id"] not in expected
+                or not isinstance(row["assessment"], str) or not 1 <= len(row["assessment"].strip()) <= 500):
+            raise Feedback("Use each cited source_id once with a short assessment.")
+        expected.remove(row["source_id"])
+    return review
+
+
+def research_report(job):
+    """Only export an accepted result. Never render source-provided markup."""
+    event = next((e for e in reversed(job["events"]) if e["kind"] == "citations"), None)
+    if job["status"] != "delivered" or not event:
+        raise ValueError("No delivered research report")
+    review = event.get("review")
+    sections = [job["goal"], job["output"]]
+    if review:
+        sections.extend(["Comparison", review["comparison"], "Limitations", review["limitations"]])
+    assessments = {s["source_id"]: s["assessment"] for s in review["sources"]} if review else {}
+    sections.append("Sources • Quotes checked against captured text. Claims and assessments require review.")
+    for i, src in enumerate(event["sources"], 1):
+        sections.append("\n".join(filter(None, [
+            f'[{i}] {src["title"]}', src["url"], src["claim"], f'“{src["quote"]}”',
+            assessments.get(src["id"]), f'Retrieved {src["retrieved_at"]} • {src["method"]}',
+            f'Text SHA-256 {src["sha256"]}',
+        ])))
+    return ("\n\n".join(sections) + "\n").encode("utf-8")

@@ -76,7 +76,8 @@ class WorkStore:
             db.execute("BEGIN IMMEDIATE")
             columns={row[1] for row in db.execute("PRAGMA table_info(jobs)")}
             migrations={"network_allowed":"INTEGER NOT NULL DEFAULT 0","memory_enabled":"INTEGER NOT NULL DEFAULT 0",
-                        "parent_id":"TEXT","agent_id":"TEXT","agent_instructions":"TEXT","schedule_id":"TEXT","requested_model":"TEXT","connector_allowed":"INTEGER NOT NULL DEFAULT 0","skill_id":"TEXT","skill_instructions":"TEXT","connected_provider":"TEXT","direct_chat":"INTEGER NOT NULL DEFAULT 0","project_id":"TEXT","trigger_id":"TEXT","external_model_allowed":"INTEGER NOT NULL DEFAULT 0","mcp_allowed":"INTEGER NOT NULL DEFAULT 0","connected_write_allowed":"INTEGER NOT NULL DEFAULT 0"}
+                        "parent_id":"TEXT","agent_id":"TEXT","agent_instructions":"TEXT","schedule_id":"TEXT","requested_model":"TEXT","connector_allowed":"INTEGER NOT NULL DEFAULT 0","skill_id":"TEXT","skill_instructions":"TEXT","connected_provider":"TEXT","direct_chat":"INTEGER NOT NULL DEFAULT 0","project_id":"TEXT","trigger_id":"TEXT","external_model_allowed":"INTEGER NOT NULL DEFAULT 0","mcp_allowed":"INTEGER NOT NULL DEFAULT 0","connected_write_allowed":"INTEGER NOT NULL DEFAULT 0",
+                        "deep_research":"INTEGER NOT NULL DEFAULT 0"}
             for name,definition in migrations.items():
                 if name not in columns:
                     db.execute(f"ALTER TABLE jobs ADD COLUMN {name} {definition}")
@@ -137,12 +138,17 @@ class WorkStore:
         job["external_model_allowed"]=bool(job["external_model_allowed"])
         job["mcp_allowed"]=bool(job["mcp_allowed"])
         job["connected_write_allowed"]=bool(job["connected_write_allowed"])
+        job["deep_research"] = bool(job["deep_research"])
         job["pending"] = json.loads(job["pending"]) if job["pending"] else None
         return job
 
-    def create(self, goal: str, effort: str = "medium", approve_writes: bool = False, *, repo_path: Path | None = None, new_project: bool = False, network_allowed: bool = False, memory_enabled: bool = False, parent_id: str | None = None, agent_id: str | None = None, requested_model: str | None = None, connector_allowed: bool = False, attachments=None, skill_id=None, connected_provider=None, direct_chat=False, project_id=None, external_model_allowed=False, mcp_allowed=False, connected_write_allowed=False) -> dict:
+    def create(self, goal: str, effort: str = "medium", approve_writes: bool = False, *, repo_path: Path | None = None, new_project: bool = False, network_allowed: bool = False, memory_enabled: bool = False, parent_id: str | None = None, agent_id: str | None = None, requested_model: str | None = None, connector_allowed: bool = False, attachments=None, skill_id=None, connected_provider=None, direct_chat=False, project_id=None, external_model_allowed=False, mcp_allowed=False, connected_write_allowed=False, deep_research=False) -> dict:
         if not isinstance(goal, str) or not goal.strip() or len(goal) > 6000:
             raise ValueError("Goal must contain 1–6000 characters")
+        if type(deep_research) is not bool or (deep_research and not network_allowed):
+            raise ValueError("Deep research requires explicit public web permission")
+        if effort=="auto" and deep_research:
+            effort="extra_high"
         if effort=="auto":
             effort="extra_high" if len(goal)>2500 else "high" if network_allowed or new_project or repo_path or attachments else "instant" if direct_chat and len(goal)<200 else "medium"
         if not isinstance(effort, str) or effort not in EFFORTS or type(approve_writes) is not bool or type(network_allowed) is not bool or type(memory_enabled) is not bool or type(connector_allowed) is not bool:
@@ -229,6 +235,8 @@ class WorkStore:
                 db.execute("""INSERT INTO jobs(id,goal,effort,status,created,updated,approve_writes,network_allowed,memory_enabled,parent_id,agent_id,agent_instructions,requested_model,connector_allowed,skill_id,skill_instructions,connected_provider,direct_chat,project_id,external_model_allowed,mcp_allowed,connected_write_allowed)
                               VALUES(?,?,?,'queued',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                            (job_id, goal.strip(), effort, timestamp, timestamp, approve_writes, network_allowed,memory_enabled,parent_id,agent_id,instructions,requested_model,connector_allowed,skill_id,skill_instructions,connected_provider,direct_chat,project_id,external_model_allowed,mcp_allowed,connected_write_allowed))
+                if deep_research:
+                    db.execute("UPDATE jobs SET deep_research=1 WHERE id=?", (job_id,))
                 for name,kind,content,sha in input_records:
                     db.execute("INSERT INTO work_inputs VALUES(?,?,?,?,?)",(job_id,name,kind,content,sha))
                 self._event(db, job_id, "queued", {"message": "Objective queued for the work service"})

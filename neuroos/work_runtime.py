@@ -19,6 +19,7 @@ from .research import Research, PublicHTTP, clean_text
 from .browser import BrowserManager
 from .personal import PersonalStore, EmbeddingGateway
 from .components import validate_components
+from .workflow import Feedback, PLAN_GUIDE, RESEARCH_GUIDE, check_plan, check_review
 from .inputs import normalize_image
 from .quota import ModelBudget,QuotaExceeded
 
@@ -160,14 +161,14 @@ def validate_decision(raw: dict, ws: Workspace | None = None) -> dict:
         raise ValueError("Decision must be an object")
     kind = raw.get("kind")
     if kind == "tools":
-        if set(raw) != {"kind", "calls"} or not isinstance(raw["calls"], list) or not 1 <= len(raw["calls"]) <= 4:
+        if set(raw) - {"plan"} != {"kind", "calls"} or not isinstance(raw["calls"], list) or not 1 <= len(raw["calls"]) <= 4:
             raise ValueError("Invalid tool batch")
         tools = [validate_call(call, ws) for call in raw["calls"]]
         if len(tools) > 1 and any(tool.write for tool in tools):
             raise ValueError("Writes must run individually")
     elif kind in ("answer", "blocked"):
         keys = {"kind", "text", "evidence"} if kind == "answer" else {"kind", "text"}
-        if (not keys <= set(raw) or not set(raw) <= keys | ({"citations","components"} if kind == "answer" else set())) or not isinstance(raw["text"], str) or not raw["text"].strip() or len(raw["text"]) > 30_000:
+        if (not keys <= set(raw) or not set(raw) <= keys | ({"citations","components","review","plan"} if kind == "answer" else set())) or not isinstance(raw["text"], str) or not raw["text"].strip() or len(raw["text"]) > 30_000:
             raise ValueError("Invalid answer")
         if kind == "answer" and (not isinstance(raw["evidence"], list) or len(raw["evidence"]) > 50 or
                                   any(type(n) is not int or n < 1 for n in raw["evidence"])):
@@ -312,6 +313,10 @@ class WorkRuntime:
                 directory = self.store.research_dir(job_id)
                 research = (self.research_factory(directory,cancelled) if self.research_factory else
                             Research(directory,PublicHTTP(cancelled=cancelled,quota_path=directory/"quota.json"),self.search_key))
+            if job.get("deep_research") and research is None:
+                self.store.update(job_id, "running", "blocked", "Research service unavailable",
+                                  output="Deep research needs a worker configured for public web research.")
+                return
             ws = Workspace(self.store.artifact_dir(job_id), repository, sandbox, research)
             if research and self.browser_manager:
                 def browser(action,args):
@@ -419,13 +424,31 @@ class WorkRuntime:
                            "prior_receipt_ids": [e["seq"] for e in receipts if self._receipt_valid(e, ws, current_fingerprint)],
                            "remaining_rounds": EFFORTS[job["effort"]] - job["rounds"] - 1,
                            "recent_errors": [e["message"] for e in job["events"] if e["kind"] == "invalid_decision"][-3:]}
+                previous = next((e["steps"] for e in reversed(job["events"]) if e["kind"] == "plan"), None)
+                if previous or job["effort"] in ("high", "extra_high"):
+                    context["planning"] = {"instructions": PLAN_GUIDE, "steps": previous or []}
+                if job.get("deep_research"):
+                    context["research_requirements"] = RESEARCH_GUIDE
                 job["_usage_callback"]=lambda usage:self.store.event(job_id,"usage",{"message":"Model usage","model":model,**usage})
                 self.store.event(job_id, "model", {"message": "Requesting next action", "model": model})
                 try:
                     self.budget.reserve_call(self.store,model)
                     if self.budget.remote_usd is not None:
                         job["_reserve_cost"]=lambda amount:self.budget.reserve_cost(self.store,amount)
+                    valid = set(context["prior_receipt_ids"])
                     decision = validate_decision(self.model.decide(job, context), ws)
+                    if "review" in decision and not job.get("deep_research"):
+                        raise Feedback("Use citations without review for ordinary public research.")
+                    if decision["kind"] != "blocked" and ("plan" in decision or previous):
+                        plan = check_plan(decision.get("plan", previous), valid, decision["kind"] == "answer")
+                        if plan != previous:
+                            self.store.event(job_id, "plan", {"message": "Updated task plan", "steps": plan})
+                        if decision["kind"] == "answer":
+                            if not set(decision["evidence"]).intersection(valid) and not decision.get("citations"):
+                                raise Feedback("Reference the successful output receipt IDs in the final answer.")
+                except Feedback as exc:
+                    self.store.event(job_id, "invalid_decision", {"message": str(exc)})
+                    continue
                 except QuotaExceeded as exc:
                     self.store.update(job_id,"running","blocked",str(exc),output=str(exc))
                     return
@@ -450,7 +473,7 @@ class WorkRuntime:
                     citations = decision.get("citations", [])
                     observed = [e for e in receipts if e["ok"] and "web_source" in e["result"]]
                     allowed = {e["result"]["web_source"]["id"] for e in observed if self._receipt_valid(e,ws)}
-                    if citations or observed:
+                    if citations or observed or job.get("deep_research"):
                         try:
                             if not research or not citations:
                                 raise ValueError("An answer based on web sources needs citations")
@@ -462,11 +485,15 @@ class WorkRuntime:
                                            clean_text(item["quote"]) in clean_text(e["result"].get("content",""))
                                            for e in observed):
                                     raise ValueError("Citation quote was not observed")
+                            review = check_review(decision.get("review"), verified) if job.get("deep_research") else None
                             self.store.event(job_id,"citations",{"message":"Source references and quotations verified",
-                                                                 "sources":verified})
+                                                                 "sources":verified, "review":review})
                             cited_ids={item["id"] for item in verified}
                             ids=list(dict.fromkeys([*ids,*[e["seq"] for e in observed if e["result"]["web_source"]["id"] in cited_ids
                                                         and self._receipt_valid(e,ws)]]))
+                        except Feedback as exc:
+                            self.store.event(job_id, "invalid_decision", {"message": str(exc)})
+                            continue
                         except (ValueError, OSError, KeyError, TypeError):
                             self.store.event(job_id,"invalid_decision",{"message":"Citation evidence rejected; cite exact observed public source text"})
                             continue

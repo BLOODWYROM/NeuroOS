@@ -161,3 +161,21 @@ The new `release-check` command is fail-closed for selected staging prerequisite
   provider schema validation; see [deployment](deployment.md).
 - [Hands-on acceptance guide](hands-on-testing.md) for testing the delivered
   workspace independently with a real model and configured tools.
+
+### Task plans and comparative research
+
+High and extra-high effort jobs offer models a dependency-ordered task plan.
+A plan is optional. Once proposed it persists across approvals and restarts.
+Floki checks dependency order and receipt references before showing updates.
+Each step needs a currently valid result before a planned answer can finish.
+Task labels, claim support and assessments remain model judgments.
+
+Select **Deep research** for explicit public web access. Automatic effort uses
+24 rounds. Two distinct observed texts on different hosts, exact quotations,
+a per-source assessment, comparison and limitations are required. The check
+does not establish editorial independence or factual accuracy. Search still
+requires a configured provider or Wikipedia, or supply public HTTPS URLs.
+The download includes source URLs, timestamps, text hashes and the reviewed
+quotes in a plain-text report. No provider access is enabled implicitly by a
+follow-up. The feature has deterministic transport tests, with live multi-site
+quality evaluation still outstanding.

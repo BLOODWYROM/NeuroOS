@@ -251,6 +251,10 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_p
                         return self.json_response({"jobs":work.list(),"notifications":work.notifications(),"worker_online":worker["state"]=="online",
                                                    "worker_state":worker["state"],"capabilities":worker["capabilities"],"repository_available":repository is not None,
                                                    "repository_name":repository.name if repository else None})
+                    report=re.fullmatch(r"/api/work/jobs/([0-9a-f]{32})/report",path)
+                    if report:
+                        from .workflow import research_report
+                        return self.send(research_report(work.get(report[1])), content_type="text/plain; charset=utf-8", filename="floki-research.txt")
                     export=re.fullmatch(r"/api/work/jobs/([0-9a-f]{32})/export",path)
                     if export:return self.send(work.export_job(export[1]),content_type="application/zip",filename="floki-"+export[1]+".zip")
                     editor=re.fullmatch(r"/api/work/jobs/([0-9a-f]{32})/files/([^/]+)/editor",path)
@@ -377,7 +381,7 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_p
                         include_repo = data.pop("include_repository", False)
                         new_project = data.pop("new_project", False)
                         network_allowed = data.pop("network_allowed", False)
-                        extras={key:data.pop(key) for key in ("parent_id","agent_id","requested_model","memory_enabled","connector_allowed","attachments","skill_id","connected_provider","direct_chat","project_id","external_model_allowed","mcp_allowed","connected_write_allowed") if key in data}
+                        extras={key:data.pop(key) for key in ("parent_id","agent_id","requested_model","memory_enabled","connector_allowed","attachments","skill_id","connected_provider","direct_chat","project_id","external_model_allowed","mcp_allowed","connected_write_allowed","deep_research") if key in data}
                         if set(data) != {"goal", "effort", "approve_writes"} or type(include_repo) is not bool or type(new_project) is not bool or (include_repo and new_project) or type(network_allowed) is not bool:
                             raise ValueError("Goal, effort and approval preference required")
                         if extras.get("connected_provider"):
