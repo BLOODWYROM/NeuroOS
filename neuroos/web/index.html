@@ -55,23 +55,41 @@
           <div id="reuse-files"></div>
         </fieldset><label for="objective">Your objective</label><div id="speech-controls"><button id="dictate" type="button" hidden>Dictate</button><span id="speech-status" role="status"></span></div>
         <textarea id="objective" maxlength="6000" rows="4" required placeholder="Create a project roadmap as a Word document…"></textarea>
-        <label>Attachments (local-only, PNG/JPEG, PDF, Office or UTF-8 text, 750 KB total) <input id="attachments" type="file" multiple accept=".pdf,.docx,.xlsx,.pptx,.png,.jpg,.jpeg,.txt,.md,.csv,.json,.py,.js,.ts,.html,.css,.yaml,.yml,.sql,.xml"></label><div class="composer-options">
-          <label><input type="checkbox" id="direct-chat"> Stream direct chat (no tools)</label>
-          <label>Reasoning budget <select id="effort"><option value="auto" selected>Automatic budget</option><option value="instant">Instant</option><option value="medium">Medium</option><option value="high">High</option><option value="extra_high">Extra high</option></select></label>
-          <label>Project <select id="project-select"><option value="">None</option></select></label><label>Assistant <select id="agent-select"><option value="">Floki</option></select></label>
-          <label>Skill <select id="skill-select"><option value="">None</option></select></label>
+        <div class="composer-options">
           <label>Model <select id="model-select"><option value="">Automatic (configured)</option></select></label><label id="external-option" hidden><input type="checkbox" id="external-allowed"> Send objective and public context to selected cloud model (API charges may apply)</label>
-          <label><input type="checkbox" id="allow-memory"> Use saved memory</label>
-          <label id="mcp-option" hidden><input type="checkbox" id="allow-mcp"> Allow configured MCP tools (each call requires approval)</label><label id="connected-option" hidden>Connected app <select id="connected-select"><option value="">None</option></select></label><label id="connected-write-option" hidden><input type="checkbox" id="connected-write"> Allow approved drafts, personal events or Drive artifact uploads</label>
-          <label><input type="checkbox" id="allow-connector"> Allow configured GitHub read access</label>
-          <label><input type="checkbox" id="approve-writes"> Approve each file write</label>
-          <label><input type="checkbox" id="new-project"> New source project</label>
+          <label>Reasoning budget <select id="effort"><option value="auto" selected>Automatic budget</option><option value="instant">Instant</option><option value="medium">Medium</option><option value="high">High</option><option value="extra_high">Extra high</option></select></label>
+        </div>
+        <div class="composer-options">
           <label><input type="checkbox" id="allow-network"> Allow public web research</label>
           <label><input type="checkbox" id="deep-research"> Deep research · compare at least two public sites</label>
-          <label id="repo-option" hidden><input type="checkbox" id="include-repo"> Snapshot authorized repository <span id="repo-name"></span></label>
+          <label><input type="checkbox" id="new-project"> New source project</label>
+        </div>
+        <details id="work-settings">
+          <summary>Files, projects and tool permissions</summary>
+          <div class="settings-grid">
+            <label>Attachments (local-only, PNG/JPEG, PDF, Office or UTF-8 text, 750 KB total) <input id="attachments" type="file" multiple accept=".pdf,.docx,.xlsx,.pptx,.png,.jpg,.jpeg,.txt,.md,.csv,.json,.py,.js,.ts,.html,.css,.yaml,.yml,.sql,.xml"></label>
+            <label>Project <select id="project-select"><option value="">None</option></select></label><label>Assistant <select id="agent-select"><option value="">Floki</option></select></label>
+            <label>Skill <select id="skill-select"><option value="">None</option></select></label>
+            <label><input type="checkbox" id="allow-memory"> Use saved memory</label>
+            <label id="mcp-option" hidden><input type="checkbox" id="allow-mcp"> Allow configured MCP tools (each call requires approval)</label><label id="connected-option" hidden>Connected app <select id="connected-select"><option value="">None</option></select></label><label id="connected-write-option" hidden><input type="checkbox" id="connected-write"> Allow approved drafts, personal events or Drive artifact uploads</label>
+            <label><input type="checkbox" id="allow-connector"> Allow configured GitHub read access</label>
+            <label><input type="checkbox" id="approve-writes"> Approve each file write</label>
+            <label id="repo-option" hidden><input type="checkbox" id="include-repo"> Snapshot authorized repository <span id="repo-name"></span></label>
+            <label><input type="checkbox" id="direct-chat"> Stream direct chat (no tools)</label>
+            <label>Required output <select id="output-check">
+              <option value="auto">Detect format</option><option value="none">No format check</option>
+              <option value="pdf">PDF</option><option value="docx">Word</option>
+              <option value="pptx">PowerPoint</option><option value="xlsx">Excel</option>
+              <option value="dashboard">Interactive dashboard</option><option value="png">PNG chart</option>
+              <option value="csv">CSV</option><option value="zip">Source ZIP</option>
+              <option value="patch">Git patch</option><option value="bundle">Git bundle</option>
+            </select></label>
+          </div>
+          <p class="muted">Floki saves work history on this host. Public web access and file import require your permission. Terminal commands require separate approval in the isolated sandbox.</p>
+        </details>
+        <div class="composer-footer"><small id="option-summary" class="muted"></small>
           <button class="primary" id="submit-job" type="submit">Run objective</button>
         </div>
-        <p class="muted">Work goals, results and tool receipts are stored locally in the work history. Files are isolated by objective. Repository snapshots are opt-in; sandbox execution requires a configured Docker image and explicit approval.</p>
         <p id="work-error" class="error" role="alert" hidden></p>
       </form>
     </section>

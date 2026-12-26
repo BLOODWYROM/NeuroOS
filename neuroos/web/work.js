@@ -32,11 +32,34 @@
       if(version===searchVersion){matches=result.jobs;renderList();}
     }catch(err){if(version===searchVersion)error(err.message);}
   }
+  function summarizeOptions(){
+    const list=[];
+    for(const [id,label] of [["allow-memory","Memory"],["allow-mcp","MCP"],["allow-connector","GitHub"],
+      ["approve-writes","Review writes"],["direct-chat","Chat only"],["include-repo","Source snapshot"],
+      ["connected-write","Provider writes"],["external-allowed","Cloud model"]]){
+      if($(id).checked)list.push(label);
+    }
+    for(const id of ["connected-select","skill-select","agent-select","project-select"]){
+      if($(id).value)list.push($(id).selectedOptions[0].textContent);
+    }
+    if($("attachments").files.length)list.push($("attachments").files.length+" attached");
+    if(!["auto","none"].includes($("output-check").value))list.push($("output-check").selectedOptions[0].textContent);
+    $("option-summary").textContent=list.join(" · ")||"Ctrl / ⌘ + Enter to run";
+  }
+  $("work-form").addEventListener("change",summarizeOptions);
+  $("objective").onkeydown=e=>{
+    if(e.key==="Enter"&&(e.ctrlKey||e.metaKey)&&!e.isComposing){
+      e.preventDefault();$("work-form").requestSubmit();
+    }
+  };
+  summarizeOptions();
   function resetAccess(){
     for(const id of ["allow-network","deep-research","include-repo","new-project","continue-source",
       "allow-connector","allow-mcp","allow-memory","external-allowed","connected-write"])$(id).checked=false;
     $("connected-select").value="";$("connected-write-option").hidden=true;
     $("reuse-options").hidden=true;$("reuse-files").replaceChildren();
+    $("output-check").disabled=false;$("output-check").value="auto";$("direct-chat").checked=false;
+    summarizeOptions();
   }
   function followUp(j){
     resetAccess();
@@ -52,7 +75,7 @@
       label.append(box,document.createTextNode(" "+file.name));
       $("reuse-files").append(label);
     }
-    $("objective").focus();
+    summarizeOptions();$("objective").focus();
   }
   function select(id) {
     resetAccess();
@@ -252,6 +275,8 @@
       }
       detail.prepend(history);
     }
+    const requirements=j.events.find(e=>e.kind==="requirements");
+    if(requirements)detail.append(node("p","Required files · "+requirements.formats.join(", "),"muted"));
     const plan=[...j.events].reverse().find(e=>e.kind==="plan");
     if(plan){
       const list=node("ol",undefined,"task-plan");
@@ -422,7 +447,7 @@
       const files=[...$("attachments").files];if(files.length>3||files.reduce((n,f)=>n+f.size,0)>750000)throw Error("Attach up to three files totaling 750 KB");
       const attachments=await Promise.all(files.map(file=>new Promise((resolve,reject)=>{const reader=new FileReader();reader.onerror=()=>reject(Error("Attachment read failed"));reader.onload=()=>resolve({name:file.name,base64:reader.result.split(",")[1]});reader.readAsDataURL(file);})));
       const reuse=[...$("reuse-files").querySelectorAll("input:checked")].map(b=>({name:b.value,sha256:b.dataset.sha}));
-      const j=await request("jobs",{continue_source:$("continue-source").checked,reuse_files:reuse.length?reuse:null,goal:$("objective").value,effort:$("effort").value,approve_writes:$("approve-writes").checked,include_repository:$("include-repo").checked,new_project:$("new-project").checked,deep_research:$("deep-research").checked,network_allowed:$("allow-network").checked,agent_id:$("agent-select").value||null,parent_id:parentId,memory_enabled:$("allow-memory").checked,connector_allowed:$("allow-connector").checked,requested_model:$("model-select").value.trim()||null,skill_id:$("skill-select").value||null,connected_provider:$("connected-select").value||null,connected_write_allowed:!!$("connected-select").value&&$("connected-write").checked,direct_chat:$("direct-chat").checked,project_id:$("project-select").value||null,external_model_allowed:$("external-allowed").checked,mcp_allowed:$("allow-mcp").checked,attachments});
+      const j=await request("jobs",{output_check:$("direct-chat").checked?"none":$("output-check").value,continue_source:$("continue-source").checked,reuse_files:reuse.length?reuse:null,goal:$("objective").value,effort:$("effort").value,approve_writes:$("approve-writes").checked,include_repository:$("include-repo").checked,new_project:$("new-project").checked,deep_research:$("deep-research").checked,network_allowed:$("allow-network").checked,agent_id:$("agent-select").value||null,parent_id:parentId,memory_enabled:$("allow-memory").checked,connector_allowed:$("allow-connector").checked,requested_model:$("model-select").value.trim()||null,skill_id:$("skill-select").value||null,connected_provider:$("connected-select").value||null,connected_write_allowed:!!$("connected-select").value&&$("connected-write").checked,direct_chat:$("direct-chat").checked,project_id:$("project-select").value||null,external_model_allowed:$("external-allowed").checked,mcp_allowed:$("allow-mcp").checked,attachments});
       $("objective").value="";$("attachments").value="";select(j.id);
     }catch(err){error(err.message);}finally{sending=false;$("submit-job").disabled=false;}
   });
@@ -434,6 +459,8 @@
   };
   $("work-form").addEventListener("change",()=>{
     if(!$("allow-network").checked)$("deep-research").checked=false;
+    $("output-check").disabled=$("direct-chat").checked;
+    summarizeOptions();
   });
   $("model-select").addEventListener("change",()=>{$("external-option").hidden=!$("model-select").value.startsWith("openai:");$("external-allowed").checked=false;});
   $("allow-mcp").addEventListener("change",()=>{if($("allow-mcp").checked){for(const id of ["direct-chat","allow-network","allow-connector","allow-memory","external-allowed","include-repo"])$(id).checked=false;$("connected-select").value="";$("connected-write").checked=false;$("connected-write-option").hidden=true;}});

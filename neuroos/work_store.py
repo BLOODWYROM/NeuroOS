@@ -142,9 +142,17 @@ class WorkStore:
         job["pending"] = json.loads(job["pending"]) if job["pending"] else None
         return job
 
-    def create(self, goal: str, effort: str = "medium", approve_writes: bool = False, *, repo_path: Path | None = None, new_project: bool = False, network_allowed: bool = False, memory_enabled: bool = False, parent_id: str | None = None, agent_id: str | None = None, requested_model: str | None = None, connector_allowed: bool = False, attachments=None, skill_id=None, connected_provider=None, direct_chat=False, project_id=None, external_model_allowed=False, mcp_allowed=False, connected_write_allowed=False, deep_research=False, continue_source=False, reuse_files=None) -> dict:
+    def create(self, goal: str, effort: str = "medium", approve_writes: bool = False, *, repo_path: Path | None = None, new_project: bool = False, network_allowed: bool = False, memory_enabled: bool = False, parent_id: str | None = None, agent_id: str | None = None, requested_model: str | None = None, connector_allowed: bool = False, attachments=None, skill_id=None, connected_provider=None, direct_chat=False, project_id=None, external_model_allowed=False, mcp_allowed=False, connected_write_allowed=False, deep_research=False, continue_source=False, reuse_files=None, output_check=None) -> dict:
         if not isinstance(goal, str) or not goal.strip() or len(goal) > 6000:
             raise ValueError("Goal must contain 1–6000 characters")
+        from .workflow import select_outputs, short_chat
+        required = select_outputs(goal, output_check)
+        if required and direct_chat:
+            raise ValueError("Use tool mode to generate an output file")
+        if (output_check=="auto" and effort=="auto" and direct_chat is False and short_chat(goal)
+                and not any((parent_id, attachments, agent_id, skill_id, memory_enabled, repo_path, new_project,
+                             network_allowed, connected_provider, connector_allowed, mcp_allowed, requested_model))):
+            direct_chat = True
         if type(continue_source) is not bool or (continue_source and (new_project or repo_path is not None or direct_chat)):
             raise ValueError("Choose one source workspace and use tool mode")
         if continue_source or reuse_files is not None:
@@ -171,10 +179,10 @@ class WorkStore:
                 attachments.append({"name":file["name"], "base64":base64.b64encode(data).decode("ascii")})
         if type(deep_research) is not bool or (deep_research and not network_allowed):
             raise ValueError("Deep research requires explicit public web permission")
-        if effort=="auto" and deep_research:
+        if effort=="auto" and (deep_research or len(required)>1):
             effort="extra_high"
         if effort=="auto":
-            effort="extra_high" if len(goal)>2500 else "high" if network_allowed or new_project or repo_path or attachments or continue_source else "instant" if direct_chat and len(goal)<200 else "medium"
+            effort="extra_high" if len(goal)>2500 else "high" if required or network_allowed or new_project or repo_path or attachments or continue_source else "instant" if direct_chat and len(goal)<200 else "medium"
         if not isinstance(effort, str) or effort not in EFFORTS or type(approve_writes) is not bool or type(network_allowed) is not bool or type(memory_enabled) is not bool or type(connector_allowed) is not bool:
             raise ValueError("Invalid execution settings")
         if type(mcp_allowed) is not bool or (mcp_allowed and (network_allowed or connector_allowed or connected_provider or direct_chat or external_model_allowed or attachments or repo_path or memory_enabled)):
@@ -274,6 +282,9 @@ class WorkStore:
                 for name,kind,content,sha in input_records:
                     db.execute("INSERT INTO work_inputs VALUES(?,?,?,?,?)",(job_id,name,kind,content,sha))
                 self._event(db, job_id, "queued", {"message": "Objective queued for the work service"})
+                if required:
+                    self._event(db, job_id, "requirements", {"message":"Check output files: "+", ".join(required),
+                                                            "formats":required})
                 if repo_info:
                     self._event(db, job_id, "repository", {"message": "Continued source snapshot" if continue_source else "Source workspace prepared" if new_project else "Authorized committed source snapshot imported", **repo_info})
         except BaseException:
@@ -332,7 +343,8 @@ class WorkStore:
             self._event(db, job_id, kind, data)
 
     def update(self, job_id: str, expected: str, status: str, message: str,
-               *, output: str | None = None, pending: dict | None = None) -> bool:
+               *, output: str | None = None, pending: dict | None = None,
+               final_events=()) -> bool:
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             if status in ("queued","running","awaiting_approval","paused") and not self.execution_enabled(db):return False
@@ -340,6 +352,8 @@ class WorkStore:
                                   WHERE id=? AND status=?""",
                                  (status, now(), output, json.dumps(pending) if pending else None, job_id, expected)).rowcount
             if changed:
+                for kind, payload in final_events:
+                    self._event(db, job_id, kind, payload)
                 self._event(db, job_id, status, {"message": message})
             return bool(changed)
 

@@ -77,3 +77,26 @@ neuroos doctor --require-model --require-docker --require-ui
 The doctor exits nonzero when optional required runtimes are unavailable.
 The five actual integration gates use CI or an explicitly provisioned local
 environment. See [release readiness](release-readiness.md) for remaining limits.
+
+### Extended acceptance scenarios
+
+- Attach a short CSV under **Files, projects and tool permissions**, select
+  **Interactive dashboard** as the required output and enable **Approve each
+  file write**. Ask Floki to group a decimal column by a category. Verify
+  that the proposed column names are correct before approval. Compare group
+  totals against the input, filter rows in Preview and open the downloaded
+  HTML offline.
+- Choose **Deep research** and include URLs from two distinct public sites.
+  Check the quoted passages, limitations, source assessments and downloaded
+  report. Public authorization resets on the next request.
+- Choose **New source project**, request a source file and then **Continue
+  conversation**. Select the source copy and request another edit and an
+  independent Git bundle. Review the exact approval and compare the branch
+  contents against the original.
+- The file check detects common English creation requests in the web composer.
+  For ambiguous phrasing, set **Required output** explicitly. A file result
+  needs a valid receipt for the matching creator and file extension. This
+  checks delivery, not the accuracy of the contents. Explicit direct chat skips
+  tools. Local worker decision calls can retry once after a service error,
+  within quota, using a configured local model. Pinned and cloud models are
+  never changed by the retry.

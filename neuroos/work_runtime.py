@@ -19,7 +19,7 @@ from .research import Research, PublicHTTP, clean_text
 from .browser import BrowserManager
 from .personal import PersonalStore, EmbeddingGateway
 from .components import validate_components
-from .workflow import Feedback, PLAN_GUIDE, RESEARCH_GUIDE, check_plan, check_review
+from .workflow import Feedback, PLAN_GUIDE, RESEARCH_GUIDE, check_outputs, check_plan, check_review
 from .inputs import normalize_image
 from .quota import ModelBudget,QuotaExceeded
 
@@ -115,6 +115,22 @@ class OllamaGateway:
                                  "Otherwise continue with the next unfinished step.",
                     "answer_format": {"kind": "answer", "text": "Your answer", "evidence": [last["seq"]]},
                 })})
+        if context.get("required_output_formats"):
+            required = context["required_output_formats"]
+            if not observations and required == ["dashboard"] and any(
+                    x["name"].lower().endswith(".csv") for x in context["attachments_untrusted"]):
+                messages.append({"role":"user","content":json.dumps({
+                    "next_step":"For grouped numeric CSV analysis, prefer analyze_csv. Choose real column names and filename from the attachment. Return a tools decision only.",
+                    "format":{"kind":"tools","calls":[{"tool":"analyze_csv","arguments":{
+                        "origin":"attachment","csv":"<filename.csv>","group":"<category header>",
+                        "value":"<numeric header>","name":"<report.html>"}}]}})})
+            if observations and observations[-1].get("ok") and observations[-1].get("result",{}).get("artifact"):
+                item = observations[-1]
+                if item["seq"] in context["prior_receipt_ids"]:
+                    messages.append({"role":"user","content":json.dumps({
+                        "completed_output":item["result"]["artifact"],"receipt_id":item["seq"],
+                        "next_step":"The file already exists. Do not recreate it. If the objective is satisfied return a final answer using its receipt ID, otherwise continue the remaining steps.",
+                        "answer_format":{"kind":"answer","text":"Describe the actual result","evidence":[item["seq"]]}})})
         response = planner.request({
             "model": planner.model, "stream": False, "format": "json",
             "messages": messages,
@@ -400,6 +416,10 @@ class WorkRuntime:
                         except (ValueError,OSError):
                             pass
                 job["_has_images"]=bool(images)
+                if not job.get("requested_model") and not images:
+                    fallback = next((e["model"] for e in reversed(job["events"]) if e["kind"]=="fallback"), None)
+                    if fallback:
+                        job["requested_model"] = fallback
                 try:
                     model = self.model.name_for_job(job) if hasattr(self.model,"name_for_job") else self.model.name_for(job["effort"])
                 except ValueError as exc:
@@ -430,6 +450,10 @@ class WorkRuntime:
                            "prior_receipt_ids": [e["seq"] for e in receipts if self._receipt_valid(e, ws, current_fingerprint)],
                            "remaining_rounds": EFFORTS[job["effort"]] - job["rounds"] - 1,
                            "recent_errors": [e["message"] for e in job["events"] if e["kind"] == "invalid_decision"][-3:]}
+                required = next((e["formats"] for e in job["events"] if e["kind"]=="requirements"), [])
+                if required:
+                    context["required_output_formats"] = required
+                    context["delivery_rule"] = "Create each requested output file and cite its successful receipt. If impossible, return blocked."
                 previous = next((e["steps"] for e in reversed(job["events"]) if e["kind"] == "plan"), None)
                 if previous or job["effort"] in ("high", "extra_high"):
                     context["planning"] = {"instructions": PLAN_GUIDE, "steps": previous or []}
@@ -462,8 +486,23 @@ class WorkRuntime:
                     self.store.event(job_id, "invalid_decision", {"message": "Model output rejected: " + type(exc).__name__})
                     continue
                 except (OSError, RuntimeError) as exc:
+                    # Retry only an uncommitted local inference request. Never replay a tool,
+                    # charge another provider or change a user-selected model.
+                    if (not job.get("requested_model") and not images and not job.get("external_model_allowed")
+                            and job["rounds"] + 1 < EFFORTS[job["effort"]] and self.active(job_id)
+                            and not any(e["kind"]=="fallback" for e in job["events"])):
+                        local = getattr(self.model, "local", self.model)
+                        if isinstance(local,OllamaGateway):
+                            alternate = local.default if local.default != model else local.name_for("high")
+                            if not alternate.startswith("openai:") and alternate in local.allowed:
+                                self.store.event(job_id,"fallback",{"model":alternate,
+                                    "message":"Retrying local inference with "+alternate})
+                                time.sleep(0.25)
+                                continue
+                    if not self.active(job_id):
+                        return
                     self.store.update(job_id, "running", "blocked", "Model service unavailable",
-                                      output=f"Local model request failed ({type(exc).__name__}). Check the worker's Ollama configuration.")
+                                      output=f"Model request failed ({type(exc).__name__}). Check the selected model service.")
                     return
                 if not self.active(job_id):
                     return
@@ -476,6 +515,12 @@ class WorkRuntime:
                     if ids and not all(n in by_id and self._receipt_valid(by_id[n], ws) for n in ids):
                         self.store.event(job_id, "invalid_decision", {"message": "Referenced evidence missing, failed or changed"})
                         continue
+                    try:
+                        check_outputs(required, receipts, ids)
+                    except Feedback as exc:
+                        self.store.event(job_id, "invalid_decision", {"message": str(exc)})
+                        continue
+                    final_events = []
                     citations = decision.get("citations", [])
                     observed = [e for e in receipts if e["ok"] and "web_source" in e["result"]]
                     allowed = {e["result"]["web_source"]["id"] for e in observed if self._receipt_valid(e,ws)}
@@ -492,8 +537,8 @@ class WorkRuntime:
                                            for e in observed):
                                     raise ValueError("Citation quote was not observed")
                             review = check_review(decision.get("review"), verified) if job.get("deep_research") else None
-                            self.store.event(job_id,"citations",{"message":"Source references and quotations verified",
-                                                                 "sources":verified, "review":review})
+                            final_events.append(("citations",{"message":"Source references and quotations verified",
+                                                               "sources":verified, "review":review}))
                             cited_ids={item["id"] for item in verified}
                             ids=list(dict.fromkeys([*ids,*[e["seq"] for e in observed if e["result"]["web_source"]["id"] in cited_ids
                                                         and self._receipt_valid(e,ws)]]))
@@ -508,14 +553,15 @@ class WorkRuntime:
                         ids = []
                     if ids:
                         status, message = "delivered", "Referenced tool outputs verified; objective semantics not independently certified"
-                        self.store.event(job_id, "verification", {"message": message, "receipt_ids": ids})
+                        final_events.append(("verification", {"message": message, "receipt_ids": ids}))
                     elif receipts:
                         status, message = "reported_done", "Answer lacks verified tool evidence"
                     else:
                         status, message = "answered", "Direct model answer; not tool-verified"
                     if decision.get("components"):
-                        self.store.event(job_id,"components",{"message":"Validated structured response","components":decision["components"]})
-                    self.store.update(job_id, "running", status, message, output=decision["text"])
+                        final_events.append(("components",{"message":"Validated structured response","components":decision["components"]}))
+                    if not self.store.update(job_id, "running", status, message, output=decision["text"], final_events=final_events):
+                        self.active(job_id)
                     return
                 calls = decision["calls"]
                 completed = {r["expression"].strip(): r["seq"] for r in receipts

@@ -202,3 +202,29 @@ class ReleaseGates(unittest.TestCase):
             self.assertRegex(result["output"], r"\b42\b")
             self.assertEqual(sum(e["kind"]=="receipt" and e["tool"]=="calculate" and e["ok"] for e in result["events"]),1)
             self.assertTrue(any(x["kind"]=="receipt" and x["tool"]=="calculate" and x["ok"] and x["result"]["value"]=="42" for x in result["events"]))
+
+            # End-to-end, model-selected file creation, approval, restart and readback.
+            import base64
+            from neuroos.dashboards import dashboard_schema
+            data=b"Region,Sales\nNorth,10\nSouth,7\nNorth,18\n"
+            report=store.create("Create an interactive dashboard from sales.csv. Group Sales by Region. "
+                                "Use analyze_csv on the attachment and cite its actual receipt when finished.",
+                                "medium",approve_writes=True,output_check="dashboard",
+                                attachments=[{"name":"sales.csv","base64":base64.b64encode(data).decode()}])
+            WorkRuntime(store,gateway).run(store.claim())
+            wait=store.get(report["id"])
+            self.assertEqual(wait["status"],"awaiting_approval",wait["events"])
+            self.assertEqual(wait["pending"]["call"]["tool"],"analyze_csv")
+            self.assertEqual(Workspace(store.artifact_dir(report["id"])).list(),[])
+            store.decide(report["id"],True,wait["pending"]["id"])
+            reopened=WorkStore(root)
+            WorkRuntime(reopened,gateway).run(reopened.claim())
+            result=reopened.get(report["id"])
+            self.assertEqual(result["status"],"delivered",result["events"])
+            receipts=[e for e in result["events"] if e["kind"]=="receipt" and e["ok"] and e["tool"]=="analyze_csv"]
+            self.assertEqual(len(receipts),1)
+            output=receipts[0]["result"]["artifact"]
+            workspace=Workspace(reopened.artifact_dir(report["id"]))
+            self.assertEqual(workspace.info(output["name"]),output)
+            table=dashboard_schema(workspace.read(output["name"]))["components"][0]
+            self.assertEqual({row[0]:row[2] for row in table["rows"]},{"North":"28","South":"7"})

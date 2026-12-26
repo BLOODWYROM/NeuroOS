@@ -119,3 +119,65 @@ def compact_thread(turns, goal):
         result.append({**t, "goal": prompt[:550 if older else 1000],
                        "output": answer[offset:offset+length], "excerpt": True, "turn": idx+1})
     return result
+
+
+# These types are produced by handlers that generate and check real bytes.
+OUTPUTS = {
+    "docx": ("create_document", "create_report"),
+    "pptx": ("create_document", "create_report"),
+    "pdf": ("create_document", "create_report"),
+    "xlsx": ("create_workbook", "create_spreadsheet"),
+    "csv": ("create_artifact",),
+    "png": ("create_chart", "browser_preview"),
+    "dashboard": ("create_dashboard", "analyze_csv"),
+    "zip": ("repo_export_zip",),
+    "bundle": ("repo_export_branch",),
+    "patch": ("repo_export_patch",),
+}
+
+
+def select_outputs(goal, selection):
+    """Conservative English hints. These never authorize any additional tools."""
+    import re
+
+    if selection is None or selection=="none":
+        return []
+    if selection!="auto":
+        if not isinstance(selection, str) or selection not in OUTPUTS:
+            raise ValueError("Unknown output format")
+        return [selection]
+    prompt = goal.strip().casefold()
+    if not re.match(r"^(?:please )?(?:create|make|build|produce|generate|export|deliver|save|prepare|give me)\b",prompt):
+        return []
+    # Avoid interpreting conversions, explanations and alternative formats as
+    # requests to create every mentioned input.
+    if re.search(r"\b(?:or|from|without|using|instead|how to|about|don.t|not)\b",prompt):
+        prompt = re.split(r"\b(?:from|using|about)\b",prompt,1)[0]
+        if re.search(r"\b(?:or|without|instead|how to|don.t|not)\b",prompt):
+            return []
+    aliases = {"docx":"word document","xlsx":"excel workbook","pptx":"powerpoint","dashboard":"interactive dashboard"}
+    selected = []
+    for key in OUTPUTS:
+        terms = [key] if key!="dashboard" else []
+        if key in aliases:
+            terms.append(aliases[key])
+        if re.search(r"\b(?:"+"|".join(terms)+r")\b",prompt):
+            selected.append(key)
+    return selected
+
+
+def check_outputs(required, receipts, ids):
+    for suffix in required:
+        extension = ".html" if suffix=="dashboard" else "."+suffix
+        if not any(r["seq"] in ids and r["ok"] and r["tool"] in OUTPUTS[suffix] and
+                   r["result"].get("artifact",{}).get("name","").lower().endswith(extension)
+                   for r in receipts):
+            raise Feedback("Missing verified "+suffix+" output. Use "+" or ".join(OUTPUTS[suffix])+
+                           " and reference its valid receipt, or return blocked.")
+
+
+def short_chat(goal):
+    import re
+
+    return bool(re.fullmatch(r"(?:hi|hello|hey|thanks|thank you|good (?:morning|afternoon|evening)|how are you)"
+                             r"(?: floki)?[.!? ]*", goal.casefold().strip()))

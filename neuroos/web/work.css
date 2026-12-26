@@ -96,3 +96,30 @@
 #work-form label{max-width:100%;overflow-wrap:anywhere}
 #work-form select,#attachments{max-width:100%}
 @media(max-width:900px){#runtime-badge{display:none}}
+#work-settings{padding:10px 0;border-block:1px solid var(--line)}
+#work-settings summary,.job-sidebar summary,#job-detail summary{cursor:pointer;padding:6px 0;line-height:1.4;font-size:.9rem}
+.settings-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:14px;padding:14px 0}
+.settings-grid label:first-child{grid-column:1/-1}
+.settings-grid select{display:block;width:100%;padding:9px;border:1px solid var(--line);border-radius:8px;margin-top:6px}
+.composer-footer{display:flex;align-items:center;gap:12px;justify-content:space-between}
+#option-summary{overflow-wrap:anywhere}
+#submit-job{flex-shrink:0}
+#work-form textarea{border-radius:14px;padding:14px;line-height:1.5}
+#work-form input[type=checkbox]{accent-color:#38af96}
+#work-form .muted{font-size:.82rem}
+#work-form .composer-options{justify-content:flex-start}
+#work-form .composer-options label{display:flex;gap:5px;align-items:center;min-width:0}
+#work-form .composer-options select{min-width:0;flex:1}
+#job-detail h2{white-space:pre-wrap}
+#file-preview{overflow-wrap:anywhere}
+.job-sidebar .job-list{margin-bottom:12px}
+@media(max-width:700px){
+  .work-main{grid-row:1}
+  .work-layout .card{padding:14px}
+  .work-main #job-detail{min-height:100px}
+  .work-main{gap:10px}
+  .work-layout{margin-top:12px}
+  .work-inspector{grid-row:2}
+  .job-sidebar{grid-row:3}
+  .head-right{gap:4px}
+}
