@@ -360,7 +360,7 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_p
                         return self.json_response(personal.save_skill(**data))
                     if path == "/api/work/memory" and set(data)<= {"scope","content","memory_id"} and {"scope","content"}<=set(data):
                         return self.json_response(personal.save_memory(**data))
-                    if path == "/api/work/schedules" and set(data)<= {"agent_id","goal","effort","interval_seconds","network_allowed","memory_enabled"} and {"agent_id","goal","effort","interval_seconds"}<=set(data):
+                    if path == "/api/work/schedules" and set(data)<= {"agent_id","goal","effort","interval_seconds","network_allowed","memory_enabled","calendar","deep_research"} and {"agent_id","goal","effort","interval_seconds"}<=set(data):
                         return self.json_response(personal.create_schedule(**data),201)
                     personal_action=re.fullmatch(r"/api/work/(agents|memory|schedules|skills|projects|triggers)/([0-9a-f]{32})/(disable|delete|toggle)",path)
                     if personal_action:

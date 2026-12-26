@@ -100,3 +100,24 @@ live Ollama, GitHub token, Brave API, or Docker/Chromium instance. UI browser
 rendering still needs a compatible Chromium installation. This implementation
 is not ready for public hosting: local credentials/data, single process
 worker, cooperative cancellation and lack of tenant isolation remain.
+
+## Calendar schedules and portable skills
+
+In the assistant panel, choose an interval, daily, weekdays or weekly.
+Calendar rules store the selected wall time and IANA timezone. The browser
+suggests its local zone. The worker needs an installed zone database. For
+daylight saving, a repeated time runs on the first occurrence, and a missing
+time advances by the size of the clock change. Missed runs coalesce. A running
+or approval-pending objective prevents another copy. The worker must be online
+to enqueue work. Pausing future runs does not cancel existing jobs.
+
+Scheduled source comparisons require public web opt-in and use the same
+citation and review requirements as interactive deep research. Review access
+before enabling a recurring task. If a new host lacks a configured timezone,
+the worker pauses the affected schedule.
+
+Skills can be downloaded as JSON with exactly three fields, `format` set to
+`floki-skill-v1`, `name` and `instructions`. Import opens a review draft.
+Only saving it adds the skill, and selecting it on a later objective applies
+the instructions. Export contains no permission settings, secrets from the
+vault or executable extensions. Do not add secrets to instruction text.

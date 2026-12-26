@@ -10,6 +10,8 @@ import re
 import time
 import uuid
 from collections import Counter
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from .memory import now
 from .work_store import EFFORTS
 
@@ -26,6 +28,39 @@ def identity(value):
     if not isinstance(value,str) or not re.fullmatch(r"[0-9a-f]{32}",value):
         raise ValueError("Invalid record ID")
     return value
+
+
+def next_run(timestamp, interval_seconds, calendar=None):
+    """Calendar uses local wall time, once per selected day, across DST changes."""
+    if calendar is None:
+        return timestamp + interval_seconds
+    if not isinstance(calendar, dict) or set(calendar) != {"time", "timezone", "days"}:
+        raise ValueError("Specify the local time, timezone and weekdays")
+    zone, clock, days = calendar["timezone"], calendar["time"], calendar["days"]
+    if (not isinstance(zone,str) or not re.fullmatch(r"[A-Za-z0-9_+/-]{1,80}",zone)
+            or not isinstance(clock,str) or not re.fullmatch(r"([01][0-9]|2[0-3]):[0-5][0-9]",clock)
+            or not isinstance(days,list) or not 1<=len(days)<=7
+            or any(type(d) is not int or not 0<=d<=6 for d in days) or len(set(days))!=len(days)):
+        raise ValueError("Choose valid weekdays, IANA timezone and HH:MM time")
+    try:
+        tz = ZoneInfo(zone)
+    except (ZoneInfoNotFoundError,ValueError) as exc:
+        raise ValueError("Timezone unavailable on this worker") from exc
+    hour,minute = map(int,clock.split(":"))
+    today = datetime.fromtimestamp(timestamp,tz).date()
+    for offset in range(8):
+        day = today + timedelta(days=offset)
+        if day.weekday() in days:
+            # First occurrence on a fold. A missing time advances by the DST gap.
+            candidate = datetime(day.year,day.month,day.day,hour,minute,tzinfo=tz,fold=0).timestamp()
+            if candidate > timestamp:
+                return candidate
+    raise ValueError("Could not compute next schedule")
+
+
+def advance(row, timestamp):
+    calendar = json.loads(row["calendar_rule"]) if row["calendar_rule"] else None
+    return next_run(timestamp, row["interval_seconds"], calendar)
 
 
 class PersonalStore:
@@ -62,6 +97,12 @@ class PersonalStore:
                     created TEXT NOT NULL,last_job_id TEXT
                 );
             """)
+            db.execute("BEGIN IMMEDIATE")
+            columns={row["name"] for row in db.execute("PRAGMA table_info(schedules)")}
+            if "calendar_rule" not in columns:
+                db.execute("ALTER TABLE schedules ADD COLUMN calendar_rule TEXT")
+            if "deep_research" not in columns:
+                db.execute("ALTER TABLE schedules ADD COLUMN deep_research INTEGER NOT NULL DEFAULT 0")
 
     def list(self):
         with self.store.connect() as db:
@@ -242,13 +283,16 @@ class PersonalStore:
             if not db.execute("DELETE FROM personal_skills WHERE id=?",(skill_id,)).rowcount:
                 raise ValueError("Skill not found")
 
-    def create_schedule(self, agent_id, goal, effort, interval_seconds, network_allowed=False,memory_enabled=False):
+    def create_schedule(self, agent_id, goal, effort, interval_seconds, network_allowed=False,memory_enabled=False, calendar=None, deep_research=False):
         agent=self.agent(agent_id)
         if not agent["enabled"]:
             raise ValueError("Assistant disabled")
         goal=text(goal,6000,"scheduled objective")
         if not isinstance(effort,str) or effort not in EFFORTS or type(interval_seconds) is not int or not 900<=interval_seconds<=604800 or type(network_allowed) is not bool or type(memory_enabled) is not bool:
             raise ValueError("Schedule must be 15 minutes to seven days with explicit permissions")
+        if type(deep_research) is not bool or (deep_research and not network_allowed):
+            raise ValueError("Scheduled research needs explicit public web permission")
+        due = next_run(time.time(),interval_seconds,calendar)
         schedule_id=uuid.uuid4().hex
         with self.store.connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -257,8 +301,11 @@ class PersonalStore:
                 raise ValueError("Assistant disabled")
             if db.execute("SELECT count(*) FROM schedules").fetchone()[0]>=100:
                 raise ValueError("Schedule limit reached")
-            db.execute("INSERT INTO schedules VALUES(?,?,?,?,?,?,1,?,?,?,NULL)",
-                       (schedule_id,agent_id,goal,effort,interval_seconds,time.time()+interval_seconds,network_allowed,memory_enabled,now()))
+            db.execute("""INSERT INTO schedules (id,agent_id,goal,effort,interval_seconds,next_run,enabled,
+                        network_allowed,memory_enabled,created,last_job_id,calendar_rule,deep_research)
+                        VALUES(?,?,?,?,?,?,1,?,?,?,NULL,?,?)""",
+                       (schedule_id,agent_id,goal,effort,interval_seconds,due,network_allowed,memory_enabled,now(),
+                        json.dumps(calendar) if calendar else None,deep_research))
         return {"id":schedule_id}
 
     def set_schedule(self, schedule_id, enabled):
@@ -272,7 +319,7 @@ class PersonalStore:
             if row is None or (enabled and not row["agent_enabled"]):
                 raise ValueError("Schedule or active assistant not found")
             db.execute("UPDATE schedules SET enabled=?,next_run=? WHERE id=?",
-                       (enabled,time.time()+row["interval_seconds"],schedule_id))
+                       (enabled,advance(row,time.time()) if enabled else row["next_run"],schedule_id))
 
     def delete_schedule(self,schedule_id):
         identity(schedule_id)
@@ -293,17 +340,26 @@ class PersonalStore:
                 if db.execute("SELECT count(*) FROM jobs").fetchone()[0]>=500:break
                 if db.execute("SELECT count(*) FROM jobs WHERE status IN ('queued','running','awaiting_approval','cancel_requested','paused','pause_requested')").fetchone()[0]>=50:
                     break
+                try:
+                    due_at=advance(s,t)
+                except ValueError:
+                    # A migrated host may lack the previous timezone. Never run
+                    # the task at a guessed local time or stop unrelated jobs.
+                    db.execute("UPDATE schedules SET enabled=0 WHERE id=?",(s["id"],))
+                    continue
                 active=db.execute("SELECT 1 FROM jobs WHERE schedule_id=? AND status IN ('queued','running','awaiting_approval','cancel_requested','paused','pause_requested')",(s["id"],)).fetchone()
                 if active:
-                    db.execute("UPDATE schedules SET next_run=? WHERE id=?",(t+s["interval_seconds"],s["id"]))
+                    db.execute("UPDATE schedules SET next_run=? WHERE id=?",(due_at,s["id"]))
                     continue
                 job_id=uuid.uuid4().hex;stamp=now()
                 db.execute("""INSERT INTO jobs(id,goal,effort,status,created,updated,approve_writes,network_allowed,
                             memory_enabled,agent_id,agent_instructions,schedule_id) VALUES(?,?,?,'queued',?,?,0,?,?,?,?,?)""",
                            (job_id,s["goal"],s["effort"],stamp,stamp,s["network_allowed"],s["memory_enabled"],
                             s["agent_id"],s["instructions"],s["id"]))
+                if s["deep_research"]:
+                    db.execute("UPDATE jobs SET deep_research=1 WHERE id=?",(job_id,))
                 self.store._event(db,job_id,"queued",{"message":"Scheduled objective queued","schedule_id":s["id"],"agent":s["name"]})
-                db.execute("UPDATE schedules SET next_run=?,last_job_id=? WHERE id=?",(t+s["interval_seconds"],job_id,s["id"]))
+                db.execute("UPDATE schedules SET next_run=?,last_job_id=? WHERE id=?",(due_at,job_id,s["id"]))
                 enqueued.append(job_id)
         return enqueued
 

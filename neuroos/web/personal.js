@@ -15,14 +15,29 @@
    $("agent-records").replaceChildren(...agents.map(a=>{const r=node("div");r.append(node("strong",a.name),button("Edit",()=>{agentId=a.id;$("agent-name").value=a.name;$("agent-instructions").value=a.instructions;}),button("Disable",async()=>{await api("agents/"+a.id+"/disable",{});await refresh();}));return r;}));
    $("memory-records").replaceChildren(...state.memory.map(m=>{const r=node("div");r.append(node("p",m.content),node("small",m.scope==="global"?"Global":state.agents.find(a=>"agent:"+a.id===m.scope)?.name||state.projects.find(p=>"project:"+p.id===m.scope)?.name||"Inactive scope"),button("Edit",()=>{memoryId=m.id;$("memory-scope").value=m.scope;$("memory-content").value=m.content;}),button("Delete",async()=>{await api("memory/"+m.id+"/delete",{});await refresh();}));return r;}));
    options("skill-select",[["","None"],...state.skills.map(x=>[x.id,x.name])]);
-   $("skill-records").replaceChildren(...state.skills.map(x=>{const r=node("div");r.append(node("strong",x.name),button("Edit",()=>{skillId=x.id;$("skill-name").value=x.name;$("skill-instructions").value=x.instructions;}),button("Delete",async()=>{await api("skills/"+x.id+"/delete",{});await refresh();}));return r;}));
+   $("skill-records").replaceChildren(...state.skills.map(x=>{const r=node("div");r.append(node("strong",x.name),button("Export",()=>{
+     const json=JSON.stringify({format:"floki-skill-v1",name:x.name,instructions:x.instructions},null,2);
+     const link=node("a");link.href=URL.createObjectURL(new Blob([json],{type:"application/json"}));
+     link.download="floki-skill.json";link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+   }),button("Edit",()=>{$("skill-clear").click();skillId=x.id;$("skill-name").value=x.name;$("skill-instructions").value=x.instructions;}),button("Delete",async()=>{await api("skills/"+x.id+"/delete",{});await refresh();}));return r;}));
    $("trigger-panel").hidden=!state.hosted;options("trigger-agent",choices);
    $("trigger-records").replaceChildren(...state.triggers.map(t=>{const row=node("div");row.append(node("p",t.goal),node("small",t.enabled?"Active":"Disabled"),button("Revoke trigger",async()=>{await api("triggers/"+t.id+"/delete",{});await refresh();}));return row;}));
-   $("schedule-records").replaceChildren(...state.schedules.map(s=>{const r=node("div");r.append(node("p",s.goal),node("small",s.enabled?"Next run: "+new Date(s.next_run*1000).toLocaleString():"Paused"),button(s.enabled?"Pause":"Resume",async()=>{await api("schedules/"+s.id+"/toggle",{enabled:!s.enabled});await refresh();}),button("Delete",async()=>{await api("schedules/"+s.id+"/delete",{});await refresh();}));return r;}));
+   $("schedule-records").replaceChildren(...state.schedules.map(s=>{const r=node("div");r.append(node("p",s.goal),node("small",s.enabled?"Next run · "+new Date(s.next_run*1000).toLocaleString(undefined,
+     s.calendar_rule?{timeZone:JSON.parse(s.calendar_rule).timezone,timeZoneName:"short"}:{}):"Paused"),button(s.enabled?"Pause":"Resume",async()=>{await api("schedules/"+s.id+"/toggle",{enabled:!s.enabled});await refresh();}),button("Delete",async()=>{await api("schedules/"+s.id+"/delete",{});await refresh();}));return r;}));
  }
  async function run(fn){$("personal-error").textContent="";try{await fn();}catch(e){$("personal-error").textContent=e.message;}}
  const form=(id,fn)=>$(id).addEventListener("submit",e=>{e.preventDefault();run(fn);});
- $("skill-clear").onclick=()=>{skillId=null;$("skill-form").reset();};
+ $("skill-clear").onclick=()=>{skillId=null;$("skill-form").reset();$("skill-review").hidden=true;};
+ $("skill-import").onchange=()=>run(async()=>{
+   const file=$("skill-import").files[0];if(!file)return;
+   if(file.size>25000)throw Error("Skill file too large");
+   const skill=JSON.parse(await file.text());
+   if(!skill||Object.keys(skill).sort().join(",")!=="format,instructions,name"||skill.format!=="floki-skill-v1"||
+     typeof skill.name!=="string"||typeof skill.instructions!=="string"||!skill.name.trim()||!skill.instructions.trim()||
+     skill.name.length>80||skill.instructions.length>3000)throw Error("Invalid Floki instruction skill");
+   $("skill-clear").click();$("skill-review").hidden=false;
+   $("skill-name").value=skill.name;$("skill-instructions").value=skill.instructions;
+ });
  form("skill-form",async()=>{await api("skills",{name:$("skill-name").value,instructions:$("skill-instructions").value,skill_id:skillId});$("skill-clear").click();await refresh();});
  $("agent-clear").onclick=()=>{agentId=null;$("agent-form").reset();};
  $("memory-clear").onclick=()=>{memoryId=null;$("memory-form").reset();};
@@ -30,7 +45,25 @@
  form("trigger-form",async()=>{const r=await api("triggers",{agent_id:$("trigger-agent").value,goal:$("trigger-goal").value,effort:"medium",network_allowed:$("trigger-web").checked,memory_enabled:false});$("trigger-secret").hidden=false;$("trigger-secret").textContent="URL: "+r.url+"\nAuthorization: Bearer "+r.token+"\nPOST JSON: {\"event_id\":\"unique-event-id\"}\nCopy now; secret will not be displayed again.";$("trigger-form").reset();await refresh();});
  form("agent-form",async()=>{await api("agents",{name:$("agent-name").value,instructions:$("agent-instructions").value,agent_id:agentId});$("agent-clear").click();await refresh();});
  form("memory-form",async()=>{await api("memory",{scope:$("memory-scope").value,content:$("memory-content").value,memory_id:memoryId});$("memory-clear").click();await refresh();});
- form("schedule-form",async()=>{await api("schedules",{agent_id:$("schedule-agent").value,goal:$("schedule-goal").value,effort:"medium",interval_seconds:Number($("schedule-min").value)*60,network_allowed:$("schedule-web").checked,memory_enabled:$("schedule-memory").checked});$("schedule-form").reset();await refresh();});
+ function showSchedule(){
+   const mode=$("schedule-mode").value,interval=mode==="interval";
+   $("schedule-clock").hidden=interval;$("schedule-day").hidden=mode!=="weekly";
+   $("schedule-min").disabled=!interval;$("interval-field").hidden=!interval;
+   $("schedule-time").required=!interval;$("schedule-zone").required=!interval;
+ }
+ $("schedule-mode").onchange=showSchedule;
+ $("schedule-zone").defaultValue=Intl.DateTimeFormat().resolvedOptions().timeZone||"UTC";
+ $("schedule-deep").onchange=()=>{if($("schedule-deep").checked)$("schedule-web").checked=true;};
+ $("schedule-web").onchange=()=>{if(!$("schedule-web").checked)$("schedule-deep").checked=false;};
+ form("schedule-form",async()=>{
+   const mode=$("schedule-mode").value,deep=$("schedule-deep").checked;
+   const calendar=mode==="interval"?null:{time:$("schedule-time").value,timezone:$("schedule-zone").value,
+     days:mode==="weekly"?[$("schedule-day").selectedIndex]:mode==="weekdays"?[0,1,2,3,4]:[0,1,2,3,4,5,6]};
+   await api("schedules",{agent_id:$("schedule-agent").value,goal:$("schedule-goal").value,
+     effort:deep?"extra_high":"medium",interval_seconds:calendar?86400:Number($("schedule-min").value)*60,
+     network_allowed:$("schedule-web").checked,memory_enabled:$("schedule-memory").checked,calendar,deep_research:deep});
+   $("schedule-form").reset();showSchedule();await refresh();
+ });
  $("personal-panel").addEventListener("toggle",()=>{if($("personal-panel").open)run(refresh);});
  function writeOption(){
    const selected=$("connected-select").selectedOptions[0];
