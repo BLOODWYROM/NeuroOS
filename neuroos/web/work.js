@@ -457,7 +457,7 @@
         const signature=JSON.stringify([job.id,job.status,job.rounds,job.events.length,job.artifacts,capabilities.browser,capabilities.computer,capabilities.vision]);
         if(epoch===revision && id===selected && signature!==rendered){renderJob(job);rendered=signature;}
       }
-    }catch(e){$("worker-status").textContent=e.message;$("worker-status").classList.add("offline");}
+    }catch(e){computer.reset();rendered="";$("worker-status").textContent=e.message;$("worker-status").classList.add("offline");}
     finally{refreshing=false;}
   }
   $("writing-close").onclick=()=>{$("writing-editor").hidden=true;$("writing-editor").reset();};

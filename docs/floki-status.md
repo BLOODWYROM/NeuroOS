@@ -11,7 +11,8 @@ internal systems or benchmark results.
 | Delivery | Required format selection or conservative English hints, atomic recording of verification and final output, rechecked hashes, exact approvals | Format detection is heuristic. Verify claims, accessibility and document layout independently |
 | Projects and context | Scoped conversation excerpts, original and recent turns, keyword retrieval for old turns, opt-in memory and embeddings, search across up to 500 jobs, explicit local file and source copies | No cross-host synchronization or automatic knowledge graph. Omitted context may matter |
 | Research | Public HTTPS, PDF reading, optional search, isolated browser and manual controls, two-host comparisons with checked quotes and a downloadable report | Two hosts can share a publisher. Source assessments are model judgments. Brave needs credentials. Multi-site quality needs evaluation |
-| Computer control | Docker command snapshots with explicit approval, Chromium DOM and screenshot interaction, pause and resume, bounded public downloads | No general cloud desktop, persistent authenticated browsing, arbitrary site uploads or purchase flow |
+| Browser and terminal | Docker command snapshots, public Chromium DOM and screenshot interaction, pause and resume, bounded downloads | No persistent authenticated browsing, arbitrary site uploads or purchase flow |
+| [Isolated computer](computer.md) | Per-job Linux GUI, live frames, full-screen takeover, mouse and keyboard, editor, terminal, calculator, file transfer, approved text export and local vision actions | Offline 15-minute guest, sampled frames, printable ASCII input, 500 KB transfers. Docker shares the kernel by default. Kata, cloud networking and capacity require host verification |
 | Data and artifacts | Editable answers saved as Word, PDF, Markdown or text, immutable Office revisions, spreadsheets and slides, ZIP, PNG charts, CSV statistics and portable dashboards | ASCII PDF, limited binary editing, no arbitrary live application hosting or general-purpose image synthesis |
 | Interactive UI | Filterable tables, forms, calculators, charts, selectable projected coordinates, GeoJSON export and an offline HTML renderer | Maps plot supplied coordinates without basemap tiles, routes or geocoding. Form data stays in the browser |
 | Coding | Snapshot inspection, targeted edits, isolated test execution, patch and ZIP export, independent branch and commit in an approved Git bundle | No upstream history in bundles. Remote Git writes, PR publication, dependency egress and deployment require further integration |
@@ -21,12 +22,15 @@ internal systems or benchmark results.
 
 ## Verification
 
-The local suite discovers 155 tests. On this Linux editing host 150 passed and
-five runtime-dependent gates skipped. Check the **push** workflow for the
+The local suite discovers 168 tests. Ten integration cases require a
+different runtime on this editing host, including a Unix socket and real
+graphical desktops. Check the **push** workflow for the
 commit being evaluated. The pull-request workflow omits live inference.
 The push workflow runs tests on Python 3.10, 3.11 and 3.12 and separately runs
-Chromium UI, Docker terminal, Docker browser, public HTTPS/citation, Ollama and
-deployment schema checks. The real model scenario tests approval, a reopened
+Chromium UI, Docker terminal, Docker browser, public HTTPS/citation, Ollama,
+X11 desktop takeover, TLS account separation and deployment schema checks.
+The push workflow also tests one approved application launch with local
+vision. Check each workflow result before relying on that model. The real model scenario tests approval, a reopened
 queue and numeric group totals from a CSV. It does not measure broad agent
 intelligence. No macOS host control, third-party provider accounts or public
 deployments were exercised.

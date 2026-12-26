@@ -79,3 +79,21 @@ The push workflow also exercises a local Qwen3-VL 2B model in Ollama against
 a real guest. Its test approves only an exact calculator launch, checks
 the image changed, and requires the model to report the result with evidence.
 This is a narrow acceptance case. General visual accuracy remains unmeasured.
+
+## Verification and file retention
+
+Agent input is bound to the current frame. Before delivery the worker captures
+another frame and compares its revision. A change requires the model to
+reconsider the result. A disconnected or expired guest cannot be replaced
+automatically on the agent's behalf. File output and screenshots remain
+subject to the job's 24-artifact quota. Saving a guest text file as an
+artifact requires an exact computer_export approval. It accepts a simple
+filename in /workspace, decodes UTF-8, applies the existing text and CSV
+checks, and verifies the stored bytes. Download other files before the
+session ends. There is no continuous filesystem synchronization.
+
+The hosted test starts an authenticated TLS server, a worker and a real
+computer. It checks that a different account cannot see the frame, that
+disabling the owner stops access, and that the guest is cleaned up.
+This runs on a CI runner with a local test certificate. Production TLS and
+a real cloud host still require separate verification.

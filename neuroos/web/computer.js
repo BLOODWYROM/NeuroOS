@@ -8,6 +8,7 @@ window.flokiComputer = request => {
   function reset(){
     if(current){
       clearTimeout(current.timer);
+      clearTimeout(current.typing);
       if(current.url)URL.revokeObjectURL(current.url);
     }
     if(document.fullscreenElement===panel)document.exitFullscreen().catch(()=>{});
@@ -21,7 +22,7 @@ window.flokiComputer = request => {
     clearTimeout(s.timer);
     s.timer=setTimeout(()=>{
       if(s!==current)return;
-      if(document.hidden||$("panel").getClientRects().length===0||s.pointer){schedule(s);return;}
+      if(s.draft||document.hidden||$("panel").getClientRects().length===0||s.pointer){schedule(s);return;}
       run(s,"view");
     },1250);
   }
@@ -44,10 +45,19 @@ window.flokiComputer = request => {
   async function run(s,action,command){
     if(!s||s!==current)return false;
     if(s.busy){
+      if(s.polling&&action==="input"&&!s.pending){
+        const seen=s.revision;
+        await new Promise(resolve=>{s.pending=resolve;});
+        if(current!==s||!s.control||s.revision!==seen){
+          if(current===s)status("The screen changed. Input was not sent.");
+          return false;
+        }
+        return run(s,action,command);
+      }
       if(action!=="view")status("Wait for the current frame. Input was not sent.");
       return false;
     }
-    s.busy=true;clearTimeout(s.timer);
+    s.busy=true;s.polling=action==="view";clearTimeout(s.timer);
     if(action!=="view"){s.notice=false;status(action==="take"?"Connecting to the isolated desktop…":"Sending input…");}
     try{
       const send=data=>request("jobs/"+s.id+"/computer",data);
@@ -72,7 +82,9 @@ window.flokiComputer = request => {
       }
       return false;
     }finally{
-      s.busy=false;
+      s.busy=false;s.polling=false;
+      const pending=s.pending;s.pending=null;
+      if(pending)pending();
       if(s===current&&(s.revision||s.state!=="paused"))schedule(s);
     }
   }
@@ -124,14 +136,16 @@ window.flokiComputer = request => {
   screen.onpointerdown=e=>{
     if(!current?.control||!e.isPrimary)return;
     e.preventDefault();screen.focus({preventScroll:true});
-    if(current.busy)return status("Frame updating. Click again.");
+    if(current.busy&&!current.polling)return status("Frame updating. Click again.");
+    if(current.draft)return status("Finish typing before moving focus.");
     screen.setPointerCapture(e.pointerId);
-    current.pointer={...point(e),button:e.button+1};
+    current.pointer={...point(e),button:e.button+1,revision:current.revision};
   };
   screen.onpointercancel=()=>{if(current)current.pointer=null;};
   screen.onpointerup=e=>{
     if(!current?.pointer||!e.isPrimary)return;
-    const {x,y,button}=current.pointer,end=point(e);current.pointer=null;
+    const {x,y,button,revision}=current.pointer,end=point(e);current.pointer=null;
+    if(current.revision!==revision)return status("Screen changed. Click again.");
     if(Math.hypot(x-end.x,y-end.y)>4)input({action:"drag",x,y,end_x:end.x,end_y:end.y});
     else input({action:"click",x,y,button,count:e.shiftKey?2:1});
   };
@@ -141,12 +155,31 @@ window.flokiComputer = request => {
   };
   const keys={Enter:"Return",Backspace:"BackSpace",ArrowLeft:"Left",ArrowRight:"Right",
     ArrowUp:"Up",ArrowDown:"Down",PageUp:"Prior",PageDown:"Next"," ":"space"};
-  screen.onkeydown=e=>{
+  async function flush(s){
+    clearTimeout(s.typing);
+    if(current!==s||!s.draft)return true;
+    const text=s.draft;s.draft="";
+    if(s.revision!==s.typedOn||!await input({action:"type",text})){
+      if(current===s){
+        if(!$("text").value)$("text").value=text;
+        status("Typing unconfirmed. Check the screen before continuing.");
+      }
+      return false;
+    }
+    return current===s;
+  }
+  screen.onkeydown=async e=>{
     if(!current?.control||e.metaKey||["Shift","Alt","Control","Tab","Escape"].includes(e.key))return;
     e.preventDefault();
     if(e.repeat)return;
-    if(!e.altKey&&!e.ctrlKey&&e.key.length===1)input({action:"type",text:e.key});
-    else input({action:"key",key:(e.ctrlKey?"ctrl+":"")+(e.altKey?"alt+":"")+(e.shiftKey?"shift+":"")+(keys[e.key]||e.key)});
+    const s=current;
+    if(!e.altKey&&!e.ctrlKey&&e.key.length===1){
+      if(!s.draft)s.typedOn=s.revision;
+      s.draft=(s.draft||"")+e.key;
+      clearTimeout(s.typing);
+      if(s.draft.length>=500)await flush(s);
+      else s.typing=setTimeout(()=>flush(s),220);
+    }else if(await flush(s)&&current===s)input({action:"key",key:(e.ctrlKey?"ctrl+":"")+(e.altKey?"alt+":"")+(e.shiftKey?"shift+":"")+(keys[e.key]||e.key)});
   };
   return {reset,update};
 };

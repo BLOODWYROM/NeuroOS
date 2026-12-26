@@ -127,7 +127,7 @@ OUTPUTS = {
     "pptx": ("create_document", "create_report"),
     "pdf": ("create_document", "create_report"),
     "xlsx": ("create_workbook", "create_spreadsheet"),
-    "csv": ("create_artifact",),
+    "csv": ("create_artifact","computer_export"),
     "png": ("create_chart", "browser_preview"),
     "dashboard": ("create_dashboard", "analyze_csv"),
     "zip": ("repo_export_zip",),

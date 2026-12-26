@@ -179,10 +179,29 @@ class ComputerService:
             validate_input(command)
             if self._state(job_id)!="running":
                 raise ValueError("Floki does not have control")
-            session = self._session(job_id,command["action"]=="view")
+            # Never silently discard state after a guest expires or the
+            # worker restarts. A new guest needs an explicit user takeover.
+            with self.store.connect() as db:
+                started = db.execute("SELECT 1 FROM work_events WHERE job_id=? AND kind='desktop_start'",
+                                     (job_id,)).fetchone()
+            session = self._session(job_id,not started and command["action"]=="view")
             if self.controls.pop(job_id,None):
                 session.epoch = uuid.uuid4().hex
             return session.perform(command,revision)
+
+    def current(self,job_id,revision):
+        with self.lock:
+            if self._state(job_id)!="running":
+                raise ValueError("Desktop control has changed")
+            session = self._session(job_id,False)
+            return session.perform({"action":"view"})["revision"]==revision
+
+    def export_text(self,job_id,name,revision):
+        with self.lock:
+            if self._state(job_id)!="running":
+                raise ValueError("Desktop control has changed")
+            session = self._session(job_id,False)
+            return session.perform({"action":"read","name":name},revision).decode("utf-8")
 
     def reap(self):
         if not self.lock.acquire(blocking=False):

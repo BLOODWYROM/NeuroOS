@@ -39,6 +39,7 @@ class Workspace:
         self.research = research
         self.browser = browser
         self.computer = None
+        self.computer_export = None
         self.connector = None
         self.connected_reader = None
         self.connected_writer = None
@@ -363,6 +364,11 @@ TOOLS = {
                           True,web_download,approval=True,requires_research=True),
     "computer_view": Tool("Observe the current isolated Linux desktop. Returns a screenshot receipt.",
                           {}, True, lambda ws,args:ws.computer({"action":"view"}), requires_computer=True),
+    "computer_export": Tool("With approval, save one UTF-8 desktop file from /workspace as an immutable job artifact.",
+                            {"screen":{"type":"integer","minimum":1,"description":"Latest desktop receipt ID"},
+                             "name":string("Simple guest filename, supported text extension, 500 KB max")},
+                            True,lambda ws,args:ws.computer_export(args["screen"],args["name"]),
+                            approval=True,requires_computer=True),
     "computer_control": Tool("Request one approved input on the latest desktop screenshot. Use computer_view to refresh.",
                              {"screen": {"type":"integer","minimum":1,"description":"Latest desktop receipt ID"},
                               "command_json":string('One JSON object with action and exact fields. launch(app terminal/editor/calculator), type(text printable ASCII), key(key e.g. Return, ctrl+c), click(x,y,button 1-3,count 1-2), move(x,y), scroll(x,y,steps), drag(x,y,end_x,end_y)')},
@@ -430,6 +436,8 @@ def validate_call(call: dict, ws: Workspace | None = None) -> Tool:
             raise ValueError("Invalid integer argument")
         if schema["type"] == "array" and not isinstance(value, list):
             raise ValueError("Invalid array argument")
+    if name=="computer_export" and Path(name_check(args["name"])).suffix.lower() not in TEXT_EXTENSIONS:
+        raise ValueError("Only supported text files can be exported")
     if name=="computer_control":
         from .computer import validate_input
         if len(args["command_json"])>1500:

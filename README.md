@@ -74,7 +74,15 @@ Chromium Docker image repository digest passed as `--live-browser-image` enables
 live browsing with DOM controls, screenshot previews and verified source
 references. See [Phase 3 setup and network boundary](docs/live-research.md).
 
-## Desktop agent (existing)
+## Isolated desktop and takeover
+
+The workspace can open an [offline Linux computer](docs/computer.md) on
+a configured worker. You can take control of its desktop, interact with a
+terminal and transfer files. With a local vision model, Floki can propose
+actions on that same screen for review. Each desktop is temporary. See
+[private hosting](docs/deployment.md) for deployment and release checks.
+
+## Desktop lab
 
 The Desktop Lab tab contains a clearly labelled simulated desktop with Notes,
 Calculator and Settings. Run it independently via CLI:

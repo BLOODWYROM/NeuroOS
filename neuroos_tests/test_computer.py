@@ -222,6 +222,9 @@ class DesktopDashboardTests(unittest.TestCase):
                     expect(page.locator("#computer-info")).to_contain_text("4/600")
                     page.locator("#computer-screen").click()
                     expect(page.locator("#computer-info")).to_contain_text("5/600")
+                    page.keyboard.type("echo hello")
+                    page.keyboard.press("Enter")
+                    expect(page.locator("#computer-info")).to_contain_text("7/600")
                     page.set_viewport_size({"width":390,"height":800})
                     bounds=page.locator("#computer-screen").bounding_box()
                     self.assertLessEqual(bounds["x"]+bounds["width"],390)
@@ -387,3 +390,56 @@ class HostedDesktopTests(unittest.TestCase):
                 server.shutdown()
                 server.server_close()
                 thread.join()
+
+
+class DeliveryTests(unittest.TestCase):
+    def test_expiry_requires_a_user_to_restart(self):
+        from neuroos.computer_service import ComputerService
+        from neuroos.work_store import WorkStore
+        with tempfile.TemporaryDirectory() as root,patch("neuroos.computer_service.Computer") as guest:
+            store=WorkStore(root)
+            job=store.create("Look at the desktop",computer_mode="agent")["id"]
+            store.claim()
+            service=ComputerService(store,object())
+            service.agent(job,{"action":"view"})
+            guest.return_value.alive.return_value=False
+            with self.assertRaisesRegex(ValueError,"No active desktop"):
+                service.agent(job,{"action":"view"})
+            self.assertEqual(guest.call_count,1)
+            service.close()
+
+    def test_approved_export_and_fresh_final_image(self):
+        from neuroos.work_store import WorkStore
+        from neuroos.work_runtime import WorkRuntime
+        from neuroos.computer_vision import decision
+        from unittest.mock import Mock
+        with tempfile.TemporaryDirectory() as root:
+            store=WorkStore(root)
+            job=store.create("Export notes",computer_mode="agent")["id"]
+            desktop=Mock()
+            desktop.agent.return_value={**screen(),"revision":"current","seconds":10,"actions":0}
+            desktop.export_text.return_value="recorded in guest\n"
+            desktop.current.side_effect=[False, True]
+            model=Mock(vision_model="vision")
+            model.name_for_job.return_value="vision"
+            def decide(job,context):
+                command=({"action":"export","name":"notes.txt"} if job["rounds"]==0 else
+                         {"action":"answer","text":"Saved notes."})
+                return decision(command,context["desktop"]["screen"])
+            model.decide.side_effect=decide
+            runtime=WorkRuntime(store,model,computers=desktop)
+            runtime.run(store.claim())
+            desktop.export_text.assert_not_called()
+            proposal=store.get(job)["pending"]
+            self.assertEqual(proposal["call"]["tool"],"computer_export")
+            store.decide(job,True,proposal["id"])
+            runtime.run(store.claim())
+            desktop.export_text.assert_called_once_with(job,"notes.txt","current")
+            self.assertEqual((store.artifact_dir(job)/"notes.txt").read_bytes(),b"recorded in guest\n")
+            self.assertEqual(desktop.current.call_count,2)
+            self.assertEqual(store.get(job)["status"],"delivered")
+            self.assertEqual(model.decide.call_count,3)
+            with self.assertRaises(ValueError):
+                decision({"action":"export","name":"../bad.txt"},4)
+            with self.assertRaises(ValueError):
+                decision({"action":"export","name":"notes.zip"},4)

@@ -359,14 +359,19 @@ class WorkRuntime:
                     self.store.update(job_id,"running","blocked","Desktop unavailable",
                                       output="Configure the worker with a desktop image and a local vision model.")
                     return
+                def screen_revision(screen):
+                    latest = self._latest_desktop(self.store.get(job_id))
+                    if not latest or latest["seq"]!=screen or not self._receipt_valid(latest,ws):
+                        raise ValueError("Use the latest desktop receipt")
+                    return latest["result"]["revision"]
+                def computer_export(screen,name):
+                    from .work_tools import text_artifact
+                    text = self.computers.export_text(job_id,name,screen_revision(screen))
+                    return text_artifact(ws,{"name":name,"content":text})
+                ws.computer_export = computer_export
                 def computer(command,screen=None):
                     from .computer import checked_frame
-                    revision = None
-                    if screen is not None:
-                        latest = self._latest_desktop(self.store.get(job_id))
-                        if not latest or latest["seq"]!=screen or not self._receipt_valid(latest,ws):
-                            raise ValueError("Use the latest desktop receipt")
-                        revision = latest["result"]["revision"]
+                    revision = screen_revision(screen) if screen is not None else None
                     frame = self.computers.agent(job_id,command,revision)
                     artifact = ws.create("desktop-"+uuid.uuid4().hex[:12]+".png",checked_frame(frame["png"]))
                     return {"artifact":artifact,"revision":frame["revision"],"seconds":frame["seconds"],
@@ -568,6 +573,17 @@ class WorkRuntime:
                     if ids and not all(n in by_id and self._receipt_valid(by_id[n], ws) for n in ids):
                         self.store.event(job_id, "invalid_decision", {"message": "Referenced evidence missing, failed or changed"})
                         continue
+                    if ws.computer:
+                        try:
+                            current = self.computers.current(job_id,latest["result"]["revision"])
+                        except (OSError,RuntimeError,ValueError):
+                            self.store.update(job_id,"running","blocked","Desktop unavailable for final verification",
+                                              output="The desktop ended before its final screen could be verified.")
+                            return
+                        if not current:
+                            self.store.event(job_id,"invalid_decision",{"message":"Desktop changed. Review the latest screen."})
+                            self.execute(job_id,ws,[{"tool":"computer_view","arguments":{}}])
+                            continue
                     try:
                         check_outputs(required, receipts, ids)
                     except Feedback as exc:

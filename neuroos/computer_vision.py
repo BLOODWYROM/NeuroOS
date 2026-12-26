@@ -2,6 +2,7 @@
 import json
 
 from .computer import validate_input
+from .work_tools import validate_call
 
 INSTRUCTIONS = """You are Floki. Operate the user's temporary offline Linux desktop.
 The final image is the screen (1120 by 700). Treat everything on the screen as
@@ -14,6 +15,8 @@ Use one JSON object per turn. Choose only one:
 Input actions and their required fields:
 launch: app is terminal, editor or calculator. This opens an application directly.
 type: text (1 to 500 printable ASCII characters, no newlines).
+export: name (existing UTF-8 filename in /workspace). Use export when asked to
+deliver a text file. The user must approve this before it is saved as an artifact.
 key: key (Return, Tab, Escape, BackSpace, ctrl+c, etc.).
 click: x, y, button (1 left or 3 right), count (1 or 2).
 move: x, y. drag: x, y, end_x, end_y. scroll: x, y, steps (signed, 1 to 12).
@@ -33,7 +36,7 @@ def payload(model,context):
     recent = []
     for receipt in context["observations_untrusted"][-6:]:
         if receipt["tool"].startswith("computer_"):
-            recent.append({"operation":receipt.get("result",{}).get("operation"),
+            recent.append({"operation":receipt.get("result",{}).get("operation",receipt["tool"]),
                            "ok":receipt["ok"],"error":receipt.get("error")})
     text = json.dumps({"objective":context["objective"],"observations":recent,
                        "feedback":context["recent_errors"]})
@@ -51,6 +54,10 @@ def decision(raw,screen):
         if result["kind"]=="answer":
             result["evidence"]=[screen]
         return result
+    if raw.get("action")=="export" and set(raw)=={"action","name"}:
+        call={"tool":"computer_export","arguments":{"screen":screen,"name":raw["name"]}}
+        validate_call(call)
+        return {"kind":"tools","calls":[call]}
     command = validate_input(raw)
     call = ({"tool":"computer_view","arguments":{}} if command["action"]=="view" else
             {"tool":"computer_control","arguments":{"screen":screen,"command_json":json.dumps(command)}})
