@@ -90,6 +90,10 @@ def main(argv=None) -> int:
     release.add_argument("--min-free-gib",type=int,default=2);release.add_argument("--min-cert-days",type=int,default=7)
     from .computer import RUNTIMES
     from .virtual_machine import VM_RUNTIMES
+    vm_check = sub.add_parser("vm-check",help="Boot and close two local guests to check VM host readiness")
+    vm_check.add_argument("--vm-bundle",required=True)
+    vm_check.add_argument("--computer-image",required=True)
+    vm_check.add_argument("--computer-runtime",choices=VM_RUNTIMES,default="qemu-kvm")
     release.add_argument("--vm-bundle",help="Protected VM image bundle directory")
     release.add_argument("--require-workers",action="store_true")
     release.add_argument("--computer-image")
@@ -160,6 +164,11 @@ def main(argv=None) -> int:
             from .doctor import readiness
             checks=readiness(args.port,args.docker_socket);print(json.dumps(checks,indent=2))
             return int((args.require_model and (not checks["ollama"]["available"] or not checks["ollama"]["installed_models"])) or (args.require_docker and not checks["docker"]["available"]) or (args.require_ui and not checks["chromium"]["available"]))
+        if args.command=="vm-check":
+            from .virtual_machine import configured_computer,verify_host
+            config=configured_computer(args.computer_image,args.computer_runtime,args.vm_bundle,None)
+            print(json.dumps(verify_host(config),indent=2))
+            return 0
         if args.command=="release-check":
             from .release_check import preflight
             report=preflight(root=args.root,origin=args.origin,cert=args.cert,key=args.key,model=args.model,port=args.port,

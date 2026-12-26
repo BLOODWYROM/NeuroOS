@@ -66,6 +66,8 @@ jobs:
           docker build --output "type=local,dest=$RUNNER_TEMP/floki-vm" -f deployment/Dockerfile.vm .
           export NEUROOS_TEST_VM_BUNDLE="$RUNNER_TEMP/floki-vm"
           python -m unittest neuroos_tests.test_virtual_machine -v
+          pin="$(sha256sum "$NEUROOS_TEST_VM_BUNDLE/SHA256SUMS" | cut -d' ' -f1)"
+          python -m neuroos vm-check --computer-runtime qemu-tcg --vm-bundle "$NEUROOS_TEST_VM_BUNDLE" --computer-image "sha256:$pin"
       - name: Exercise KVM on compatible hosted runners
         run: |
           if test -c /dev/kvm; then
@@ -187,7 +189,7 @@ jobs:
           for f in deployment/systemd/*.service; do
             sed "s|/opt/floki/venv/bin/neuroos|$(command -v neuroos)|" "$f" > "$temp/$(basename "$f")"
           done
-          systemd-analyze verify --man=no "$temp/floki-hosted.service" "$temp/floki-worker@.service"
+          systemd-analyze verify --man=no "$temp/floki-hosted.service" "$temp/floki-worker@.service" "$temp/floki-vm-worker@.service"
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: "1.10.5"

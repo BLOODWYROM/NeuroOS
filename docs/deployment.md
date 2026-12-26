@@ -139,3 +139,27 @@ each online worker and checks the Unix socket type and permissions. A passing
 check does not establish VM isolation or validate model quality. Backups
 require workers to be stopped and all desktop recovery markers cleared
 through the original worker and Docker daemon.
+
+## KVM-only desktop worker
+
+On an authorized host with working virtualization, use the
+[VM image build instructions](computer.md) and verify the reviewed digest.
+Run the smoke test as the worker identity with access to KVM.
+
+    neuroos vm-check --vm-bundle /opt/floki/vm --computer-image sha256:DIGEST
+
+This explicitly boots two local VMs, verifies different kernel boot IDs,
+screens and separate files using the same name, and closes both guests.
+It neither calls a cloud API nor certifies the hypervisor. Reserve at least
+4 GiB for guest RAM plus overhead, model and worker memory. The service
+definition floki-vm-worker@.service restricts device access to KVM and
+does not require the Docker daemon. It is an alternative to floki-worker@
+for that work directory. Configure FLOKI_VM_DIGEST, FLOKI_VISION_MODEL,
+FLOKI_MODEL, FLOKI_OLLAMA_PORT and FLOKI_CONCURRENCY in the per-tenant
+environment. The dedicated unit only exposes the offline desktop and
+local model. The standard worker supports additional services.
+
+Cloud templates describe the outer host. VM instances are created inside
+that host on demand, without provider credentials in Floki. Verify hardware
+virtualization availability on the actual host. A passing Terraform check
+does not validate nested virtualization or establish a running deployment.

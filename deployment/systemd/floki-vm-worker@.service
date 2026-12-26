@@ -1,0 +1,38 @@
+[Unit]
+Description=Floki dedicated KVM desktop worker (%i)
+After=network-online.target
+ConditionPathExists=/dev/kvm
+
+[Service]
+Type=simple
+User=floki
+Group=floki
+SupplementaryGroups=kvm
+UMask=0077
+WorkingDirectory=/srv/floki/tenants/%i/work
+EnvironmentFile=/etc/floki/workers/%i.env
+ExecStart=/opt/floki/venv/bin/neuroos worker --work-dir /srv/floki/tenants/%i/work --model ${FLOKI_MODEL} --port ${FLOKI_OLLAMA_PORT} --concurrency ${FLOKI_CONCURRENCY} --vision-model ${FLOKI_VISION_MODEL} --computer-runtime qemu-kvm --vm-bundle /opt/floki/vm --computer-image ${FLOKI_VM_DIGEST}
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=180s
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ReadWritePaths=/srv/floki/tenants/%i/work
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LimitNOFILE=4096
+KillMode=control-group
+InaccessiblePaths=-/run/docker.sock -/run/podman/podman.sock -/run/user
+DevicePolicy=closed
+DeviceAllow=/dev/kvm rw
+LimitCORE=0
+MemoryMax=6G
+CPUQuota=300%
+TasksMax=128
+
+[Install]
+WantedBy=multi-user.target

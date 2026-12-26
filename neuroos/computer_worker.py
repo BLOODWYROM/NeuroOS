@@ -11,7 +11,8 @@ import time
 
 def start(*args):
     return subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL, start_new_session=True)
+                            stderr=None if os.environ.get("FLOKI_VM_BOOT") else subprocess.DEVNULL,
+                            start_new_session=True)
 
 
 def xdo(*args, text=None):
@@ -102,6 +103,15 @@ def main():
     else:
         raise RuntimeError("Display unavailable")
     wm=start("openbox","--sm-disable")
+    if os.environ.get("FLOKI_VM_BOOT"):
+        for _ in range(90):
+            if wm.poll() is not None:
+                raise RuntimeError("Window manager exited before terminal launch")
+            try:
+                xdo("get_num_desktops")
+                break
+            except subprocess.CalledProcessError:
+                time.sleep(.1)
     time.sleep(.35)
     application("terminal")
     for _ in range(80):
@@ -129,5 +139,7 @@ if __name__=="__main__":
     try:
         main()
     except Exception as error:
+        if os.environ.get("FLOKI_VM_BOOT"):
+            print(type(error).__name__,str(error)[:150],file=sys.stderr,flush=True)
         print(json.dumps({"kind":"startup_error","error":type(error).__name__+" "+str(error)[:150]}),flush=True)
         raise

@@ -92,6 +92,8 @@ class VirtualComputer(Computer):
                 os.set_blocking(f.fileno(),False)
             ready = self._read(self.started+70)
             if ready.get("kind")!="ready" or not ready.get("boot"):
+                if diagnostics is None:
+                    print("Guest startup:",str(ready.get("kind"))[:40],str(ready.get("error"))[:160],file=sys.stderr)
                 raise RuntimeError("Desktop VM did not finish startup")
             self.boot = uuid.UUID(ready["boot"])
         except BaseException:
@@ -121,3 +123,35 @@ def configured_computer(image,runtime,bundle,docker_socket):
         config = DockerConfig(image,docker_socket)
         DockerSandbox(config).preflight()
         return config
+
+
+def verify_host(config):
+    """Run a two-guest isolation smoke test on the actual deployment host."""
+    from contextlib import ExitStack
+    from .computer import checked_frame
+    import base64
+
+    with ExitStack() as stack:
+        guests=[]
+        for _ in range(2):
+            guest=VirtualComputer(config,lambda:False)
+            stack.callback(guest.close)
+            guests.append(guest)
+        first,second=guests
+        if first.boot==second.boot:
+            raise RuntimeError("VM boot identities must differ")
+        frames=[guest.perform({"action":"view"}) for guest in guests]
+        for frame in frames:
+            checked_frame(frame["png"])
+        # Both guests must be able to create the same filename exclusively
+        # and read their own bytes after the other write.
+        payloads=[os.urandom(32) for _ in guests]
+        for guest,frame,data in zip(guests,frames,payloads):
+            guest.perform({"action":"put","name":"isolation.bin",
+                           "file":base64.b64encode(data).decode("ascii")},frame["revision"])
+        for guest,data in zip(guests,payloads):
+            revision=guest.perform({"action":"view"})["revision"]
+            if guest.perform({"action":"read","name":"isolation.bin"},revision)!=data:
+                raise RuntimeError("VM workspace readback mismatch")
+    return {"runtime":config.runtime,"bundle":config.image,"distinct_boots":2,
+            "verified_screens":2,"separate_workspaces":True,"guests_stopped":True}
