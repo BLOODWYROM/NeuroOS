@@ -248,6 +248,19 @@ class DesktopDashboardTests(unittest.TestCase):
 
 
 class VisionProtocolTests(unittest.TestCase):
+    def test_schema_enforces_one_operation(self):
+        from jsonschema import Draft202012Validator
+        from neuroos.computer_vision import action_schema
+        schema=action_schema()
+        Draft202012Validator.check_schema(schema)
+        check=Draft202012Validator(schema)
+        for good in ({"action":"view"},{"action":"launch","app":"calculator"},
+                     {"action":"click","x":15,"y":15,"button":1,"count":1},{"action":"answer","text":"Ready"}):
+            check.validate(good)
+        for bad in ({"action":"click"},{"action":"launch","app":"calculator","text":"extra"},
+                    {"action":"read","name":"file.txt"},{"action":"type","text":12}):
+            self.assertFalse(check.is_valid(bad))
+
     def test_screen_binding_and_mixed_tasks(self):
         from neuroos.computer_vision import decision,desktop_turn
         context={"desktop":{"screen":17}}

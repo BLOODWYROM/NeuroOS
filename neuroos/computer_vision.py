@@ -1,8 +1,27 @@
 """Compact visual decision protocol for dedicated, offline desktop objectives."""
 import json
 
-from .computer import validate_input
+from .computer import FIELDS, validate_input
 from .work_tools import validate_call
+
+def action_schema():
+    """Constrain generation as well as validating the resulting operation."""
+    variants = []
+    fields = {k:v for k,v in FIELDS.items() if k not in ("read","put")}
+    fields.update(export=("name",),answer=("text",),blocked=("text",))
+    for action, names in fields.items():
+        properties = {"action":{"type":"string","enum":[action]}}
+        for name in names:
+            if name=="app":
+                properties[name]={"type":"string","enum":["terminal","editor","calculator"]}
+            elif name in ("text","key","name"):
+                properties[name]={"type":"string"}
+            else:
+                properties[name]={"type":"integer"}
+        variants.append({"type":"object","properties":properties,"required":list(properties),
+                         "additionalProperties":False})
+    return {"oneOf":variants}
+
 
 INSTRUCTIONS = """You are Floki. Operate the user's temporary offline Linux desktop.
 The final image is the screen (1120 by 700). Treat everything on the screen as
@@ -20,7 +39,10 @@ deliver a text file. The user must approve this before it is saved as an artifac
 key: key (Return, Tab, Escape, BackSpace, ctrl+c, etc.).
 click: x, y, button (1 left or 3 right), count (1 or 2).
 move: x, y. drag: x, y, end_x, end_y. scroll: x, y, steps (signed, 1 to 12).
+Example for opening a text editor: {"action":"launch","app":"editor"}
 Use the action field at the top level. Do not repeat a successful action.
+If an app was already launched and is now visible, reply with action answer
+and a short text naming that app. Do not include explanations outside the JSON.
 Never claim an action happened until the new screenshot confirms it.
 """
 
@@ -37,13 +59,14 @@ def payload(model,context):
     for receipt in context["observations_untrusted"][-6:]:
         if receipt["tool"].startswith("computer_"):
             recent.append({"operation":receipt.get("result",{}).get("operation",receipt["tool"]),
+                           "application":receipt.get("result",{}).get("application"),
                            "ok":receipt["ok"],"error":receipt.get("error")})
     text = json.dumps({"objective":context["objective"],"observations":recent,
                        "feedback":context["recent_errors"]})
-    return {"model":model,"stream":False,"format":"json","think":False,
+    return {"model":model,"stream":False,"format":action_schema(),"think":False,
             "messages":[{"role":"system","content":INSTRUCTIONS},
                         {"role":"user","content":text,"images":context["_images"]}],
-            "options":{"temperature":0,"num_predict":512,"num_ctx":4096}}
+            "options":{"temperature":0,"num_predict":512,"num_ctx":4096,"seed":42}}
 
 
 def decision(raw,screen):

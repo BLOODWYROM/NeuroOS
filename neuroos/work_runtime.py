@@ -375,7 +375,7 @@ class WorkRuntime:
                     frame = self.computers.agent(job_id,command,revision)
                     artifact = ws.create("desktop-"+uuid.uuid4().hex[:12]+".png",checked_frame(frame["png"]))
                     return {"artifact":artifact,"revision":frame["revision"],"seconds":frame["seconds"],
-                            "operation":command["action"],"actions":frame["actions"]}
+                            "operation":command["action"],"application":command.get("app"),"actions":frame["actions"]}
                 ws.computer = computer
             if research and self.browser_manager:
                 def browser(action,args):
