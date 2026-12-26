@@ -47,6 +47,8 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m pip install '.[documents]'
+      - run: python -m pip install playwright==1.66.0
+      - run: python -m playwright install --with-deps chromium
       - name: Build offline graphical computer
         run: |
           docker build --provenance=false -t floki-computer - < deployment/Dockerfile.computer
@@ -54,7 +56,7 @@ jobs:
           docker image inspect "$image" >/dev/null
           echo "NEUROOS_TEST_COMPUTER_IMAGE=$image" >> "$GITHUB_ENV"
       - name: Exercise live graphical input and session isolation
-        run: python -m unittest neuroos_tests.test_computer -v
+        run: NEUROOS_TEST_COMPUTER_UI=1 python -m unittest neuroos_tests.test_computer -v
 
   browser-ui:
     runs-on: ubuntu-latest

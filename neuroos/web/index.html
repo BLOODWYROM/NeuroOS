@@ -9,6 +9,7 @@
   <script src="/app.js" defer></script>
   <link rel="stylesheet" href="/work.css">
   <script src="/components.js" defer></script>
+  <script src="/computer.js" defer></script>
   <script src="/work.js" defer></script>
   <script src="/personal.js" defer></script>
   <script src="/experience.js" defer></script>
@@ -57,6 +58,30 @@
         <p>Ask a question, calculate a result, or create a document, spreadsheet, presentation or code file.</p>
       </div>
       <div id="job-actions" class="work-actions"></div>
+      <section id="computer-panel" aria-label="Linux desktop" hidden>
+        <div class="desk-row"><strong>Floki computer</strong><span id="computer-info"></span>
+          <button id="computer-expand" hidden>Full screen</button>
+          <button id="computer-take" class="primary" hidden>Take control</button>
+        </div>
+        <p id="computer-status" role="status"></p>
+        <img id="computer-screen" hidden draggable="false" alt="Current isolated Linux desktop" tabindex="0">
+        <div id="computer-input" hidden>
+          <div class="desk-row">
+            <button data-launch="terminal">Terminal</button><button data-launch="editor">Editor</button>
+            <button data-launch="calculator">Calculator</button>
+            <button data-key="Tab">Tab</button><button data-key="Escape">Esc</button><button data-key="ctrl+c">Ctrl+C</button>
+          </div>
+          <div class="desk-row">
+            <input id="computer-text" aria-label="Text to type" autocomplete="off" maxlength="500" placeholder="Type printable text in the active window">
+            <button id="computer-send">Type text</button><button data-key="Return">Enter</button>
+          </div>
+          <details><summary>Transfer files · /workspace · 500 KB each</summary>
+            <div class="desk-row"><input id="computer-file" aria-label="Local file" type="file"><button id="computer-upload">Upload copy</button></div>
+            <div class="desk-row"><input id="computer-name" aria-label="Guest filename" placeholder="Filename in /workspace"><button id="computer-download">Download</button></div>
+          </details>
+        </div>
+        <small>Offline guest · 15 minutes. Save files before ending. Keep secrets off screen. Floki saves screenshots when it has control.</small>
+      </section>
       <form id="writing-editor" hidden>
         <label>Document title <input id="writing-title" required maxlength="120"></label>
         <label>Edited answer <textarea id="writing-content" required maxlength="30000" rows="12"></textarea></label>
@@ -86,6 +111,10 @@
         <div class="composer-options">
           <label><input type="checkbox" id="allow-network"> Allow public web research</label>
           <label><input type="checkbox" id="deep-research"> Deep research · compare at least two public sites</label>
+          <label id="computer-option" hidden>Computer <select id="computer-mode">
+            <option value="">Off</option><option value="manual">I’ll control it</option>
+            <option id="computer-agent" value="agent" disabled>Floki with approvals</option>
+          </select></label>
           <label><input type="checkbox" id="new-project"> New source project</label>
         </div>
         <details id="work-settings">

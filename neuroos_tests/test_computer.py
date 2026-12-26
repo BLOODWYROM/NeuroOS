@@ -175,3 +175,70 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(desktop.agent.call_count,2)
         self.assertEqual(self.store.get(job)["status"],"delivered")
         self.assertEqual(model.decide.call_count,3)
+
+
+@unittest.skipUnless(os.getenv("NEUROOS_TEST_COMPUTER_UI")=="1","Requires Chromium and Docker")
+class DesktopDashboardTests(unittest.TestCase):
+    def test_takeover_through_workspace(self):
+        import subprocess
+        import sys
+        import threading
+        from playwright.sync_api import sync_playwright,expect
+        from neuroos.server import make_server
+        with tempfile.TemporaryDirectory() as root:
+            server,controller = make_server(0,":memory:",root)
+            thread = threading.Thread(target=server.serve_forever,daemon=True)
+            thread.start()
+            worker = subprocess.Popen([sys.executable,"-m","neuroos","worker","--work-dir",root,
+                "--model","local","--computer-image",os.environ["NEUROOS_TEST_COMPUTER_IMAGE"],
+                "--docker-socket",os.getenv("NEUROOS_TEST_DOCKER_SOCKET","/var/run/docker.sock")])
+            try:
+                with sync_playwright() as p:
+                    browser = p.chromium.launch()
+                    page = browser.new_page()
+                    errors = []
+                    page.on("pageerror",lambda e:errors.append(str(e)))
+                    page.goto(f"http://127.0.0.1:{server.server_port}/")
+                    expect(page.locator("#computer-mode")).to_be_visible(timeout=20000)
+                    page.select_option("#computer-mode","manual")
+                    page.fill("#objective","Use a private desktop")
+                    page.click("#submit-job")
+                    page.click("#computer-take")
+                    expect(page.locator("#computer-screen")).to_be_visible(timeout=65000)
+                    expect(page.locator("#computer-screen")).to_have_js_property("naturalWidth",1120)
+                    page.click("#computer-input summary")
+                    page.set_input_files("#computer-file",{"name":"seed.txt","mimeType":"text/plain","buffer":b"Floki"})
+                    page.click("#computer-upload")
+                    expect(page.locator("#computer-status")).to_contain_text("Upload verified")
+                    page.fill("#computer-text","cat seed.txt > result.txt && printf ' live' >> result.txt")
+                    page.click("#computer-send")
+                    expect(page.locator("#computer-text")).to_have_value("")
+                    page.click('[data-key="Return"]')
+                    expect(page.locator("#computer-info")).to_contain_text("3/600")
+                    page.fill("#computer-name","result.txt")
+                    with page.expect_download(timeout=10000) as result:
+                        page.click("#computer-download")
+                    self.assertEqual(result.value.path().read_bytes(),b"Floki live")
+                    expect(page.locator("#computer-info")).to_contain_text("4/600")
+                    page.locator("#computer-screen").click()
+                    expect(page.locator("#computer-info")).to_contain_text("5/600")
+                    page.set_viewport_size({"width":390,"height":800})
+                    bounds=page.locator("#computer-screen").bounding_box()
+                    self.assertLessEqual(bounds["x"]+bounds["width"],390)
+                    page.locator("#job-actions").get_by_text("Cancel",exact=True).click()
+                    expect(page.locator("#computer-panel")).to_be_hidden()
+                    self.assertEqual(errors,[])
+                    browser.close()
+                for _ in range(100):
+                    if not list(Path(root).rglob("neuroos-*.json")):
+                        break
+                    time.sleep(.1)
+                self.assertFalse(list(Path(root).rglob("neuroos-*.json")))
+                self.assertIsNone(worker.poll())
+            finally:
+                worker.terminate()
+                worker.wait(timeout=40)
+                server.shutdown()
+                server.server_close()
+                thread.join()
+                controller.memory.close()

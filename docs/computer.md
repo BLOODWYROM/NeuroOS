@@ -50,3 +50,21 @@ At most two computers per worker can be open. A session ends on cancellation,
 completion, worker shutdown or expiry. Files vanish when the guest stops.
 The worker reclaims abandoned guests from recovery markers before serving.
 A restart never restores a guest's RAM or replays inputs.
+
+## Workspace
+
+When the worker advertises Computer, choose **I’ll control it** in the
+composer, submit an objective and select **Take control**. For an agent
+objective, first pause and wait for a safe boundary. **Resume Floki** passes
+the desktop to the configured vision model. **Cancel** ends the job.
+Returning to a paused desktop from another tab requires taking control again.
+
+Click, Shift-click for double click, right-click, drag, scroll, or focus
+the desktop to send individual keys. Use **Type text** for fast typing,
+then **Enter** to submit. Tab and Esc are also available on the toolbar.
+The view samples screenshots about every 1.25 seconds while visible.
+Wait for confirmation after each input. Upload and download use simple
+filenames in /workspace only. Uploaded copies cannot overwrite existing files.
+
+The isolated-computer CI job uses a real worker, Docker, Chromium and X11.
+It checks a file round trip through the dashboard and termination on Cancel.

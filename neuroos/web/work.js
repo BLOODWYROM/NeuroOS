@@ -53,7 +53,9 @@
     }
   };
   summarizeOptions();
+  const computer=window.flokiComputer(request);
   function resetAccess(){
+    $("computer-mode").value="";
     for(const id of ["allow-network","deep-research","include-repo","new-project","continue-source",
       "allow-connector","allow-mcp","allow-memory","external-allowed","connected-write"])$(id).checked=false;
     $("connected-select").value="";$("connected-write-option").hidden=true;
@@ -78,6 +80,7 @@
     summarizeOptions();$("objective").focus();
   }
   function select(id) {
+    computer.reset();
     resetAccess();
     $("writing-editor").hidden=true;$("writing-editor").reset();
     if(stream){stream.abort();stream=null;}
@@ -264,6 +267,7 @@
     window.renderFlokiComponents($("structured-response"),entry?.components||[]);
   }
   function renderJob(j) {
+    computer.update(j,capabilities);
     const detail = $("job-detail");
     detail.replaceChildren(node("h2",j.goal),node("p",labels[j.status] || j.status,"job-status"),
       node("p",j.effort.replace("_"," ")+" · "+j.rounds+" model round(s)"+(j.model?" · "+j.model:""),"muted"));
@@ -363,7 +367,7 @@
       const follow=node("button","Continue conversation");follow.onclick=()=>followUp(j);$("job-actions").prepend(follow);
     }
     if(["running","queued","awaiting_approval"].includes(j.status)) $("job-actions").append(action("Pause","jobs/"+j.id+"/pause"));
-    if(["paused","interrupted"].includes(j.status)) $("job-actions").append(action("Resume Floki","jobs/"+j.id+"/resume"));
+    if(["paused","interrupted"].includes(j.status)&&(!j.computer_mode||(capabilities.vision&&capabilities.computer))) $("job-actions").append(action("Resume Floki","jobs/"+j.id+"/resume"));
     const control=$("browser-control");control.hidden=!(j.status==="paused"&&j.network_allowed&&capabilities.browser);
     const screenshot=$("browser-image");screenshot.onclick=null;screenshot.classList.toggle("manual-target",!control.hidden&&!!latest?.result.observation_id);
     if(!control.hidden){
@@ -441,14 +445,16 @@
       $("repo-option").hidden=!state.repository_available;
       $("repo-name").textContent=state.repository_name?"("+state.repository_name+")":"";
       if(!state.repository_available)$("include-repo").checked=false;
-      const tools=[capabilities.browser&&"Browser",capabilities.sandbox&&"Terminal",capabilities.research&&"Research"].filter(Boolean);
+      $("computer-option").hidden=!capabilities.computer;
+      $("computer-agent").disabled=!capabilities.vision;
+      const tools=[capabilities.computer&&"Computer",capabilities.browser&&"Browser",capabilities.sandbox&&"Terminal",capabilities.research&&"Research"].filter(Boolean);
       $("runtime-badge").hidden=!state.worker_online||!tools.length;
       $("runtime-badge").textContent=tools.join(" · ");
       $("worker-status").textContent=state.worker_online?"Worker online":state.worker_state==="unresponsive"?"Worker heartbeat is stale. Check its process.":state.worker_state==="starting"?"Worker starting or waiting for heartbeat.":"Worker offline. Start neuroos worker --model YOUR_LOCAL_MODEL.";
       $("worker-status").classList.toggle("offline",!state.worker_online);
       if(id) {
         const job=await request("jobs/"+id);
-        const signature=JSON.stringify([job.id,job.status,job.rounds,job.events.length,job.artifacts,capabilities.browser]);
+        const signature=JSON.stringify([job.id,job.status,job.rounds,job.events.length,job.artifacts,capabilities.browser,capabilities.computer,capabilities.vision]);
         if(epoch===revision && id===selected && signature!==rendered){renderJob(job);rendered=signature;}
       }
     }catch(e){$("worker-status").textContent=e.message;$("worker-status").classList.add("offline");}
@@ -470,7 +476,7 @@
       const files=[...$("attachments").files];if(files.length>3||files.reduce((n,f)=>n+f.size,0)>750000)throw Error("Attach up to three files totaling 750 KB");
       const attachments=await Promise.all(files.map(file=>new Promise((resolve,reject)=>{const reader=new FileReader();reader.onerror=()=>reject(Error("Attachment read failed"));reader.onload=()=>resolve({name:file.name,base64:reader.result.split(",")[1]});reader.readAsDataURL(file);})));
       const reuse=[...$("reuse-files").querySelectorAll("input:checked")].map(b=>({name:b.value,sha256:b.dataset.sha}));
-      const j=await request("jobs",{output_check:$("direct-chat").checked?"none":$("output-check").value,continue_source:$("continue-source").checked,reuse_files:reuse.length?reuse:null,goal:$("objective").value,effort:$("effort").value,approve_writes:$("approve-writes").checked,include_repository:$("include-repo").checked,new_project:$("new-project").checked,deep_research:$("deep-research").checked,network_allowed:$("allow-network").checked,agent_id:$("agent-select").value||null,parent_id:parentId,memory_enabled:$("allow-memory").checked,connector_allowed:$("allow-connector").checked,requested_model:$("model-select").value.trim()||null,skill_id:$("skill-select").value||null,connected_provider:$("connected-select").value||null,connected_write_allowed:!!$("connected-select").value&&$("connected-write").checked,direct_chat:$("direct-chat").checked,project_id:$("project-select").value||null,external_model_allowed:$("external-allowed").checked,mcp_allowed:$("allow-mcp").checked,attachments});
+      const j=await request("jobs",{computer_mode:$("computer-mode").value||null,output_check:$("direct-chat").checked?"none":$("output-check").value,continue_source:$("continue-source").checked,reuse_files:reuse.length?reuse:null,goal:$("objective").value,effort:$("effort").value,approve_writes:$("approve-writes").checked,include_repository:$("include-repo").checked,new_project:$("new-project").checked,deep_research:$("deep-research").checked,network_allowed:$("allow-network").checked,agent_id:$("agent-select").value||null,parent_id:parentId,memory_enabled:$("allow-memory").checked,connector_allowed:$("allow-connector").checked,requested_model:$("model-select").value.trim()||null,skill_id:$("skill-select").value||null,connected_provider:$("connected-select").value||null,connected_write_allowed:!!$("connected-select").value&&$("connected-write").checked,direct_chat:$("direct-chat").checked,project_id:$("project-select").value||null,external_model_allowed:$("external-allowed").checked,mcp_allowed:$("allow-mcp").checked,attachments});
       $("objective").value="";$("attachments").value="";select(j.id);
     }catch(err){error(err.message);}finally{sending=false;$("submit-job").disabled=false;}
   });
@@ -480,7 +486,15 @@
       $("allow-network").dispatchEvent(new Event("change"));
     }
   };
-  $("work-form").addEventListener("change",()=>{
+  $("work-form").addEventListener("change",event=>{
+    const exclusive=["allow-network","deep-research","allow-connector","allow-mcp","external-allowed","direct-chat","connected-write"];
+    if(event.target.id==="computer-mode" && event.target.value){
+      for(const id of exclusive)$(id).checked=false;
+      $("connected-select").value="";$("model-select").value="";
+      $("external-option").hidden=true;$("connected-write-option").hidden=true;
+    }else if(exclusive.includes(event.target.id)||["connected-select","model-select"].includes(event.target.id)){
+      $("computer-mode").value="";
+    }
     if(!$("allow-network").checked)$("deep-research").checked=false;
     $("output-check").disabled=$("direct-chat").checked;
     summarizeOptions();

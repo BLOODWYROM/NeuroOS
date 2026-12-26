@@ -166,7 +166,7 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_p
             if not self.check_host():
                 return self.json_response({"error": "Invalid host"}, 403)
             path = urlsplit(self.path).path
-            if path in ("/style.css","/app.js","/components.js","/work.js","/work.css","/personal.js","/login.js","/account.js","/experience.js"):
+            if path in ("/style.css","/app.js","/components.js","/computer.js","/work.js","/work.css","/personal.js","/login.js","/account.js","/experience.js"):
                 content_type="text/css" if path.endswith(".css") else "text/javascript"
                 return self.send((WEB / path[1:]).read_bytes(),content_type=content_type)
             work,personal,token=self.scope()

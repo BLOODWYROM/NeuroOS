@@ -126,3 +126,18 @@
 #writing-editor{display:grid;gap:12px;padding:12px;border:1px solid var(--line);border-radius:12px}
 #writing-editor input,#writing-editor textarea{display:block;width:100%;margin-top:6px;padding:10px;border-radius:8px;line-height:1.55;font-size:16px}
 #writing-editor select{max-width:100%;padding:8px;border-radius:8px}
+
+#computer-panel{padding:14px;border:1px solid #415467;border-radius:15px;background:#0b131c;color:#e7f3fa;min-width:0}
+#computer-panel:fullscreen{overflow:auto;display:flex;flex-direction:column;justify-content:safe center;align-items:center;gap:6px}
+#computer-panel:fullscreen>*{width:min(1120px,100%)}
+#computer-panel:fullscreen #computer-screen{width:min(1120px,100%,105vh)}
+#computer-panel .desk-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0}
+#computer-panel .desk-row input{flex:1;min-width:110px;max-width:100%;padding:9px;border-radius:8px;background:#152334;color:#f2f7ff;border:1px solid #455971}
+#computer-panel button{padding:7px 10px;font-size:13px}
+#computer-panel small,#computer-info{color:#a1bccf;font-size:12px}
+#computer-info{margin-right:auto}
+#computer-status{font-size:13px;color:#9fe7d7;margin:6px 0}
+#computer-panel details{margin:12px 0;font-size:13px}
+#computer-screen{display:block;width:100%;aspect-ratio:8/5;cursor:default;border-radius:6px;user-select:none}
+#computer-screen.interactive{cursor:crosshair;touch-action:none}
+#computer-screen:focus-visible{outline:2px solid #62d9c0}
