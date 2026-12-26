@@ -96,7 +96,24 @@
         <small>Edits stay separate from the original answer and its source checks.</small>
       </form>
       <div id="structured-response"></div><section id="source-panel" hidden><h2>Verified sources</h2><div id="source-list"></div></section>
+      <details id="private-panel" hidden>
+        <summary>Signed-in browsing · local profiles</summary>
+        <p class="muted">Sign in directly in the separate browser window. Select ordinary page text and review it here. Only the excerpt you include will be saved with your local objective.</p>
+        <label>Site <select id="private-origin"></select></label>
+        <div class="work-actions">
+          <button id="private-open">Open browser</button><button id="private-review">Review selection</button>
+          <button id="private-close">Close window</button><button id="private-forget">Forget profile</button>
+        </div>
+        <p id="private-status" role="status"></p>
+        <div id="private-preview" hidden>
+          <label for="private-text">Review and remove anything sensitive</label>
+          <textarea id="private-text" maxlength="6000" rows="5" autocomplete="off" spellcheck="false"></textarea>
+          <label><input type="checkbox" id="private-include"> Include the reviewed text in my next local objective</label>
+          <button id="private-clear">Discard excerpt</button>
+        </div>
+      </details>
       <form id="work-form">
+        <p id="private-attached" hidden>Reviewed excerpt included · local-only</p>
         <p id="continuation" hidden class="muted"></p>
         <fieldset id="reuse-options" hidden>
           <legend>Continue offline with selected files</legend>

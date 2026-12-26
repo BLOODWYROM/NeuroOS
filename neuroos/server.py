@@ -92,7 +92,7 @@ class BoundedServer(ThreadingHTTPServer):
             request.close()
         finally:self.slots.release()
 
-def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_path: str | None = None, *, identity=None, host="127.0.0.1",tls_context=None,oauth_config=None,vault_key=None):
+def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_path: str | None = None, *, identity=None, host="127.0.0.1",tls_context=None,oauth_config=None,vault_key=None,private_sites=()):
     if not 0 <= port <= 65535:
         raise ValueError("Invalid port")
     if identity and (tls_context is None or work_dir is not None or repo_path is not None):
@@ -101,10 +101,17 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_p
         raise ValueError("OAuth config and vault key require matching hosted HTTPS origin")
     if not identity and (host!="127.0.0.1" or tls_context):
         raise ValueError("Unauthenticated dashboard must remain loopback-only")
+    if private_sites and (identity or not work_dir or len(private_sites)>4):
+        raise ValueError("Private profiles require the local dashboard and at most four sites")
     controller = Controller(memory_path) if not identity else None
     local_token = secrets.token_urlsafe(32)
     local_work = WorkStore(work_dir) if work_dir is not None else None
     local_personal = PersonalStore(local_work) if local_work else None
+    profiles={}
+    if private_sites:
+        from .private_browser import PrivateBrowser,site_origin
+        origins=list(dict.fromkeys(site_origin(s) for s in private_sites))
+        profiles={origin:PrivateBrowser(local_work.root,origin) for origin in origins}
     stream_slots=threading.BoundedSemaphore(8)
     repository = Path(repo_path).expanduser().resolve(strict=True) if repo_path else None
     snapshot_lock = threading.Lock()
@@ -248,7 +255,7 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_p
                     if path == "/api/work/jobs":
                         from .operations import worker_status
                         worker=worker_status(work.root)
-                        return self.json_response({"jobs":work.list(),"notifications":work.notifications(),"worker_online":worker["state"]=="online",
+                        return self.json_response({"private_sites":list(profiles),"jobs":work.list(),"notifications":work.notifications(),"worker_online":worker["state"]=="online",
                                                    "worker_state":worker["state"],"capabilities":worker["capabilities"],"repository_available":repository is not None,
                                                    "repository_name":repository.name if repository else None})
                     report=re.fullmatch(r"/api/work/jobs/([0-9a-f]{32})/report",path)
@@ -342,6 +349,11 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_p
                 if path.startswith("/api/work/"):
                     if work is None:
                         return self.json_response({"error": "Work service not configured"}, 503)
+                    if path=="/api/work/private-browser":
+                        origin=data.pop("origin",None)
+                        if identity or not isinstance(origin,str) or origin not in profiles:
+                            raise ValueError("This site is not configured for local browsing")
+                        return self.json_response(profiles[origin].request(data))
                     if path=="/api/work/history" and set(data)=={"query","project_id"}:
                         return self.json_response({"jobs":work.history(**data)})
                     if path in ("/api/work/connectors/begin","/api/work/connectors/disconnect") and set(data)=={"provider"}:
@@ -443,12 +455,19 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_p
             except OSError:
                 return self.json_response({"error": "Local filesystem operation failed"}, 400)
 
-    server = BoundedServer((host, port), Handler,tls_context)
+    class DashboardServer(BoundedServer):
+        def server_close(self):
+            super().server_close()
+            for profile in profiles.values():
+                profile.shutdown()
+            profiles.clear()
+
+    server = DashboardServer((host, port), Handler,tls_context)
     return server, controller
 
 
-def serve(port: int, memory_path: str, *, open_browser: bool = True, work_dir: str = "memory/work", repo_path: str | None = None):
-    server, controller = make_server(port, memory_path, work_dir, repo_path)
+def serve(port: int, memory_path: str, *, open_browser: bool = True, work_dir: str = "memory/work", repo_path: str | None = None, private_sites=()):
+    server, controller = make_server(port, memory_path, work_dir, repo_path,private_sites=private_sites)
     url = f"http://127.0.0.1:{server.server_port}"
     print(f"NeuroOS control center: {url}\nDesktop lab is simulated. Work jobs require the separately running worker. Press Ctrl+C to stop.")
     if open_browser:

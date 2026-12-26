@@ -75,6 +75,7 @@ def main(argv=None) -> int:
     dashboard.add_argument("--memory", default="memory/neuroos.sqlite3")
     dashboard.add_argument("--no-browser", action="store_true")
     dashboard.add_argument("--work-dir", default="memory/work", help="Local persistent job store")
+    dashboard.add_argument("--private-site",action="append",default=[],help="Opt in to a local, dedicated persistent Chromium profile for an HTTPS origin")
     dashboard.add_argument("--repo", help="Authorize one local Git repository for explicit per-objective committed snapshots")
     doctor=sub.add_parser("doctor",help="Check local dependencies and runtime readiness without spending API credits")
     doctor.add_argument("--port",type=int,default=11434);doctor.add_argument("--docker-socket",default="/var/run/docker.sock")
@@ -256,7 +257,7 @@ def main(argv=None) -> int:
                          research_enabled=args.research, search_key=os.environ.get("NEUROOS_BRAVE_API_KEY"),browser_config=browser,computer_config=computer,computer_runtime=args.computer_runtime,embedding=embedding,connector=connector,oauth_service=oauth_service,concurrency=args.concurrency,mcp_client=mcp_client,budget=budget)
             return 0
         from .server import serve
-        serve(args.port, args.memory, open_browser=not args.no_browser, work_dir=args.work_dir, repo_path=args.repo)
+        serve(args.port, args.memory, open_browser=not args.no_browser, work_dir=args.work_dir, repo_path=args.repo,private_sites=args.private_site)
         return 0
     except (ValueError, RuntimeError, OSError) as exc:
         print(f"NeuroOS: {exc}", file=sys.stderr)

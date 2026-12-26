@@ -54,7 +54,40 @@
   };
   summarizeOptions();
   const computer=window.flokiComputer(request);
+  let privateEpoch=0, privateBusy=false;
+  function discardPrivate(){
+    privateEpoch++;
+    $("private-include").checked=false;
+    $("private-text").value="";
+    $("private-preview").hidden=$("private-attached").hidden=true;
+  }
+  async function privateCommand(action){
+    if(privateBusy)return;
+    const origin=$("private-origin").value;
+    if(!origin)return;
+    if(action==="forget"&&!confirm("Delete this dedicated local Chromium profile for "+origin+"? This removes its saved sign-in and history. Existing job attachments will remain."))return;
+    if(["review","forget"].includes(action))discardPrivate();
+    const epoch=privateEpoch;
+    privateBusy=true;
+    $("private-origin").disabled=true;
+    $("private-status").textContent="Checking profile…";
+    try{
+      const result=await request("private-browser",{origin,action,...(action==="forget"?{confirm:true}:{})});
+      $("private-status").textContent=result.open?"Browser open · sign in or select page text there.":result.saved?"Profile saved · site sign-in may expire.":"No saved profile";
+      if(epoch===privateEpoch && result.text){
+        $("private-text").value=result.text;
+        $("private-preview").hidden=false;
+      }
+    }catch(e){$("private-status").textContent=e.message;}
+    finally{privateBusy=false;$("private-origin").disabled=false;}
+  }
+  for(const action of ["open","review","close","forget"])$("private-"+action).onclick=()=>privateCommand(action);
+  $("private-clear").onclick=discardPrivate;
+  $("private-text").oninput=()=>{$("private-include").checked=false;$("private-attached").hidden=true;};
+  $("private-include").onchange=()=>{$("private-attached").hidden=!$("private-include").checked;};
+  $("private-origin").onchange=()=>{discardPrivate();privateCommand("status");};
   function resetAccess(){
+    discardPrivate();
     $("computer-mode").value="";
     for(const id of ["allow-network","deep-research","include-repo","new-project","continue-source",
       "allow-connector","allow-mcp","allow-memory","external-allowed","connected-write"])$(id).checked=false;
@@ -436,6 +469,13 @@
     refreshing=true;const epoch=revision, id=selected;
     try{
       const state=await request("jobs");
+      const sites=state.private_sites||[];
+      if(JSON.stringify(sites)!==JSON.stringify([...$("private-origin").options].map(o=>o.value))){
+        discardPrivate();
+        $("private-origin").replaceChildren(...sites.map(site=>new Option(site,site)));
+        $("private-panel").hidden=!sites.length;
+        if(sites.length)privateCommand("status");
+      }
       if(matches&&JSON.stringify(jobs.map(j=>[j.id,j.status]))!==JSON.stringify(state.jobs.map(j=>[j.id,j.status])))findHistory();
       jobs=state.jobs;capabilities=state.capabilities||{};renderList();renderNotifications(state.notifications);
       const modelSelect=$("model-select"),prior=modelSelect.value,models=["",...(capabilities.models||[])];
@@ -473,7 +513,15 @@
   $("work-form").addEventListener("submit",async e=>{
     e.preventDefault();if(sending)return;sending=true;$("submit-job").disabled=true;error("");
     try{
-      const files=[...$("attachments").files];if(files.length>3||files.reduce((n,f)=>n+f.size,0)>750000)throw Error("Attach up to three files totaling 750 KB");
+      const files=[...$("attachments").files];
+      if($("private-include").checked){
+        const text=$("private-text").value.trim();
+        if(!text||$("private-preview").hidden)throw Error("Review the selected text first.");
+        if(["allow-network","allow-connector","external-allowed","allow-mcp"].some(id=>$(id).checked)||$("connected-select").value)
+          throw Error("Use a local objective without public web or connector access for this excerpt.");
+        files.push(new File([text],"reviewed-excerpt.txt",{type:"text/plain"}));
+      }
+      if(files.length>3||files.reduce((n,f)=>n+f.size,0)>750000)throw Error("Attach up to three files totaling 750 KB");
       const attachments=await Promise.all(files.map(file=>new Promise((resolve,reject)=>{const reader=new FileReader();reader.onerror=()=>reject(Error("Attachment read failed"));reader.onload=()=>resolve({name:file.name,base64:reader.result.split(",")[1]});reader.readAsDataURL(file);})));
       const reuse=[...$("reuse-files").querySelectorAll("input:checked")].map(b=>({name:b.value,sha256:b.dataset.sha}));
       const j=await request("jobs",{computer_mode:$("computer-mode").value||null,output_check:$("direct-chat").checked?"none":$("output-check").value,continue_source:$("continue-source").checked,reuse_files:reuse.length?reuse:null,goal:$("objective").value,effort:$("effort").value,approve_writes:$("approve-writes").checked,include_repository:$("include-repo").checked,new_project:$("new-project").checked,deep_research:$("deep-research").checked,network_allowed:$("allow-network").checked,agent_id:$("agent-select").value||null,parent_id:parentId,memory_enabled:$("allow-memory").checked,connector_allowed:$("allow-connector").checked,requested_model:$("model-select").value.trim()||null,skill_id:$("skill-select").value||null,connected_provider:$("connected-select").value||null,connected_write_allowed:!!$("connected-select").value&&$("connected-write").checked,direct_chat:$("direct-chat").checked,project_id:$("project-select").value||null,external_model_allowed:$("external-allowed").checked,mcp_allowed:$("allow-mcp").checked,attachments});

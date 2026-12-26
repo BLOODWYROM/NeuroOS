@@ -141,3 +141,11 @@
 #computer-screen{display:block;width:100%;aspect-ratio:8/5;cursor:default;border-radius:6px;user-select:none}
 #computer-screen.interactive{cursor:crosshair;touch-action:none}
 #computer-screen:focus-visible{outline:2px solid #62d9c0}
+
+#private-panel{padding:14px;border:1px solid #52677d;border-radius:12px}
+#private-panel summary{cursor:pointer;font-weight:600}
+#private-panel select{max-width:100%;padding:8px;border-radius:8px}
+#private-panel .work-actions,#private-panel textarea{margin-top:12px}
+#private-panel textarea{display:block;width:100%;min-height:110px;resize:vertical}
+#private-panel #private-status,#private-attached{font-size:.85rem;overflow-wrap:anywhere}
+#private-clear{margin-top:8px}
