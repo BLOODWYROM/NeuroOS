@@ -352,7 +352,7 @@
       const row=node("div",undefined,"file-row"), controls=node("div",undefined,"file-actions");
       row.append(node("strong",file.name),node("small",file.bytes+" bytes · SHA-256 "+file.sha256.slice(0,12)+"…"));
       for(const preview of [false,true]){
-        if(preview && /\.zip$/i.test(file.name))continue;
+        if(preview && /\.(zip|bundle)$/i.test(file.name))continue;
         const b=node("button",preview?"Preview":"Download");
         const dashboard=j.events.some(e=>e.kind==="receipt"&&e.ok&&e.result?.dashboard&&e.result.artifact?.sha256===file.sha256);
         b.addEventListener("click",()=>getFile(j.id,file,preview,dashboard).catch(e=>error(e.message)));controls.append(b);

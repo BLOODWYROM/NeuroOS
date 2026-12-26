@@ -117,3 +117,18 @@ source attribution; semantic verification of engineering outcomes, project
 history and user-authorized Git branch/PR integration.
 
 For Docker containerd image stores, prefer a trusted, already pulled repository digest (`repository@sha256:…`). Local image IDs are accepted when the daemon resolves them; mutable tags are never accepted. For custom builds, publish to your controlled registry and pull by digest before enabling the worker.
+
+## Portable Git branch delivery
+
+Ask Floki to inspect the source, modify it and export a Git bundle.
+`repo_export_branch` requires a source workspace and exact approval tied to
+its fingerprint. It writes a local `.bundle` with a `floki/<label>` branch
+and a real commit. An imported project has a reconstructed baseline parent
+from the authorized files. It does not include the upstream Git graph,
+uncommitted host edits or excluded files. A new project starts with one commit.
+The exporter uses temporary bare Git repositories, verifies the bundle and
+tree, and never checks out the project or publishes a ref. The 2 MB artifact
+limit applies. Tests clone the resulting branch and compare both revisions.
+Use patch export to apply changes to a project with upstream history.
+Review downloaded code before running it. Remote pushes and PR creation remain
+separate capabilities.

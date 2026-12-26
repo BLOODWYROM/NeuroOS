@@ -14,12 +14,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 from .backends import evaluate
+from .git_delivery import export_branch
 from .dashboards import analyze_csv, chart_png, create_dashboard
 
 MAX_FILE = 2_000_000
 MAX_FILES = 24
 TEXT_EXTENSIONS = {".txt", ".md", ".csv", ".json", ".py", ".js", ".ts", ".html", ".css", ".sql", ".yaml", ".xml", ".patch"}
-OFFICE_EXTENSIONS = {".docx", ".xlsx", ".pptx", ".pdf", ".png", ".zip"}
+OFFICE_EXTENSIONS = {".docx", ".xlsx", ".pptx", ".pdf", ".png", ".zip", ".bundle"}
 
 
 def name_check(name: str) -> str:
@@ -329,6 +330,9 @@ TOOLS = {
                          "workspace_fingerprint": ws.repository.fingerprint()}, requires_repo=True),
     "repo_export_patch": Tool("Create a downloadable unified Git patch of the job-local source changes.",
                               {"name": string("Output filename ending .patch")}, True, repo_patch, requires_repo=True),
+    "repo_export_branch": Tool("Commit current changes to a downloadable independent Git bundle with branch floki/LABEL. Includes the authorized source snapshot, without upstream history. No push or host checkout changes.",
+                               {"name":string("Output .bundle file"),"branch":string("Short label beginning with a letter, then letters, digits, _ or -"),
+                                "message":string("Single-line commit message")}, True, export_branch, requires_repo=True, approval=True),
     "repo_export_zip": Tool("Export the current bounded source workspace as a real verified ZIP archive.",
                             {"name": string("Output filename ending .zip")}, True, repo_zip, requires_repo=True),
     "sandbox_run": Tool("Run an executable argument vector inside an ephemeral, network-disabled OCI container. Reads a copy of current source; writes inside the container are discarded. Requires exact human approval.",
