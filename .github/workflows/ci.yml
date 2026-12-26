@@ -38,6 +38,29 @@ jobs:
           export NEUROOS_TEST_SANDBOX_IMAGE="$(docker image inspect --format '{{index .RepoDigests 0}}' python:3.12-slim)"
           python -m unittest neuroos_tests.test_repository.SandboxTests.test_real_oci_execution -v
 
+  dedicated-vm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install '.[documents]'
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-x86
+      - name: Boot two independent Linux desktops and verify cleanup
+        run: |
+          docker build --output "type=local,dest=$RUNNER_TEMP/floki-vm" -f deployment/Dockerfile.vm .
+          export NEUROOS_TEST_VM_BUNDLE="$RUNNER_TEMP/floki-vm"
+          python -m unittest neuroos_tests.test_virtual_machine -v
+      - name: Exercise KVM on compatible hosted runners
+        run: |
+          if test -c /dev/kvm; then
+            sudo -u "$(id -un)" -g "$(stat -c %G /dev/kvm)" env NEUROOS_TEST_VM_BUNDLE="$RUNNER_TEMP/floki-vm" NEUROOS_TEST_VM_RUNTIME=qemu-kvm "$(command -v python)" -m unittest neuroos_tests.test_virtual_machine.LiveVMTests -v
+          else
+            echo "::notice::KVM unavailable on this runner. Hardware validation remains open."
+          fi
+
   isolated-computer:
     runs-on: ubuntu-latest
     timeout-minutes: 12

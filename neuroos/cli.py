@@ -88,9 +88,11 @@ def main(argv=None) -> int:
     release.add_argument("--oauth-config");release.add_argument("--vault-key")
     release.add_argument("--min-free-gib",type=int,default=2);release.add_argument("--min-cert-days",type=int,default=7)
     from .computer import RUNTIMES
+    from .virtual_machine import VM_RUNTIMES
+    release.add_argument("--vm-bundle",help="Protected VM image bundle directory")
     release.add_argument("--require-workers",action="store_true")
     release.add_argument("--computer-image")
-    release.add_argument("--computer-runtime",choices=RUNTIMES,default="default")
+    release.add_argument("--computer-runtime",choices=RUNTIMES+VM_RUNTIMES,default="default")
     release.add_argument("--vision-model")
     hosted=sub.add_parser("hosted",help="Start authenticated per-account HTTPS Floki workspace")
     hosted.add_argument("--root",required=True);hosted.add_argument("--origin",required=True)
@@ -117,8 +119,9 @@ def main(argv=None) -> int:
     worker.add_argument("--port", type=int, default=11434, help="Local Ollama HTTP port")
     worker.add_argument("--sandbox-image", help="Trusted locally installed immutable Docker image ID or repository@sha256 digest")
     worker.add_argument("--docker-socket", default="/var/run/docker.sock", help="Explicit local Unix Docker socket")
+    worker.add_argument("--vm-bundle",help="Protected VM image bundle directory")
     worker.add_argument("--computer-image",help="Immutable local isolated Linux desktop image ID")
-    worker.add_argument("--computer-runtime",choices=RUNTIMES,default="default")
+    worker.add_argument("--computer-runtime",choices=RUNTIMES+VM_RUNTIMES,default="default")
     worker.add_argument("--browser-preview", action="store_true", help="Enable offline HTML screenshot tool in a compatible sandbox image")
     worker.add_argument("--research", action="store_true", help="Enable opt-in public HTTPS research; optional NEUROOS_BRAVE_API_KEY")
     worker.add_argument("--browser-seccomp",help="Operator-reviewed deny-default seccomp profile for Chromium user namespaces")
@@ -159,7 +162,7 @@ def main(argv=None) -> int:
         if args.command=="release-check":
             from .release_check import preflight
             report=preflight(root=args.root,origin=args.origin,cert=args.cert,key=args.key,model=args.model,port=args.port,
-                             computer_image=args.computer_image,computer_runtime=args.computer_runtime,vision_model=args.vision_model,
+                             computer_image=args.computer_image,vm_bundle=args.vm_bundle,computer_runtime=args.computer_runtime,vision_model=args.vision_model,
                              sandbox_image=args.sandbox_image,browser_image=args.live_browser_image,docker_socket=args.docker_socket,
                              browser_seccomp=args.browser_seccomp,oauth_config=args.oauth_config,vault_key=args.vault_key,
                              min_free_gib=args.min_free_gib,min_cert_days=args.min_cert_days,require_workers=args.require_workers)
@@ -201,11 +204,8 @@ def main(argv=None) -> int:
             overrides = {effort: getattr(args, effort + "_model") for effort in EFFORTS
                          if getattr(args, effort + "_model")}
             from .sandbox import DockerConfig, DockerSandbox
-            computer = DockerConfig(args.computer_image,args.docker_socket) if args.computer_image else None
-            if computer:
-                DockerSandbox(computer).preflight()
-            elif args.computer_runtime!="default":
-                raise ValueError("--computer-runtime requires --computer-image")
+            from .virtual_machine import configured_computer
+            computer = configured_computer(args.computer_image,args.computer_runtime,args.vm_bundle,args.docker_socket)
             if args.browser_preview and not args.sandbox_image:
                 raise ValueError("--browser-preview requires --sandbox-image")
             sandbox = DockerConfig(args.sandbox_image, args.docker_socket, args.browser_preview) if args.sandbox_image else None

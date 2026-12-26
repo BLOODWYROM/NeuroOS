@@ -100,3 +100,39 @@ computer. It checks that a different account cannot see the frame, that
 disabling the owner stops access, and that the guest is cleaned up.
 This runs on a CI runner with a local test certificate. Production TLS and
 a real cloud host still require separate verification.
+
+## Dedicated VM desktops
+
+A Linux x86-64 worker can boot a fresh kernel and memory-only filesystem for
+each desktop. QEMU has no network adapter, writable host disk, host directory,
+monitor or display server. The worker uses the same bounded input and image
+protocol over a dedicated virtio serial port. Each VM has one vCPU, 1536 MiB
+RAM and a 15-minute lifetime. Closing the guest discards its filesystem.
+The worker checks the bundle digest before boot, verifies a real screen
+at startup and kills the guest on shutdown. Linux parent-death signaling
+ties each VM to the thread that launched it.
+
+Build on a trusted x86-64 machine. Record a reviewed manifest digest outside
+the bundle and install the three files read-only under an operator-owned
+directory. The build uses distribution packages. Pin and review these for
+the intended release and rebuild regularly for updates.
+
+    docker build -f deployment/Dockerfile.vm --output type=local,dest=/tmp/floki-vm .
+    sha256sum /tmp/floki-vm/SHA256SUMS
+
+Use the following options on the worker and in release-check. Replace
+DIGEST with the approved 64-digit value.
+
+    --computer-runtime qemu-kvm --vm-bundle /opt/floki/vm --computer-image sha256:DIGEST
+
+Install qemu-system-x86_64 with seccomp support on the non-root worker host.
+Grant the service user access to /dev/kvm only on a dedicated host with a
+reviewed virtualization policy. For cloud hosts confirm the selected machine
+type, zone, nested virtualization and quotas. Choosing qemu-kvm requires
+KVM and will never fall back. qemu-tcg is an explicit software test mode.
+The image uses Debian amd64. It does not run a VM on a user's Mac.
+
+For acceptance, set NEUROOS_TEST_VM_BUNDLE to the installed path and
+NEUROOS_TEST_VM_RUNTIME to qemu-kvm. Run the virtual machine unittest module
+to verify two simultaneous independent boot IDs, GUI input, file isolation
+and process cleanup. This does not create or pay for a provider instance.

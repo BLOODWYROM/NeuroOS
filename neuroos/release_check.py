@@ -130,7 +130,7 @@ def _regular_socket(path):
 
 
 def preflight(*, root, origin, cert, key, model, port=11434,
-              computer_image=None, computer_runtime="default", vision_model=None,
+              computer_image=None, computer_runtime="default", vision_model=None, vm_bundle=None,
               sandbox_image=None, browser_image=None, docker_socket="/var/run/docker.sock",
               browser_seccomp=None, oauth_config=None, vault_key=None,
               min_free_gib=2, min_cert_days=7, require_workers=False):
@@ -179,6 +179,11 @@ def preflight(*, root, origin, cert, key, model, port=11434,
     check("browser_sandbox", lambda: image(browser_image, browser_seccomp), failure="Configure a locally installed immutable browser OCI image and reviewed seccomp policy.")
     def computer():
         from .computer import RUNTIMES
+        from .virtual_machine import VM_RUNTIMES,configured_computer
+        if computer_runtime in VM_RUNTIMES or vm_bundle:
+            configured_computer(computer_image,computer_runtime,vm_bundle,docker_socket)
+            return {"image_identity_verified":True,"requested_runtime":computer_runtime,
+                    "vm_isolation_certified":False,"guest_boot_checked":False}
         if not computer_image and computer_runtime=="default" and not vision_model:
             return {"status":"not_configured"}
         if computer_runtime not in RUNTIMES:

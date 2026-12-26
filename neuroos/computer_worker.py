@@ -116,7 +116,7 @@ def main():
     if wm.poll() is not None:
         raise RuntimeError("Window manager unavailable")
     capture()
-    print(json.dumps({"kind":"ready"}),flush=True)
+    print(json.dumps({"kind":"ready","boot":os.environ.get("FLOKI_VM_BOOT")}),flush=True)
     while line:=sys.stdin.buffer.readline(900_000):
         try:
             result=perform(json.loads(line))

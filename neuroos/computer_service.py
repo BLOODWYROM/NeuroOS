@@ -13,6 +13,7 @@ import uuid
 
 from .computer import Computer, validate_input
 from .sandbox import DockerSandbox
+from .virtual_machine import VMConfig,VirtualComputer
 from .work_store import TERMINAL
 
 LIMIT = 720_000
@@ -75,17 +76,24 @@ class ComputerService:
         self.unhealthy = False
         self.server = None
 
+    def _launch(self,owner,cancelled):
+        if isinstance(self.config,VMConfig):
+            return VirtualComputer(self.config,cancelled)
+        return Computer(self.config,self.recovery/owner,cancelled,self.runtime)
+
     def start(self,*,probe=False):
         if self.recovery.exists():
+            if isinstance(self.config,VMConfig) and any(self.recovery.rglob("neuroos-*.json")):
+                raise RuntimeError("Recover pending OCI guests on the original Docker worker first")
             for child in self.recovery.iterdir():
-                if child.is_dir() and not child.is_symlink():
+                if not isinstance(self.config,VMConfig) and child.is_dir() and not child.is_symlink():
                     DockerSandbox(self.config,recovery_dir=child).recover()
         if not self.config:
             return
         if probe:
             # Advertise only after proving that the selected runtime can
             # launch, render a real frame and clean up an isolated guest.
-            guest = Computer(self.config,self.recovery/"probe",lambda:False,self.runtime)
+            guest = self._launch("probe",lambda:False)
             try:
                 guest.perform({"action":"view"})
             finally:
@@ -140,7 +148,7 @@ class ComputerService:
             self.store.event(job_id,"desktop_start",{"message":"Allocating an isolated computer"})
             def cancelled():
                 return self.closed or self.store.get(job_id,events=False)["status"] in TERMINAL | {"cancel_requested"}
-            session = Computer(self.config,self.recovery/job_id,cancelled,self.runtime)
+            session = self._launch(job_id,cancelled)
             self.sessions[job_id] = session
             self.store.event(job_id,"desktop",{"message":"Started isolated desktop with empty workspace"})
         return session
