@@ -339,6 +339,8 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_p
                 if path.startswith("/api/work/"):
                     if work is None:
                         return self.json_response({"error": "Work service not configured"}, 503)
+                    if path=="/api/work/history" and set(data)=={"query","project_id"}:
+                        return self.json_response({"jobs":work.history(**data)})
                     if path in ("/api/work/connectors/begin","/api/work/connectors/disconnect") and set(data)=={"provider"}:
                         service=self.oauth(work)
                         if not service:return self.json_response({"error":"OAuth not configured"},503)
@@ -381,7 +383,7 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_p
                         include_repo = data.pop("include_repository", False)
                         new_project = data.pop("new_project", False)
                         network_allowed = data.pop("network_allowed", False)
-                        extras={key:data.pop(key) for key in ("parent_id","agent_id","requested_model","memory_enabled","connector_allowed","attachments","skill_id","connected_provider","direct_chat","project_id","external_model_allowed","mcp_allowed","connected_write_allowed","deep_research") if key in data}
+                        extras={key:data.pop(key) for key in ("parent_id","agent_id","requested_model","memory_enabled","connector_allowed","attachments","skill_id","connected_provider","direct_chat","project_id","external_model_allowed","mcp_allowed","connected_write_allowed","deep_research","continue_source","reuse_files") if key in data}
                         if set(data) != {"goal", "effort", "approve_writes"} or type(include_repo) is not bool or type(new_project) is not bool or (include_repo and new_project) or type(network_allowed) is not bool:
                             raise ValueError("Goal, effort and approval preference required")
                         if extras.get("connected_provider"):

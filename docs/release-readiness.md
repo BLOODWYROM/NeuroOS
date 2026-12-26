@@ -179,3 +179,19 @@ The download includes source URLs, timestamps, text hashes and the reviewed
 quotes in a plain-text report. No provider access is enabled implicitly by a
 follow-up. The feature has deterministic transport tests, with live multi-site
 quality evaluation still outstanding.
+
+### Conversation continuity
+
+**Continue conversation** offers an explicit offline copy of a finished source
+workspace and selected file revisions as local attachments. Copies preserve
+the original patch baseline. The child may edit its copy independently.
+Normal attachment limits apply. Network, MCP, cloud and provider access are
+incompatible with importing these files. To share a specific revision with
+another project, export it and explicitly reattach it.
+
+The history filter searches goals and answers across the workspace's 500-job
+limit. The six recent turn previews link back to their originals. Long model
+contexts use extracts from the original request, up to five relevant older
+turns and three recent turns within the same assistant and project. Excerpts
+can omit details. No background summarization calls are made. Local tests cover
+a real Git tree, copied revisions, scope checks and a 57-turn history.

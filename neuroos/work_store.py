@@ -142,15 +142,39 @@ class WorkStore:
         job["pending"] = json.loads(job["pending"]) if job["pending"] else None
         return job
 
-    def create(self, goal: str, effort: str = "medium", approve_writes: bool = False, *, repo_path: Path | None = None, new_project: bool = False, network_allowed: bool = False, memory_enabled: bool = False, parent_id: str | None = None, agent_id: str | None = None, requested_model: str | None = None, connector_allowed: bool = False, attachments=None, skill_id=None, connected_provider=None, direct_chat=False, project_id=None, external_model_allowed=False, mcp_allowed=False, connected_write_allowed=False, deep_research=False) -> dict:
+    def create(self, goal: str, effort: str = "medium", approve_writes: bool = False, *, repo_path: Path | None = None, new_project: bool = False, network_allowed: bool = False, memory_enabled: bool = False, parent_id: str | None = None, agent_id: str | None = None, requested_model: str | None = None, connector_allowed: bool = False, attachments=None, skill_id=None, connected_provider=None, direct_chat=False, project_id=None, external_model_allowed=False, mcp_allowed=False, connected_write_allowed=False, deep_research=False, continue_source=False, reuse_files=None) -> dict:
         if not isinstance(goal, str) or not goal.strip() or len(goal) > 6000:
             raise ValueError("Goal must contain 1–6000 characters")
+        if type(continue_source) is not bool or (continue_source and (new_project or repo_path is not None or direct_chat)):
+            raise ValueError("Choose one source workspace and use tool mode")
+        if continue_source or reuse_files is not None:
+            if not parent_id or network_allowed or connector_allowed or connected_provider or external_model_allowed or mcp_allowed:
+                raise ValueError("Continue files only from a finished parent in an offline local objective")
+            if self.get(parent_id, events=False)["status"] not in TERMINAL - {"interrupted"}:
+                raise ValueError("Finish the parent objective first")
+        if reuse_files is not None:
+            import base64
+            from .work_tools import Workspace
+            from .repository import digest as file_digest
+            if not isinstance(reuse_files,list) or not 1 <= len(reuse_files) <= 3:
+                raise ValueError("Select 1–3 earlier artifacts")
+            if attachments is not None and not isinstance(attachments,list):
+                raise ValueError("Invalid attachments")
+            attachments = list(attachments or [])
+            old_files = Workspace(self.artifact_dir(parent_id))
+            for file in reuse_files:
+                if not isinstance(file,dict) or set(file) != {"name","sha256"}:
+                    raise ValueError("Select a named revision by hash")
+                data = old_files.read(file["name"])
+                if file_digest(data) != file["sha256"]:
+                    raise ValueError("Artifact changed, select the revision again")
+                attachments.append({"name":file["name"], "base64":base64.b64encode(data).decode("ascii")})
         if type(deep_research) is not bool or (deep_research and not network_allowed):
             raise ValueError("Deep research requires explicit public web permission")
         if effort=="auto" and deep_research:
             effort="extra_high"
         if effort=="auto":
-            effort="extra_high" if len(goal)>2500 else "high" if network_allowed or new_project or repo_path or attachments else "instant" if direct_chat and len(goal)<200 else "medium"
+            effort="extra_high" if len(goal)>2500 else "high" if network_allowed or new_project or repo_path or attachments or continue_source else "instant" if direct_chat and len(goal)<200 else "medium"
         if not isinstance(effort, str) or effort not in EFFORTS or type(approve_writes) is not bool or type(network_allowed) is not bool or type(memory_enabled) is not bool or type(connector_allowed) is not bool:
             raise ValueError("Invalid execution settings")
         if type(mcp_allowed) is not bool or (mcp_allowed and (network_allowed or connector_allowed or connected_provider or direct_chat or external_model_allowed or attachments or repo_path or memory_enabled)):
@@ -215,7 +239,13 @@ class WorkStore:
         repo_info = None
         if type(new_project) is not bool or (repo_path is not None and new_project):
             raise ValueError("Choose either a repository snapshot or a new project")
-        if new_project:
+        if continue_source:
+            from .repository import continue_project
+            previous = self.repository_dir(parent_id)
+            if not previous:
+                raise ValueError("No previous source workspace")
+            repo_info = continue_project(previous, repo_dir)
+        elif new_project:
             from .repository import empty_project
             repo_info = empty_project(repo_dir)
         elif repo_path is not None:
@@ -225,6 +255,10 @@ class WorkStore:
             with self.connect() as db:
                 db.execute("BEGIN IMMEDIATE")
                 self.require_execution(db)
+                if parent_id:
+                    row = db.execute("SELECT status FROM jobs WHERE id=?", (parent_id,)).fetchone()
+                    if not row or row["status"] != parent["status"]:
+                        raise ValueError("Conversation changed during setup")
                 if db.execute("SELECT count(*) FROM jobs").fetchone()[0]>=500:
                     raise RuntimeError("Workspace history limit reached; export or delete finished objectives")
                 if db.execute("SELECT count(*) FROM jobs WHERE status IN ('queued','running','awaiting_approval','cancel_requested','paused','pause_requested')").fetchone()[0] >= 50:
@@ -241,7 +275,7 @@ class WorkStore:
                     db.execute("INSERT INTO work_inputs VALUES(?,?,?,?,?)",(job_id,name,kind,content,sha))
                 self._event(db, job_id, "queued", {"message": "Objective queued for the work service"})
                 if repo_info:
-                    self._event(db, job_id, "repository", {"message": "Source workspace prepared" if new_project else "Authorized committed source snapshot imported", **repo_info})
+                    self._event(db, job_id, "repository", {"message": "Continued source snapshot" if continue_source else "Source workspace prepared" if new_project else "Authorized committed source snapshot imported", **repo_info})
         except BaseException:
             if repo_info:
                 shutil.rmtree(repo_dir)
@@ -266,6 +300,20 @@ class WorkStore:
     def list(self) -> list[dict]:
         with self.connect() as db:
             return [self._public(row) for row in db.execute("SELECT * FROM jobs ORDER BY created DESC LIMIT 50")]
+
+    def history(self, query, project_id=None):
+        if not isinstance(query, str) or len(query) > 200 or (project_id is not None and not isinstance(project_id, str)):
+            raise ValueError("Invalid history search")
+        needle = query.strip().casefold()
+        results = []
+        with self.connect() as db:
+            rows = db.execute("""SELECT id,project_id,goal,status,output FROM jobs
+                              WHERE (? IS NULL OR project_id=?) ORDER BY created DESC LIMIT 500""",
+                              (project_id, project_id))
+            for row in rows:
+                if needle in row["goal"].casefold() or needle in (row["output"] or "").casefold():
+                    results.append({k:row[k] for k in ("id","project_id","status","goal")})
+        return results
 
     def claim(self) -> dict | None:
         with self.connect() as db:
@@ -388,18 +436,20 @@ class WorkStore:
             raise ValueError("Invalid research directory")
         return directory
 
-    def conversation(self, job_id: str, limit=6):
-        result=[]
-        job=self.get(job_id,events=False)
-        parent=job["parent_id"]
-        while parent and len(result)<limit:
-            row=self.get(parent,events=False)
-            if row["agent_id"]!=job["agent_id"]:
-                break
-            result.append({"id":row["id"],"goal":row["goal"][:2500],"output":(row["output"] or "")[:6000],
-                           "status":row["status"]})
-            parent=row["parent_id"]
-        return list(reversed(result))
+    def conversation(self, job_id: str, limit=6, *, for_model=False):
+        from .workflow import compact_thread
+        job = self.get(job_id, events=False)
+        with self.connect() as db:
+            rows = db.execute("""WITH RECURSIVE thread(id,parent_id,depth) AS (
+                SELECT id,parent_id,0 FROM jobs WHERE id=?
+                UNION ALL
+                SELECT j.id,j.parent_id,t.depth+1 FROM jobs j JOIN thread t ON j.id=t.parent_id
+                WHERE j.agent_id IS ? AND j.project_id IS ? AND t.depth<?
+            ) SELECT j.id,substr(j.goal,1,2500) AS goal,substr(coalesce(j.output,''),1,6000) AS output,
+                     j.status FROM thread t JOIN jobs j ON j.id=t.id WHERE depth>0 ORDER BY depth DESC""",
+                (job_id, job["agent_id"], job["project_id"], 500 if for_model else min(500,limit)))
+            turns = [dict(row) for row in rows]
+        return compact_thread(turns, job["goal"]) if for_model else turns
 
     def inputs(self,job_id):
         self.get(job_id,events=False)

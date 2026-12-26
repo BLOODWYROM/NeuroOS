@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="neuroos-token" content="__SESSION_TOKEN__">
-  <title>NeuroOS · Agent Control Center</title>
+  <title>Floki · NeuroOS</title>
   <link rel="stylesheet" href="/style.css">
   <script src="/app.js" defer></script>
   <link rel="stylesheet" href="/work.css">
@@ -14,14 +14,19 @@
 </head>
 <body>
 <header class="topbar">
-  <div class="brand"><div class="logo" aria-hidden="true"><span></span><span></span><span></span></div><div><strong>Neuro<span>OS</span></strong><small>Agent control center</small></div></div>
-  <nav class="workspace-nav" aria-label="Workspace"><button id="work-tab" aria-pressed="true">Work</button><button id="lab-tab" aria-pressed="false">Desktop lab</button></nav><div class="head-right"><span class="pill"><i></i> Local sandbox</span><button id="theme-toggle" type="button">Theme</button><span class="version">v1.0</span></div>
+  <div class="brand"><div class="logo" aria-hidden="true"><span></span><span></span><span></span></div><div><strong>Flo<span>ki</span></strong><small>NeuroOS</small></div></div>
+  <nav class="workspace-nav" aria-label="Workspace"><button id="work-tab" aria-pressed="true">Work</button><button id="lab-tab" aria-pressed="false">Desktop lab</button></nav><div class="head-right"><span id="runtime-badge" class="pill" hidden></span><button id="theme-toggle" type="button">Theme</button><span class="version">v1.0</span></div>
 </header>
 <main id="work-view">
   <section class="work-layout">
     <aside class="card job-sidebar">
       <div class="card-heading"><h2>Objectives</h2><button id="new-job">New</button></div>
-      <label>Project filter <select id="project-filter"><option value="">All objectives</option></select></label><label for="job-search">Search history</label><input id="job-search" type="search" placeholder="Find an objective">
+      <label>Project filter <select id="project-filter"><option value="">All objectives</option></select></label><label for="job-search">Search history</label><input id="job-search" type="search" maxlength="200" placeholder="Search goals and answers">
+      <select id="history-filter" aria-label="Filter history">
+        <option value="">Recent</option><option value="all">All history</option>
+        <option value="active">Active tasks</option><option value="awaiting_approval">Awaiting approval</option>
+        <option value="paused">Paused or interrupted</option><option value="problems">Failed or blocked</option>
+      </select>
       <div id="job-list" class="job-list"></div>
       <details id="notifications-panel"><summary id="notifications-title">Notifications</summary><div id="notification-records"></div></details>
       <details id="connector-panel" hidden><summary>Connected apps</summary><div id="connector-records"></div><p id="connector-error" role="alert"></p></details>
@@ -42,7 +47,12 @@
       <div id="job-actions" class="work-actions"></div>
       <div id="structured-response"></div><section id="source-panel" hidden><h2>Verified sources</h2><div id="source-list"></div></section>
       <form id="work-form">
-        <p id="continuation" hidden class="muted"></p><label for="objective">Your objective</label><div id="speech-controls"><button id="dictate" type="button" hidden>Dictate</button><span id="speech-status" role="status"></span></div>
+        <p id="continuation" hidden class="muted"></p>
+        <fieldset id="reuse-options" hidden>
+          <legend>Continue offline with selected files</legend>
+          <label id="continue-source-label"><input id="continue-source" type="checkbox"> Copy previous source workspace</label>
+          <div id="reuse-files"></div>
+        </fieldset><label for="objective">Your objective</label><div id="speech-controls"><button id="dictate" type="button" hidden>Dictate</button><span id="speech-status" role="status"></span></div>
         <textarea id="objective" maxlength="6000" rows="4" required placeholder="Create a project roadmap as a Word document…"></textarea>
         <label>Attachments (local-only, PNG/JPEG, PDF, Office or UTF-8 text, 750 KB total) <input id="attachments" type="file" multiple accept=".pdf,.docx,.xlsx,.pptx,.png,.jpg,.jpeg,.txt,.md,.csv,.json,.py,.js,.ts,.html,.css,.yaml,.yml,.sql,.xml"></label><div class="composer-options">
           <label><input type="checkbox" id="direct-chat"> Stream direct chat (no tools)</label>

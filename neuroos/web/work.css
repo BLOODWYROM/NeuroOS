@@ -89,3 +89,10 @@
 .task-plan small{display:block;color:inherit;opacity:.8}
 #source-list{overflow-wrap:anywhere}
 #source-list button{margin-top:14px}
+#history-filter,.job-sidebar select{width:100%;max-width:100%;margin:8px 0;padding:8px;border-radius:8px;border:1px solid var(--line)}
+#reuse-options{min-width:0;border:1px solid var(--line);border-radius:10px;padding:12px}
+#reuse-options label{display:block;overflow-wrap:anywhere;margin:5px 0}
+.turn-link{text-align:left;overflow-wrap:anywhere;margin:10px 0;max-width:100%}
+#work-form label{max-width:100%;overflow-wrap:anywhere}
+#work-form select,#attachments{max-width:100%}
+@media(max-width:900px){#runtime-badge{display:none}}

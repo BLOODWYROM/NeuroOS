@@ -134,7 +134,7 @@ class Repository:
         self.meta = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
 
     def summary(self):
-        return {"commit": self.meta["commit"], "files": len(self.meta["files"]),
+        return {"commit": self.meta["commit"], "files": len(self.names()),
                 "excluded_count": self.meta["excluded_count"]}
 
     def _path(self, name, area="working"):
@@ -315,3 +315,39 @@ class Repository:
                 item.mode = 0o755 if self._path(name).stat().st_mode & 0o100 else 0o644
                 tar.addfile(item, io.BytesIO(data))
         return stream.getvalue()
+
+
+def continue_project(previous: Path, destination: Path) -> dict:
+    """Fork the finished working tree, preserving the original patch baseline."""
+    source = Repository(previous)
+    if (previous / "manifest.json").is_symlink():
+        raise ValueError("Unexpected linked manifest")
+    fingerprint = source.fingerprint()
+    if not set(source.meta["files"]).issubset(source.names()):
+        raise ValueError("Missing original source file")
+    destination.mkdir(mode=0o700)
+    try:
+        for area in ("working", "base"):
+            (destination / area).mkdir(mode=0o700)
+            size = 0
+            names = source.names() if area == "working" else source.meta["files"]
+            for name in names:
+                data = source._read(name, area)
+                size += len(data)
+                if size > MAX_REPO_BYTES:
+                    raise ValueError("Source exceeds snapshot limit")
+                if area == "base" and digest(data) != source.meta["files"][name]["sha256"]:
+                    raise ValueError("Repository baseline changed")
+                target = destination / area / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with target.open("xb") as out:
+                    out.write(data)
+                target.chmod(0o700 if source._path(name, area).stat().st_mode & 0o100 else 0o600)
+        (destination / "manifest.json").write_text(json.dumps(source.meta), encoding="utf-8")
+        fork = Repository(destination)
+        if fork.fingerprint() != fingerprint:
+            raise ValueError("Source changed during copy")
+        return {**fork.summary(), "workspace_fingerprint": fingerprint}
+    except BaseException:
+        shutil.rmtree(destination)
+        raise

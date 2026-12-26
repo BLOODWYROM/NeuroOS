@@ -351,7 +351,7 @@ class WorkRuntime:
             if job.get("memory_enabled"):
                 memory=self.personal.retrieve(job["goal"], job.get("agent_id"),self.embedding,job.get("project_id"))
                 self.store.event(job_id,"memory",{"message":f"Retrieved {len(memory['entries'])} opted-in memories ({memory['mode']})"})
-            conversation=self.store.conversation(job_id)
+            conversation=self.store.conversation(job_id, for_model=True)
             inputs=self.store.inputs(job_id)
             input_context=[{"name":x["name"],"kind":x["kind"],"sha256":x["sha256"],**({"content":x["content"].decode("utf-8")} if x["kind"]=="text" else {})} for x in inputs]
             input_images=[base64.b64encode(x["content"]).decode("ascii") for x in inputs if x["kind"]=="image"]

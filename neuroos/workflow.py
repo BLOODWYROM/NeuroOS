@@ -89,3 +89,33 @@ def research_report(job):
             f'Text SHA-256 {src["sha256"]}',
         ])))
     return ("\n\n".join(sections) + "\n").encode("utf-8")
+
+
+def compact_thread(turns, goal):
+    """Bounded extractive context. Keep the original request and recent exchanges."""
+    import re
+
+    if len(turns) <= 6 and sum(len(t["goal"]) + len(t["output"]) for t in turns) <= 14000:
+        return turns
+    terms = set(re.findall(r"\w{3,}", goal.casefold())) - {"the", "for", "and", "from", "with", "this", "that"}
+
+    def score(idx):
+        turn = turns[idx]
+        text = (turn["goal"] + " " + turn["output"]).casefold()
+        return (sum(word in text for word in terms), idx)
+
+    recent = max(0, len(turns)-3)
+    ranked = sorted(range(1, recent), key=score, reverse=True)
+    selected = sorted({0, *ranked[:5], *range(recent, len(turns))})
+    result = []
+    for idx in selected:
+        t = turns[idx]
+        prompt, answer = t["goal"], t["output"]
+        older = idx < recent
+        length = 720 if older else 2500
+        lower = answer.lower()
+        focus = min((lower.find(w) for w in terms if w in lower), default=0)
+        offset = max(0, min(focus - 120, len(answer) - length))
+        result.append({**t, "goal": prompt[:550 if older else 1000],
+                       "output": answer[offset:offset+length], "excerpt": True, "turn": idx+1})
+    return result
