@@ -38,6 +38,24 @@ jobs:
           export NEUROOS_TEST_SANDBOX_IMAGE="$(docker image inspect --format '{{index .RepoDigests 0}}' python:3.12-slim)"
           python -m unittest neuroos_tests.test_repository.SandboxTests.test_real_oci_execution -v
 
+  isolated-computer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install '.[documents]'
+      - name: Build offline graphical computer
+        run: |
+          docker build --provenance=false -t floki-computer - < deployment/Dockerfile.computer
+          image="$(docker image inspect --format '{{.Id}}' floki-computer)"
+          docker image inspect "$image" >/dev/null
+          echo "NEUROOS_TEST_COMPUTER_IMAGE=$image" >> "$GITHUB_ENV"
+      - name: Exercise live graphical input and session isolation
+        run: python -m unittest neuroos_tests.test_computer -v
+
   browser-ui:
     runs-on: ubuntu-latest
     steps:
