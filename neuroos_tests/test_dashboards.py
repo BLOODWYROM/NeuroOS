@@ -25,6 +25,17 @@ class DashboardTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.ws=Workspace(Path(tmp.name))
 
+    def test_preview_before_receipt_and_source_fallback(self):
+        from neuroos.dashboards import dashboard_preview
+        data=dashboard_bytes("Calculation",[CALC])
+        self.assertEqual(dashboard_preview(data),{"title":"Calculation","components":[CALC]})
+        self.assertEqual(dashboard_preview(data+b"<p>Other HTML</p>"),{"kind":"source"})
+        self.assertEqual(dashboard_preview(b"<html>Custom page</html>"),{"kind":"source"})
+        previous=data+b"<!-- older footer -->"
+        receipt={"kind":"receipt","ok":True,"result":{"dashboard":True,
+                 "artifact":{"sha256":hashlib.sha256(previous).hexdigest()}}}
+        self.assertEqual(dashboard_preview(previous,receipts=[receipt])["title"],"Calculation")
+
     def test_portable_uses_only_trusted_renderer(self):
         title="</script><script>untrusted()</script>"
         data=dashboard_bytes(title,[TABLE,CALC,FORM,LINE])

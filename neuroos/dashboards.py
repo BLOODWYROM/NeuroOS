@@ -79,6 +79,20 @@ def dashboard_schema(data):
     return spec
 
 
+def dashboard_preview(data, *, receipts=()):
+    """Render known dashboard bytes even when the tool receipt is still pending."""
+    try:
+        spec=dashboard_schema(data)
+        sha=hashlib.sha256(data).hexdigest()
+        verified=any(e.get("kind")=="receipt" and e.get("ok") and e.get("result",{}).get("dashboard")
+                     and e["result"].get("artifact",{}).get("sha256")==sha for e in receipts)
+        if verified or data==dashboard_bytes(spec["title"],spec["components"]):
+            return spec
+    except (TypeError,ValueError,RecursionError):
+        pass
+    return {"kind":"source"}
+
+
 def create_dashboard(ws, args):
     if not args["name"].lower().endswith(".html"):
         raise ValueError("Use an HTML file name")

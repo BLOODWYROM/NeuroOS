@@ -272,8 +272,8 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_p
                         from .document_read import FORMATS,extract_document
                         ws=Workspace(work.artifact_dir(job_id));suffix=Path(filename).suffix.lower()
                         if suffix==".html":
-                            from .dashboards import dashboard_schema
-                            return self.json_response(dashboard_schema(ws.read(filename)))
+                            from .dashboards import dashboard_preview
+                            return self.json_response(dashboard_preview(ws.read(filename),receipts=work.get(job_id)["events"]))
                         if suffix not in FORMATS:raise ValueError("Unsupported document preview")
                         parsed=extract_document(ws.read(filename),suffix)
                         return self.json_response({"text":parsed["text"],"kind":"extracted_text"})

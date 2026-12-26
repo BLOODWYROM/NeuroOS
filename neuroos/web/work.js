@@ -163,18 +163,22 @@
     });
     return button;
   }
-  async function getFile(id, file, preview, dashboard=false) {
-    if(preview&&dashboard){
+  async function getFile(id, file, preview) {
+    if(preview&&/\.html$/i.test(file.name)){
+      // The artifact can become visible before the worker commits its receipt.
+      // Always ask for a validated schema. Never execute file HTML in the UI.
       const result=await request("jobs/"+id+"/files/"+encodeURIComponent(file.name)+"/preview");
       if(selected!==id)return;
-      $("file-image").hidden=true;$("file-text").hidden=true;
-      $("artifact-editor").replaceChildren(node("h3",result.title));
-      const target=node("div");$("artifact-editor").append(target);
-      window.renderFlokiComponents(target,result.components);
-      $("file-preview").hidden=false;
-      return;
+      if(result.kind!=="source"){
+        $("file-image").hidden=true;$("file-text").hidden=true;
+        $("artifact-editor").replaceChildren(node("h3",result.title));
+        const target=node("div");$("artifact-editor").append(target);
+        window.renderFlokiComponents(target,result.components);
+        $("file-preview").hidden=false;
+        return;
+      }
     }
-    $("artifact-editor").replaceChildren();
+    if(preview)$("artifact-editor").replaceChildren();
     if(preview&&/\.(pdf|docx|xlsx|pptx)$/i.test(file.name)){
       const result=await request("jobs/"+id+"/files/"+encodeURIComponent(file.name)+"/preview");
       if(selected!==id)return;
@@ -429,8 +433,7 @@
       for(const preview of [false,true]){
         if(preview && /\.(zip|bundle)$/i.test(file.name))continue;
         const b=node("button",preview?"Preview":"Download");
-        const dashboard=j.events.some(e=>e.kind==="receipt"&&e.ok&&e.result?.dashboard&&e.result.artifact?.sha256===file.sha256);
-        b.addEventListener("click",()=>getFile(j.id,file,preview,dashboard).catch(e=>error(e.message)));controls.append(b);
+        b.addEventListener("click",()=>getFile(j.id,file,preview).catch(e=>error(e.message)));controls.append(b);
       }
       row.append(controls);return row;
     }));

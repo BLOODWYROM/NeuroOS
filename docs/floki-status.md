@@ -23,7 +23,7 @@ internal systems or benchmark results.
 
 ## Verification
 
-The local suite discovers 179 tests. Twelve integration cases require a
+The local suite discovers 180 tests. Twelve integration cases require a
 different runtime on this editing host, including a Unix socket and real
 graphical desktops. Check the **push** workflow for the
 commit being evaluated. The pull-request workflow omits live inference.

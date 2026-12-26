@@ -142,10 +142,11 @@ class ReleaseGates(unittest.TestCase):
                         "name":"interactive.html","title":"Offline analysis","components":[CALC,TABLE,
                          {"type":"map","title":"Cities","points":[{"label":"Delhi","lat":28.61,"lon":77.21},
                           {"label":"Mumbai","lat":19.07,"lon":72.87}]}]})
-                    store.event(child["id"],"receipt",{"tool":"create_dashboard","ok":True,"result":result})
+                    # Make the artifact visible before the worker records its receipt.
                     expect(page.locator("#work-artifacts")).to_contain_text("interactive.html")
                     page.locator("#work-artifacts").get_by_role("button",name="Preview").click()
                     expect(page.locator("#artifact-editor output")).to_have_text("Total: 42")
+                    store.event(child["id"],"receipt",{"tool":"create_dashboard","ok":True,"result":result})
                     with page.expect_download() as download:
                         page.locator("#work-artifacts").get_by_role("button",name="Download").click()
                     portable=Path(root)/"downloaded.html"
