@@ -45,7 +45,8 @@ class BrowserSession:
             base = self.sandbox.command(self.name, ["python"], SESSION_LIMIT)
             root = base.index("-c")
             command = base[:root] + ["-c", 'exec timeout -k 2s 600s python -u -c "$1"', "neuroos-browser", script]
-            subprocess.run(command, capture_output=True, check=True, timeout=12, env=self.sandbox._env())
+            self.sandbox.create_stopped(command)
+            self.started = time.monotonic()
             process = subprocess.Popen(config.cli()+["start","--attach","--interactive",self.name],
                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                        env=self.sandbox._env())

@@ -21,7 +21,7 @@ internal systems or benchmark results.
 
 ## Verification
 
-The local suite discovers 152 tests. On this Linux editing host 147 passed and
+The local suite discovers 155 tests. On this Linux editing host 150 passed and
 five runtime-dependent gates skipped. Check the **push** workflow for the
 commit being evaluated. The pull-request workflow omits live inference.
 The push workflow runs tests on Python 3.10, 3.11 and 3.12 and separately runs

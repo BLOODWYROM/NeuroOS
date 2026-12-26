@@ -132,3 +132,12 @@ limit applies. Tests clone the resulting branch and compare both revisions.
 Use patch export to apply changes to a project with upstream history.
 Review downloaded code before running it. Remote pushes and PR creation remain
 separate capabilities.
+
+## Cold container startup
+
+A stopped Docker container can take longer to prepare on a cold runner. The
+terminal and browser now give this step a separate 45-second deadline with
+cancellation checks every 250 ms. No command is launched if creation fails,
+times out or is cancelled. The approved command timeout starts at dispatch.
+The user-visible duration includes creation. The named cleanup and recovery
+policy applies on all paths. The workflow never replays an uncertain start.

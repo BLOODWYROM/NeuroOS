@@ -233,6 +233,46 @@ class SandboxTests(unittest.TestCase):
         self.assertEqual(command[-3:],args)
         self.assertEqual(command[command.index("--pull")+1],"never")
 
+    def test_cold_create_has_separate_deadline_without_replaying(self):
+        sandbox=DockerSandbox(DockerConfig(IMAGE))
+        command=sandbox.command("neuroos-test",["python","probe.py"],3)
+        with patch("neuroos.sandbox.subprocess.Popen") as spawn, patch(
+                "neuroos.sandbox.time.monotonic",side_effect=[0,0,15]):
+            proc=spawn.return_value
+            proc.wait.side_effect=[subprocess.TimeoutExpired("create",0.25),0]
+            proc.poll.return_value=0
+            sandbox.create_stopped(command)
+            spawn.assert_called_once()
+            self.assertIn("3s",command)
+            proc.kill.assert_not_called()
+
+    def test_cancel_during_create_cleans_up_without_start(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sandbox=DockerSandbox(DockerConfig(IMAGE),recovery_dir=Path(tmp))
+            with patch.object(sandbox,"preflight"), patch.object(sandbox,"_remove") as cleanup, patch.object(
+                    sandbox,"cancelled",side_effect=[False,False,True]), patch("neuroos.sandbox.subprocess.Popen") as spawn:
+                proc=spawn.return_value
+                proc.poll.return_value=None
+                with self.assertRaisesRegex(RuntimeError,"cancelled during"):
+                    sandbox.run(b"",["python","probe.py"],3)
+                self.assertEqual(spawn.call_count,1)
+                proc.kill.assert_called_once()
+                cleanup.assert_called_once()
+                self.assertEqual(list(Path(tmp).iterdir()),[])
+
+    def test_create_deadline_never_starts_a_container(self):
+        sandbox=DockerSandbox(DockerConfig(IMAGE))
+        command=sandbox.command("neuroos-test",["python","probe.py"],3)
+        with patch("neuroos.sandbox.subprocess.Popen") as spawn, patch(
+                "neuroos.sandbox.time.monotonic",side_effect=[0,46]):
+            spawn.return_value.poll.return_value=None
+            with self.assertRaisesRegex(RuntimeError,"timed out before dispatch"):
+                sandbox.create_stopped(command)
+            spawn.return_value.kill.assert_called_once()
+            self.assertEqual(spawn.call_count,1)
+        with self.assertRaises(ValueError):
+            sandbox.create_stopped([*sandbox.config.cli(),"start","example"])
+
     def test_invalid_config_and_unavailable_runtime_fail_closed(self):
         for value in ("python:latest","https://registry/image","sha256:bad","python:latest@"+IMAGE,"--flag@"+IMAGE,"python@sha256:bad"):
             with self.assertRaises(ValueError):

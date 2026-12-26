@@ -22,6 +22,7 @@ from typing import Callable
 IMAGE_ID = r"sha256:[0-9a-f]{64}"
 IMAGE_DIGEST = r"[a-z0-9][a-z0-9._-]*(?::[0-9]{1,5})?(?:/[a-z0-9][a-z0-9._-]*)*@"+IMAGE_ID
 
+CREATE_TIMEOUT = 45
 MAX_OUTPUT = 48_000
 MAX_PREVIEW_OUTPUT = 2_800_000
 RUNNER = 'set -eu; limit=$1; shift; tar -xf - -C /workspace; cd /workspace; exec timeout -k 2s "$limit" "$@"'
@@ -113,6 +114,41 @@ class DockerSandbox:
                 or volumes not in (None, {})):
             raise RuntimeError("Image identity mismatch or image declares writable volumes")
 
+    def create_stopped(self, command):
+        """Bound cold image preparation independently of the approved run time."""
+        if command[:len(self.config.cli())+1] != [*self.config.cli(), "create"]:
+            raise ValueError("Expected an isolated container creation command")
+        if self.cancelled():
+            raise RuntimeError("Operation cancelled before container creation")
+        deadline = time.monotonic() + CREATE_TIMEOUT
+        try:
+            # No model process runs during create. Never start or retry a container
+            # on ambiguous completion. Both callers own a named cleanup marker.
+            process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                       stderr=subprocess.DEVNULL, env=self._env())
+            try:
+                while True:
+                    if self.cancelled():
+                        raise RuntimeError("Operation cancelled during container creation")
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise RuntimeError("Docker container creation timed out before dispatch")
+                    try:
+                        code = process.wait(timeout=min(0.25, remaining))
+                    except subprocess.TimeoutExpired:
+                        continue
+                    if code:
+                        raise RuntimeError("Docker container creation failed before dispatch")
+                    if self.cancelled():
+                        raise RuntimeError("Operation cancelled before container dispatch")
+                    return
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait(timeout=3)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise RuntimeError("Docker container creation failed before dispatch") from exc
+
     def _remove(self, name: str):
         if not re.fullmatch(r"neuroos-[0-9a-f]{32}", name):
             raise ValueError("Invalid sandbox recovery name")
@@ -173,17 +209,14 @@ class DockerSandbox:
             # Create a named stopped container before dispatch. Even an uncertain
             # create cannot execute code; cleanup can address the known name.
             creation_attempted = True
-            try:
-                subprocess.run(self.command(name, argv, timeout), capture_output=True, check=True,
-                               timeout=10, env=self._env())
-            except (OSError, subprocess.SubprocessError) as exc:
-                raise RuntimeError("Docker container creation failed; no host fallback") from exc
+            self.create_stopped(self.command(name, argv, timeout))
             if self.cancelled():
                 raise RuntimeError("Operation cancelled before sandbox dispatch")
             # A temporary bounded input file avoids deadlocking on stdin vs stdout pipes.
             with tempfile.TemporaryFile() as input_file:
                 input_file.write(archive)
                 input_file.seek(0)
+                dispatched = time.monotonic()
                 process = subprocess.Popen(self.config.cli() + ["start", "--attach", "--interactive", name], stdin=input_file,
                                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                            env=self._env())
@@ -194,7 +227,7 @@ class DockerSandbox:
                         if self.cancelled():
                             cancelled = True
                             break
-                        if time.monotonic() - start >= timeout:
+                        if time.monotonic() - dispatched >= timeout:
                             timed_out = True
                             break
                         ready = selector.select(timeout=.2)
@@ -209,7 +242,7 @@ class DockerSandbox:
                             truncated = True
                 if not timed_out and not cancelled:
                     try:
-                        process.wait(timeout=max(.1, timeout - (time.monotonic() - start)))
+                        process.wait(timeout=max(.1, timeout - (time.monotonic() - dispatched)))
                     except subprocess.TimeoutExpired:
                         timed_out = True
                 exit_code = None
