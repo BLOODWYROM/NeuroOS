@@ -51,7 +51,7 @@ def validate_input(cmd, *, files=False):
     if op in ("read","put"):
         if not isinstance(cmd["name"],str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_. -]{0,99}",cmd["name"]):
             raise ValueError("Use a single filename in /workspace")
-        if op=="put" and (not isinstance(cmd["file"],str) or len(cmd["file"])>666668
+        if op=="put" and (not isinstance(cmd["file"],str) or not 1<=len(cmd["file"])<=666668
                           or len(base64.b64decode(cmd["file"],validate=True))>500_000):
             raise ValueError("Transfer limited to 500 KB")
     return cmd
@@ -90,6 +90,12 @@ class Computer(GuestChannel):
             command.extend(["-c", 'exec timeout -k 2s "$1" python3 -I -u -c "$2"',
                             "floki-computer",str(LIFETIME)+"s",script])
             self.sandbox.create_stopped(command)
+            if runtime!="default":
+                inspect = subprocess.run(config.cli()+["container","inspect","--format",
+                                         "{{.HostConfig.Runtime}}",self.name],env=self.sandbox._env(),
+                                         capture_output=True,timeout=10)
+                if inspect.returncode or inspect.stdout.strip()!=runtime.encode():
+                    raise RuntimeError("Container runtime mismatch. Refusing to start desktop.")
             self.started = time.monotonic()
             self.process = subprocess.Popen(config.cli()+["start","--attach","--interactive",self.name],
                 env=self.sandbox._env(),stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)

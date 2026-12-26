@@ -87,7 +87,11 @@ def main(argv=None) -> int:
     release.add_argument("--docker-socket",default="/var/run/docker.sock")
     release.add_argument("--oauth-config");release.add_argument("--vault-key")
     release.add_argument("--min-free-gib",type=int,default=2);release.add_argument("--min-cert-days",type=int,default=7)
+    from .computer import RUNTIMES
     release.add_argument("--require-workers",action="store_true")
+    release.add_argument("--computer-image")
+    release.add_argument("--computer-runtime",choices=RUNTIMES,default="default")
+    release.add_argument("--vision-model")
     hosted=sub.add_parser("hosted",help="Start authenticated per-account HTTPS Floki workspace")
     hosted.add_argument("--root",required=True);hosted.add_argument("--origin",required=True)
     hosted.add_argument("--host",default="127.0.0.1");hosted.add_argument("--port",type=int,default=8443)
@@ -113,7 +117,6 @@ def main(argv=None) -> int:
     worker.add_argument("--port", type=int, default=11434, help="Local Ollama HTTP port")
     worker.add_argument("--sandbox-image", help="Trusted locally installed immutable Docker image ID or repository@sha256 digest")
     worker.add_argument("--docker-socket", default="/var/run/docker.sock", help="Explicit local Unix Docker socket")
-    from .computer import RUNTIMES
     worker.add_argument("--computer-image",help="Immutable local isolated Linux desktop image ID")
     worker.add_argument("--computer-runtime",choices=RUNTIMES,default="default")
     worker.add_argument("--browser-preview", action="store_true", help="Enable offline HTML screenshot tool in a compatible sandbox image")
@@ -156,6 +159,7 @@ def main(argv=None) -> int:
         if args.command=="release-check":
             from .release_check import preflight
             report=preflight(root=args.root,origin=args.origin,cert=args.cert,key=args.key,model=args.model,port=args.port,
+                             computer_image=args.computer_image,computer_runtime=args.computer_runtime,vision_model=args.vision_model,
                              sandbox_image=args.sandbox_image,browser_image=args.live_browser_image,docker_socket=args.docker_socket,
                              browser_seccomp=args.browser_seccomp,oauth_config=args.oauth_config,vault_key=args.vault_key,
                              min_free_gib=args.min_free_gib,min_cert_days=args.min_cert_days,require_workers=args.require_workers)

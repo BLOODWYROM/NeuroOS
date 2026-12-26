@@ -707,14 +707,14 @@ def serve_worker(store: WorkStore, model: Model, sandbox: DockerConfig | None = 
         if threading.current_thread() is threading.main_thread():signal.signal(signal.SIGTERM,lambda *_:stop.set())
         capability_path=store.root/"worker.json"
         def publish():
-            data={"computer":bool(computers and not computers.unhealthy),"computer_runtime":computer_runtime if computers else None,"browser":bool(manager),"research":bool(research_enabled),"sandbox":bool(sandbox),"vision":bool(getattr(model,"vision_model",None)),
+            data={"computer_image":computer_config.image if computers else None,"vision_model":getattr(model,"vision_model",None),"computer":bool(computers and not computers.unhealthy),"computer_runtime":computer_runtime if computers else None,"browser":bool(manager),"research":bool(research_enabled),"sandbox":bool(sandbox),"vision":bool(getattr(model,"vision_model",None)),
                   "models":sorted(getattr(model,"allowed",[])),"concurrency":concurrency,"heartbeat":time.time(),"direct_stream":hasattr(model,"stream_answer"),"mcp":bool(mcp_client)}
             temp=capability_path.with_suffix(".tmp")
             temp.write_text(json.dumps(data));os.replace(temp,capability_path)
         def execute_job(job):
             runtime.run(job)
             if sandbox: DockerSandbox(sandbox,recovery_dir=recovery/job["id"]).recover()
-        if computers:computers.start()
+        if computers:computers.start(probe=True)
         print("NeuroOS work worker online. Ctrl+C stops at the current process boundary.",flush=True)
         try:
             with ThreadPoolExecutor(max_workers=concurrency) as pool:

@@ -113,3 +113,29 @@ Service hardening is defense in depth, not isolation from a compromised
 same-UID process, Docker daemon or host administrator. Cloud templates
 provision a staging VM after operator approval, not per-session VM isolation,
 distributed storage, database leases, managed connectors or public deployment.
+
+## Private cloud computer option
+
+The same worker and dashboard run on a prepared Linux host on any of the
+three providers. The worker owns each session. No additional network listener
+is needed. Review [computer controls and limits](computer.md) before enabling.
+Use a reviewed image ID and a supported, configured Kata runtime on a host
+where nested or hardware virtualization has been verified. The cloud templates
+alone do not establish this. Confirm the actual hypervisor, kernel separation
+and resource accounting before offering desktop access to other users.
+
+Set FLOKI_COMPUTER_OPTIONS in the root-owned tenant environment file using
+the example in deployment/systemd/worker.env.example. The worker launches
+a temporary guest, checks the selected explicit runtime, obtains a real
+screenshot and removes the guest before publishing desktop capability.
+A failed check stops startup. Systemd retries according to the service unit.
+Each objective permits three allocation attempts and the worker supports
+two simultaneous active desktops. Turn off the option on unsuitable hosts.
+
+For a uniform fleet, add --require-workers, --computer-image, --computer-runtime
+and optionally --vision-model to the existing release-check arguments.
+The read-only check compares the requested image, runtime and model against
+each online worker and checks the Unix socket type and permissions. A passing
+check does not establish VM isolation or validate model quality. Backups
+require workers to be stopped and all desktop recovery markers cleared
+through the original worker and Docker daemon.

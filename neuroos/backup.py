@@ -82,7 +82,7 @@ def _files(root, hosted):
     for work in workspaces:
         if not stat.S_ISDIR(_safe(work).st_mode):
             raise ValueError("Invalid workspace")
-        for transient in ("sandbox-recovery", "browser-recovery"):
+        for transient in ("sandbox-recovery", "browser-recovery", "computer-recovery"):
             recovery = work / transient
             if recovery.exists() or recovery.is_symlink():
                 for _, info in _walk(recovery):

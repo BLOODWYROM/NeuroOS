@@ -297,3 +297,93 @@ class LiveVisionTests(unittest.TestCase):
                 self.assertGreaterEqual(sum(e["kind"]=="usage" for e in after["events"]),2)
             finally:
                 desktop.close()
+
+
+@unittest.skipUnless(os.getenv("NEUROOS_TEST_COMPUTER_UI")=="1","Requires hosted graphical integration environment")
+class HostedDesktopTests(unittest.TestCase):
+    def test_private_tls_desktop_and_account_shutdown(self):
+        import http.client
+        import json
+        import re
+        import ssl
+        import subprocess
+        import sys
+        import threading
+        from neuroos.identity import IdentityStore
+        from neuroos.operations import worker_status
+        from neuroos.release_check import _accounts
+        from neuroos.server import make_server
+        from neuroos_tests.test_identity import certificate
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            identities=IdentityStore(root,"https://127.0.0.1")
+            uid=identities.provision("owner","desktop owner test","admin")
+            work=identities.workspace_path(uid)
+            cert,key=certificate(root)
+            tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            tls.load_cert_chain(cert,key)
+            server,_=make_server(0,":memory:",identity=identities,tls_context=tls)
+            identities.host=f"127.0.0.1:{server.server_port}"
+            identities.origin="https://"+identities.host
+            thread=threading.Thread(target=server.serve_forever,daemon=True)
+            thread.start()
+            image=os.environ["NEUROOS_TEST_COMPUTER_IMAGE"]
+            worker=subprocess.Popen([sys.executable,"-m","neuroos","worker","--work-dir",str(work),
+                                     "--model","local","--computer-image",image,
+                                     "--docker-socket",os.getenv("NEUROOS_TEST_DOCKER_SOCKET","/var/run/docker.sock")])
+
+            def request(path,body=None,auth=None):
+                client=http.client.HTTPSConnection("127.0.0.1",server.server_port,timeout=80,
+                                                   context=ssl.create_default_context(cafile=str(cert)))
+                headers={"Origin":identities.origin,"Content-Type":"application/json"}
+                if auth:
+                    headers.update({"Cookie":auth[0],"X-NeuroOS-Token":auth[1]})
+                try:
+                    client.request("POST" if body else "GET",path,json.dumps(body) if body else None,headers)
+                    result=client.getresponse()
+                    return result.status,result.read(),result.getheader("Set-Cookie")
+                finally:
+                    client.close()
+
+            def login(username,password):
+                code,_,cookie=request("/api/login",{"username":username,"password":password})
+                self.assertEqual(code,200)
+                cookie=cookie.split(";")[0]
+                _,html,_=request("/",auth=(cookie,""))
+                token=re.search(rb'name="neuroos-token" content="([^"]+)"',html).group(1).decode()
+                return cookie,token
+
+            try:
+                for _ in range(300):
+                    if worker_status(work)["capabilities"].get("computer"):
+                        break
+                    time.sleep(.2)
+                self.assertEqual(_accounts(root,True,computer_image=image)["online_workers"],1)
+                with self.assertRaises(ValueError):
+                    _accounts(root,True,computer_image=image,computer_runtime="kata-runtime")
+                self.assertNotIn("computer_image",worker_status(work)["capabilities"])
+                identities.provision("guest","desktop guest test")
+                owner=login("owner","desktop owner test")
+                guest=login("guest","desktop guest test")
+                job={"goal":"Private computer","effort":"medium","approve_writes":False,"computer_mode":"manual"}
+                code,body,_=request("/api/work/jobs",job,owner)
+                self.assertEqual(code,201,body[:200])
+                endpoint="/api/work/jobs/"+json.loads(body)["id"]+"/computer"
+                code,body,_=request(endpoint,{"action":"take"},owner)
+                self.assertEqual(code,200,body[:200])
+                self.assertGreater(len(checked_frame(json.loads(body)["png"])),1000)
+                self.assertEqual(request(endpoint,{"action":"view"},guest)[0],400)
+                identities.set_enabled("owner",False)
+                self.assertEqual(request(endpoint,{"action":"view"},owner)[0],403)
+                for _ in range(100):
+                    if not list(work.rglob("neuroos-*.json")):
+                        break
+                    time.sleep(.1)
+                self.assertFalse(list(work.rglob("neuroos-*.json")))
+            finally:
+                worker.terminate()
+                worker.wait(timeout=40)
+                server.shutdown()
+                server.server_close()
+                thread.join()

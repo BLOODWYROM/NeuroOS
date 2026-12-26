@@ -78,7 +78,7 @@ def _tls(origin, cert, key, min_days):
     return {"days_remaining": int(remaining // 86400), "trust_chain_checked": False}
 
 
-def _accounts(root, require_workers):
+def _accounts(root, require_workers, *, computer_image=None, computer_runtime="default", vision_model=None):
     # Read-only SQLite connections; never provision or migrate live work data.
     identity = _regular(root / "identity.sqlite3", private=True)
     conn = sqlite3.connect(identity.as_uri() + "?mode=ro", uri=True, timeout=1)
@@ -110,13 +110,27 @@ def _accounts(root, require_workers):
                 raise ValueError("Enabled identity has a closed execution gate")
         finally:
             conn.close()
-        online += worker_status(tenant)["state"] == "online"
+        status = worker_status(tenant,operator=True)
+        online += status["state"] == "online"
+        if require_workers and computer_image:
+            caps = status["capabilities"]
+            endpoint = _regular_socket(tenant/"computer.sock")
+            if (not endpoint or not caps.get("computer") or caps.get("computer_image")!=computer_image
+                    or caps.get("computer_runtime")!=computer_runtime
+                    or (vision_model and caps.get("vision_model")!=vision_model)):
+                raise ValueError("Desktop worker configuration mismatch")
     if require_workers and online != len(rows):
         raise ValueError("One or more enabled accounts lack a responsive worker")
     return {"enabled_accounts": len(rows), "online_workers": online}
 
 
+def _regular_socket(path):
+    info=path.lstat()
+    return stat.S_ISSOCK(info.st_mode) and not info.st_mode & 0o077
+
+
 def preflight(*, root, origin, cert, key, model, port=11434,
+              computer_image=None, computer_runtime="default", vision_model=None,
               sandbox_image=None, browser_image=None, docker_socket="/var/run/docker.sock",
               browser_seccomp=None, oauth_config=None, vault_key=None,
               min_free_gib=2, min_cert_days=7, require_workers=False):
@@ -142,7 +156,8 @@ def preflight(*, root, origin, cert, key, model, port=11434,
     check("private_storage", storage, failure="Create a private existing data root with sufficient disk space.")
     check("tls", lambda: _tls(origin, cert, key, min_cert_days),
           failure="Check TLS certificate/key match, private key mode, SAN and validity window.")
-    check("accounts", lambda: _accounts(_regular(root, private=True, directory=True), require_workers),
+    check("accounts", lambda: _accounts(_regular(root, private=True, directory=True), require_workers,
+                                    computer_image=computer_image,computer_runtime=computer_runtime,vision_model=vision_model),
           failure="Check enabled admin, tenant databases and (if required) responsive workers.")
     def documents():
         names = ("PIL", "cryptography", "pypdf", "docx", "openpyxl", "pptx", "reportlab", "jsonschema")
@@ -152,7 +167,7 @@ def preflight(*, root, origin, cert, key, model, port=11434,
     check("document_dependencies", documents, failure="Install the Floki documents dependency extra.")
     def local_model():
         result = ollama_status(port)
-        if not result["available"] or model not in result["installed_models"]:
+        if not result["available"] or model not in result["installed_models"] or (vision_model and vision_model not in result["installed_models"]):
             raise ValueError("Model unavailable")
         return {"installed_model": True}
     check("local_model", local_model, failure="Start loopback Ollama and install the selected model.")
@@ -162,6 +177,14 @@ def preflight(*, root, origin, cert, key, model, port=11434,
         return {"image_identity_verified": True, "container_execution_tested": False}
     check("code_sandbox", lambda: image(sandbox_image), failure="Configure a locally installed immutable code OCI image and Docker socket.")
     check("browser_sandbox", lambda: image(browser_image, browser_seccomp), failure="Configure a locally installed immutable browser OCI image and reviewed seccomp policy.")
+    def computer():
+        from .computer import RUNTIMES
+        if not computer_image and computer_runtime=="default" and not vision_model:
+            return {"status":"not_configured"}
+        if computer_runtime not in RUNTIMES:
+            raise ValueError("Unsupported runtime")
+        return {**image(computer_image),"requested_runtime":computer_runtime,"vm_isolation_certified":False}
+    check("optional_computer",computer,failure="Check immutable desktop image, runtime and Docker socket.")
     def oauth():
         if not oauth_config and not vault_key:
             return {"status": "not_configured"}

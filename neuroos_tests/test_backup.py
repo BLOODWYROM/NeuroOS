@@ -93,11 +93,13 @@ class BackupTests(unittest.TestCase):
 
     def test_recovery_marker_blocks_backup_and_permissions_are_required(self):
         store = WorkStore(self.root / "work")
-        marker = store.root / "browser-recovery" / "neuroos-test.json"
-        marker.parent.mkdir(); marker.write_text("{}")
-        with self.assertRaisesRegex(RuntimeError, "Unconfirmed"):
-            backup(store.root, self.archive, self.key)
-        marker.unlink()
+        for name in ("browser-recovery","computer-recovery","sandbox-recovery"):
+            marker = store.root / name / "job" / "neuroos-test.json"
+            marker.parent.mkdir(parents=True)
+            marker.write_text("{}")
+            with self.assertRaisesRegex(RuntimeError, "Unconfirmed"):
+                backup(store.root,self.archive,self.key)
+            marker.unlink()
         self.key.chmod(0o644)
         with self.assertRaisesRegex(ValueError, "private"):
             backup(store.root, self.archive, self.key)

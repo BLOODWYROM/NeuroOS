@@ -9,7 +9,6 @@ import socket
 import socketserver
 import stat
 import threading
-import time
 import uuid
 
 from .computer import Computer, validate_input
@@ -76,13 +75,21 @@ class ComputerService:
         self.unhealthy = False
         self.server = None
 
-    def start(self):
+    def start(self,*,probe=False):
         if self.recovery.exists():
             for child in self.recovery.iterdir():
                 if child.is_dir() and not child.is_symlink():
                     DockerSandbox(self.config,recovery_dir=child).recover()
         if not self.config:
             return
+        if probe:
+            # Advertise only after proving that the selected runtime can
+            # launch, render a real frame and clean up an isolated guest.
+            guest = Computer(self.config,self.recovery/"probe",lambda:False,self.runtime)
+            try:
+                guest.perform({"action":"view"})
+            finally:
+                guest.close()
         if self.path.is_symlink() or self.path.exists():
             if not stat.S_ISSOCK(self.path.lstat().st_mode):
                 raise RuntimeError("Refusing to replace a non-socket")
@@ -125,6 +132,12 @@ class ComputerService:
                 raise ValueError("No active desktop. A new session starts with an empty workspace.")
             if len(self.sessions)>=2:
                 raise ValueError("Two active desktops. End one to free capacity.")
+            with self.store.connect() as db:
+                count = db.execute("SELECT count(*) FROM work_events WHERE job_id=? AND kind='desktop_start'",
+                                   (job_id,)).fetchone()[0]
+            if count>=3:
+                raise ValueError("Desktop session limit reached for this objective")
+            self.store.event(job_id,"desktop_start",{"message":"Allocating an isolated computer"})
             def cancelled():
                 return self.closed or self.store.get(job_id,events=False)["status"] in TERMINAL | {"cancel_requested"}
             session = Computer(self.config,self.recovery/job_id,cancelled,self.runtime)
