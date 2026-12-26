@@ -21,3 +21,32 @@ has a 15-minute hard lifetime, 600 actions and a 64 MB temporary workspace.
 The default Docker container shares its host kernel. The optional Kata runtime
 requires a configured virtualization-capable Linux worker. No public deployment,
 provider subscription or VM activation follows from running tests.
+
+## Control and model handoff
+
+Add the following arguments to the existing worker for a single tenant.
+The dashboard uses its existing authenticated endpoint. Only the worker
+receives Docker access. Both processes require the same private work root
+and service identity, with a short enough path for a Unix socket.
+
+    --computer-image sha256:<locally-inspected-image-id>
+
+The default runtime shares the worker kernel. An operator can instead specify
+`--computer-runtime io.containerd.kata.v2` or `--computer-runtime kata-runtime`
+on a host with that VM runtime installed. Container creation fails if the
+selected runtime is unavailable. Confirm virtualization on each target host.
+
+Manual objectives start paused and use no model. Enabling
+`--vision-model <installed-local-vision-model>` also allows agent objectives
+and resuming from a manual session. The agent receives screenshots, saves PNG
+receipts, and requests approval for every input. Screen text is untrusted.
+Approval is bound to an observed receipt and its current pixel fingerprint.
+Paused input requires the latest per-tab control token and screen revision.
+Manual frames and typed text are transient. Content still visible at handoff
+can appear in stored screenshots. Do not enter secrets. Public research,
+connectors and remote models are disabled on these objectives.
+
+At most two computers per worker can be open. A session ends on cancellation,
+completion, worker shutdown or expiry. Files vanish when the guest stops.
+The worker reclaims abandoned guests from recovery markers before serving.
+A restart never restores a guest's RAM or replays inputs.

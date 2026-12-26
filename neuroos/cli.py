@@ -113,6 +113,9 @@ def main(argv=None) -> int:
     worker.add_argument("--port", type=int, default=11434, help="Local Ollama HTTP port")
     worker.add_argument("--sandbox-image", help="Trusted locally installed immutable Docker image ID or repository@sha256 digest")
     worker.add_argument("--docker-socket", default="/var/run/docker.sock", help="Explicit local Unix Docker socket")
+    from .computer import RUNTIMES
+    worker.add_argument("--computer-image",help="Immutable local isolated Linux desktop image ID")
+    worker.add_argument("--computer-runtime",choices=RUNTIMES,default="default")
     worker.add_argument("--browser-preview", action="store_true", help="Enable offline HTML screenshot tool in a compatible sandbox image")
     worker.add_argument("--research", action="store_true", help="Enable opt-in public HTTPS research; optional NEUROOS_BRAVE_API_KEY")
     worker.add_argument("--browser-seccomp",help="Operator-reviewed deny-default seccomp profile for Chromium user namespaces")
@@ -194,6 +197,11 @@ def main(argv=None) -> int:
             overrides = {effort: getattr(args, effort + "_model") for effort in EFFORTS
                          if getattr(args, effort + "_model")}
             from .sandbox import DockerConfig, DockerSandbox
+            computer = DockerConfig(args.computer_image,args.docker_socket) if args.computer_image else None
+            if computer:
+                DockerSandbox(computer).preflight()
+            elif args.computer_runtime!="default":
+                raise ValueError("--computer-runtime requires --computer-image")
             if args.browser_preview and not args.sandbox_image:
                 raise ValueError("--browser-preview requires --sandbox-image")
             sandbox = DockerConfig(args.sandbox_image, args.docker_socket, args.browser_preview) if args.sandbox_image else None
@@ -241,7 +249,7 @@ def main(argv=None) -> int:
                 from .mcp_client import MCPClient,MCPTransport
                 mcp_client=MCPClient(MCPTransport(args.mcp_url,os.environ.get("NEUROOS_MCP_TOKEN")),args.mcp_tool)
             serve_worker(store, gateway, sandbox,
-                         research_enabled=args.research, search_key=os.environ.get("NEUROOS_BRAVE_API_KEY"),browser_config=browser,embedding=embedding,connector=connector,oauth_service=oauth_service,concurrency=args.concurrency,mcp_client=mcp_client,budget=budget)
+                         research_enabled=args.research, search_key=os.environ.get("NEUROOS_BRAVE_API_KEY"),browser_config=browser,computer_config=computer,computer_runtime=args.computer_runtime,embedding=embedding,connector=connector,oauth_service=oauth_service,concurrency=args.concurrency,mcp_client=mcp_client,budget=budget)
             return 0
         from .server import serve
         serve(args.port, args.memory, open_browser=not args.no_browser, work_dir=args.work_dir, repo_path=args.repo)

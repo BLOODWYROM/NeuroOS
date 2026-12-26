@@ -79,3 +79,99 @@ class LiveComputerTests(unittest.TestCase):
             finally:
                 one.close()
             self.assertFalse(list(root.rglob("neuroos-*.json")))
+
+
+class ControlTests(unittest.TestCase):
+    def setUp(self):
+        from neuroos.work_store import WorkStore
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.store = WorkStore(directory.name)
+
+    def test_job_consent_and_followups(self):
+        for options in ({"direct_chat":True},{"network_allowed":True},{"external_model_allowed":True},
+                        {"mcp_allowed":True},{"connector_allowed":True},{"requested_model":"other"}):
+            with self.assertRaises(ValueError):
+                self.store.create("Desktop",computer_mode="agent",**options)
+        job = self.store.create("hello",computer_mode="manual",effort="auto",output_check="auto")
+        self.assertFalse(job["direct_chat"])
+        self.assertEqual(job["status"],"paused")
+        self.assertIsNone(self.store.claim())
+        self.store.cancel(job["id"])
+        for permission in ("network_allowed","external_model_allowed"):
+            with self.assertRaises(ValueError):
+                self.store.create("repeat",parent_id=job["id"],**{permission:True})
+
+    def test_private_socket(self):
+        from neuroos.computer_service import ComputerService, computer_request
+        job = self.store.create("Manual",computer_mode="manual")["id"]
+        service = ComputerService(self.store,object())
+        try:
+            service.start()
+        except PermissionError:
+            if os.getenv("CI") or os.getenv("NEUROOS_TEST_COMPUTER_IMAGE"):
+                raise
+            self.skipTest("This executor denies AF_UNIX. Required in CI.")
+        self.addCleanup(service.close)
+        self.assertEqual(service.path.stat().st_mode & 0o777,0o600)
+        with self.assertRaisesRegex(ValueError,"No active desktop"):
+            computer_request(self.store,job,{"action":"view"})
+
+    def test_control_handoff(self):
+        from neuroos.computer_service import ComputerService, computer_request
+        job = self.store.create("Manual",computer_mode="manual")["id"]
+        service = ComputerService(self.store,object())
+        self.addCleanup(service.close)
+        def send(data):
+            return service.manual(job,data)
+        with self.assertRaises(ValueError):
+            send({"action":"view"})
+        with patch("neuroos.computer_service.Computer") as guest:
+            instance = guest.return_value
+            instance.perform.return_value = {**screen(),"revision":"r"}
+            first = send({"action":"take"})
+            second = send({"action":"take"})
+            action = {"action":"input","revision":"r","command":{"action":"type","text":"private keystrokes"}}
+            with self.assertRaises(ValueError):
+                send({**action,"control":first["control"]})
+            action["control"] = second["control"]
+            send(action)
+            self.assertNotIn("private keystrokes",str(self.store.get(job)))
+            self.store.resume(job)
+            with self.assertRaises(ValueError):
+                send(action)
+            self.store.pause(job)
+            with self.assertRaises(ValueError):
+                send(action)
+            self.store.cancel(job)
+            service.reap()
+            instance.close.assert_called_once()
+            self.assertFalse(service.sessions)
+
+    def test_exact_approval_and_evidence(self):
+        from neuroos.work_runtime import WorkRuntime
+        from unittest.mock import Mock
+        job = self.store.create("Open calculator",computer_mode="agent")["id"]
+        model = Mock(vision_model="vision")
+        model.name_for_job.return_value = "vision"
+        desktop = Mock()
+        desktop.agent.return_value = {**screen(),"revision":"rev","seconds":10,"actions":0}
+        def decide(job,context):
+            self.assertTrue(context["_images"])
+            seq = context["desktop"]["screen"]
+            if job["rounds"]==0:
+                return {"kind":"tools","calls":[{"tool":"computer_control","arguments":{
+                    "screen":seq,"command_json":'{"action":"launch","app":"calculator"}'}}]}
+            return {"kind":"answer","text":"Calculator opened","evidence":[] if job["rounds"]==1 else [seq]}
+        model.decide.side_effect = decide
+        runtime = WorkRuntime(self.store,model,computers=desktop)
+        runtime.run(self.store.claim())
+        self.assertEqual(desktop.agent.call_count,1)
+        pending = self.store.get(job)["pending"]
+        self.assertEqual(pending["call"]["tool"],"computer_control")
+        self.store.decide(job,True,pending["id"])
+        runtime.run(self.store.claim())
+        desktop.agent.assert_called_with(job,{"action":"launch","app":"calculator"},"rev")
+        self.assertEqual(desktop.agent.call_count,2)
+        self.assertEqual(self.store.get(job)["status"],"delivered")
+        self.assertEqual(model.decide.call_count,3)

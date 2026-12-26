@@ -38,6 +38,7 @@ class Workspace:
         self.sandbox = sandbox
         self.research = research
         self.browser = browser
+        self.computer = None
         self.connector = None
         self.connected_reader = None
         self.connected_writer = None
@@ -204,6 +205,7 @@ class Tool:
     requires_research: bool = False
     requires_search: bool = False
     requires_browser: bool = False
+    requires_computer: bool = False
     requires_connector: bool = False
     requires_connected_provider: bool = False
     requires_connected_write: bool = False
@@ -359,6 +361,13 @@ TOOLS = {
     "web_download": Tool("Download bounded public HTTPS PDF, plain text, JSON or PNG bytes to an immutable artifact. Exact approval required; content is untrusted and never executed.",
                           {"url":string("Public HTTPS file URL"),"name":string("Safe filename ending .pdf, .txt, .json or .png")},
                           True,web_download,approval=True,requires_research=True),
+    "computer_view": Tool("Observe the current isolated Linux desktop. Returns a screenshot receipt.",
+                          {}, True, lambda ws,args:ws.computer({"action":"view"}), requires_computer=True),
+    "computer_control": Tool("Request one approved input on the latest desktop screenshot. Use computer_view to refresh.",
+                             {"screen": {"type":"integer","minimum":1,"description":"Latest desktop receipt ID"},
+                              "command_json":string('One JSON object with action and exact fields. launch(app terminal/editor/calculator), type(text printable ASCII), key(key e.g. Return, ctrl+c), click(x,y,button 1-3,count 1-2), move(x,y), scroll(x,y,steps), drag(x,y,end_x,end_y)')},
+                             True,lambda ws,args:ws.computer(json.loads(args["command_json"]),args["screen"]),
+                             approval=True,requires_computer=True),
     "browser_navigate": Tool("Navigate the isolated live browser to a public HTTPS page; returns actual DOM and screenshot.",
                              {"url":string("Public HTTPS page URL")}, True,
                              lambda ws,args:ws.browser("navigate",args), requires_research=True,requires_browser=True),
@@ -386,6 +395,7 @@ def available(tool: Tool, ws: Workspace) -> bool:
         not tool.requires_preview or (ws.sandbox is not None and ws.sandbox.config.preview)) and (
         not tool.requires_research or ws.research is not None) and (
         not tool.requires_search or (ws.research is not None and bool(ws.research.search_key))) and (
+        not tool.requires_computer or ws.computer is not None) and (
         not tool.requires_browser or ws.browser is not None) and (
         not tool.requires_connector or ws.connector is not None) and (
         not tool.requires_connected_provider or ws.connected_reader is not None) and (
@@ -420,4 +430,13 @@ def validate_call(call: dict, ws: Workspace | None = None) -> Tool:
             raise ValueError("Invalid integer argument")
         if schema["type"] == "array" and not isinstance(value, list):
             raise ValueError("Invalid array argument")
+    if name=="computer_control":
+        from .computer import validate_input
+        if len(args["command_json"])>1500:
+            raise ValueError("Desktop operation too large")
+        command = validate_input(json.loads(args["command_json"]))
+        if command["action"]=="view":
+            raise ValueError("Observe with computer_view")
+        # Normalize before presenting the exact action for approval.
+        args["command_json"]=json.dumps(command,ensure_ascii=True)
     return tool

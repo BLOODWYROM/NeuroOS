@@ -35,7 +35,7 @@ def worker_status(root):
         heartbeat=data.get("heartbeat")
         if type(heartbeat) not in (int,float) or not -5<=time.time()-heartbeat<=15:
             return {"state":"unresponsive","capabilities":{}}
-        allowed=("browser","research","sandbox","vision","models","concurrency","direct_stream","mcp","heartbeat")
+        allowed=("computer","computer_runtime","browser","research","sandbox","vision","models","concurrency","direct_stream","mcp","heartbeat")
         return {"state":"online","capabilities":{k:data[k] for k in allowed if k in data}}
     except (OSError,ValueError,AttributeError):
         return {"state":"starting","capabilities":{}}

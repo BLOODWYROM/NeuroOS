@@ -75,7 +75,7 @@ class WorkStore:
             # In-place migration for existing Phase 1/2 local databases.
             db.execute("BEGIN IMMEDIATE")
             columns={row[1] for row in db.execute("PRAGMA table_info(jobs)")}
-            migrations={"network_allowed":"INTEGER NOT NULL DEFAULT 0","memory_enabled":"INTEGER NOT NULL DEFAULT 0",
+            migrations={"computer_mode":"TEXT","network_allowed":"INTEGER NOT NULL DEFAULT 0","memory_enabled":"INTEGER NOT NULL DEFAULT 0",
                         "parent_id":"TEXT","agent_id":"TEXT","agent_instructions":"TEXT","schedule_id":"TEXT","requested_model":"TEXT","connector_allowed":"INTEGER NOT NULL DEFAULT 0","skill_id":"TEXT","skill_instructions":"TEXT","connected_provider":"TEXT","direct_chat":"INTEGER NOT NULL DEFAULT 0","project_id":"TEXT","trigger_id":"TEXT","external_model_allowed":"INTEGER NOT NULL DEFAULT 0","mcp_allowed":"INTEGER NOT NULL DEFAULT 0","connected_write_allowed":"INTEGER NOT NULL DEFAULT 0",
                         "deep_research":"INTEGER NOT NULL DEFAULT 0"}
             for name,definition in migrations.items():
@@ -142,15 +142,20 @@ class WorkStore:
         job["pending"] = json.loads(job["pending"]) if job["pending"] else None
         return job
 
-    def create(self, goal: str, effort: str = "medium", approve_writes: bool = False, *, repo_path: Path | None = None, new_project: bool = False, network_allowed: bool = False, memory_enabled: bool = False, parent_id: str | None = None, agent_id: str | None = None, requested_model: str | None = None, connector_allowed: bool = False, attachments=None, skill_id=None, connected_provider=None, direct_chat=False, project_id=None, external_model_allowed=False, mcp_allowed=False, connected_write_allowed=False, deep_research=False, continue_source=False, reuse_files=None, output_check=None) -> dict:
+    def create(self, goal: str, effort: str = "medium", approve_writes: bool = False, *, repo_path: Path | None = None, new_project: bool = False, network_allowed: bool = False, memory_enabled: bool = False, parent_id: str | None = None, agent_id: str | None = None, requested_model: str | None = None, connector_allowed: bool = False, attachments=None, skill_id=None, connected_provider=None, direct_chat=False, project_id=None, external_model_allowed=False, mcp_allowed=False, connected_write_allowed=False, deep_research=False, continue_source=False, reuse_files=None, output_check=None, computer_mode=None) -> dict:
         if not isinstance(goal, str) or not goal.strip() or len(goal) > 6000:
             raise ValueError("Goal must contain 1–6000 characters")
         from .workflow import select_outputs, short_chat
         required = select_outputs(goal, output_check)
+        if computer_mode not in (None,"manual","agent"):
+            raise ValueError("Invalid computer mode")
+        if computer_mode and any((direct_chat,network_allowed,mcp_allowed,external_model_allowed,
+                                  connector_allowed,connected_provider,requested_model,deep_research)):
+            raise ValueError("Desktop requires offline tool mode and automatic local model selection")
         if required and direct_chat:
             raise ValueError("Use tool mode to generate an output file")
         if (output_check=="auto" and effort=="auto" and direct_chat is False and short_chat(goal)
-                and not any((parent_id, attachments, agent_id, skill_id, memory_enabled, repo_path, new_project,
+                and not any((computer_mode, parent_id, attachments, agent_id, skill_id, memory_enabled, repo_path, new_project,
                              network_allowed, connected_provider, connector_allowed, mcp_allowed, requested_model))):
             direct_chat = True
         if type(continue_source) is not bool or (continue_source and (new_project or repo_path is not None or direct_chat)):
@@ -182,7 +187,7 @@ class WorkStore:
         if effort=="auto" and (deep_research or len(required)>1):
             effort="extra_high"
         if effort=="auto":
-            effort="extra_high" if len(goal)>2500 else "high" if required or network_allowed or new_project or repo_path or attachments or continue_source else "instant" if direct_chat and len(goal)<200 else "medium"
+            effort="extra_high" if len(goal)>2500 else "high" if computer_mode or required or network_allowed or new_project or repo_path or attachments or continue_source else "instant" if direct_chat and len(goal)<200 else "medium"
         if not isinstance(effort, str) or effort not in EFFORTS or type(approve_writes) is not bool or type(network_allowed) is not bool or type(memory_enabled) is not bool or type(connector_allowed) is not bool:
             raise ValueError("Invalid execution settings")
         if type(mcp_allowed) is not bool or (mcp_allowed and (network_allowed or connector_allowed or connected_provider or direct_chat or external_model_allowed or attachments or repo_path or memory_enabled)):
@@ -212,13 +217,13 @@ class WorkStore:
             ancestor=parent
             if external_model_allowed:
                 while ancestor:
-                    if ancestor["connector_allowed"] or ancestor["mcp_allowed"] or ancestor["connected_provider"] or ancestor["memory_enabled"] or ancestor["agent_id"] or ancestor["skill_id"] or ancestor["project_id"] or self.inputs(ancestor["id"]) or self.repository_dir(ancestor["id"]):
+                    if ancestor["computer_mode"] or ancestor["connector_allowed"] or ancestor["mcp_allowed"] or ancestor["connected_provider"] or ancestor["memory_enabled"] or ancestor["agent_id"] or ancestor["skill_id"] or ancestor["project_id"] or self.inputs(ancestor["id"]) or self.repository_dir(ancestor["id"]):
                         raise ValueError("Start a new conversation before using a remote model with private prior context")
                     ancestor=self.get(ancestor["parent_id"],events=False) if ancestor["parent_id"] else None
                 ancestor=parent
             # Do not send prior connector-derived conversation content to public web tools.
             while (network_allowed or connector_allowed or connected_provider or mcp_allowed) and ancestor:
-                if (ancestor["connector_allowed"] and (network_allowed or connected_provider or mcp_allowed)) or (ancestor["connected_provider"] and ancestor["connected_provider"]!=connected_provider) or (ancestor["mcp_allowed"] and not mcp_allowed) or (mcp_allowed and (ancestor["memory_enabled"] or self.repository_dir(ancestor["id"]))) or self.inputs(ancestor["id"]):
+                if ancestor["computer_mode"] or (ancestor["connector_allowed"] and (network_allowed or connected_provider or mcp_allowed)) or (ancestor["connected_provider"] and ancestor["connected_provider"]!=connected_provider) or (ancestor["mcp_allowed"] and not mcp_allowed) or (mcp_allowed and (ancestor["memory_enabled"] or self.repository_dir(ancestor["id"]))) or self.inputs(ancestor["id"]):
                     raise ValueError("Start a new conversation before enabling network access after private inputs or GitHub access")
                 ancestor=self.get(ancestor["parent_id"],events=False) if ancestor["parent_id"] else None
             if project_id!=parent["project_id"]:raise ValueError("A conversation must remain within its project")
@@ -281,7 +286,13 @@ class WorkStore:
                     db.execute("UPDATE jobs SET deep_research=1 WHERE id=?", (job_id,))
                 for name,kind,content,sha in input_records:
                     db.execute("INSERT INTO work_inputs VALUES(?,?,?,?,?)",(job_id,name,kind,content,sha))
-                self._event(db, job_id, "queued", {"message": "Objective queued for the work service"})
+                if computer_mode:
+                    status = "paused" if computer_mode=="manual" else "queued"
+                    db.execute("UPDATE jobs SET computer_mode=?,status=? WHERE id=?", (computer_mode,status,job_id))
+                if computer_mode=="manual":
+                    self._event(db,job_id,"paused",{"message":"Take control to start a private desktop"})
+                else:
+                    self._event(db, job_id, "queued", {"message": "Objective queued for the work service"})
                 if required:
                     self._event(db, job_id, "requirements", {"message":"Check output files: "+", ".join(required),
                                                             "formats":required})
@@ -383,7 +394,7 @@ class WorkStore:
             state = "queued" if allowed else "cancelled"
             db.execute("UPDATE jobs SET status=?,updated=?,pending=? WHERE id=?",
                        (state, now(), json.dumps(pending) if pending else None, job_id))
-            self._event(db, job_id, state, {"message": "Artifact write approved" if allowed else "Approval declined"})
+            self._event(db, job_id, state, {"message": "Operation approved" if allowed else "Approval declined"})
         return self.get(job_id)
 
     def cancel(self, job_id: str) -> dict:

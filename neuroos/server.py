@@ -326,7 +326,7 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_p
                 if self.headers.get("Content-Type","").split(";")[0]!="application/json":
                     raise ValueError("JSON required")
                 size=int(self.headers.get("Content-Length","0"))
-                if not 2<=size<=(1_100_000 if path=="/api/work/jobs" else 650_000 if path.endswith(("/revise","/revise-office","/writing")) else 65_536):
+                if not 2<=size<=(1_100_000 if path=="/api/work/jobs" else 720_000 if path.endswith("/computer") else 650_000 if path.endswith(("/revise","/revise-office","/writing")) else 65_536):
                     raise ValueError("Request body size invalid")
                 data=json.loads(self.rfile.read(size))
                 if not isinstance(data,dict):raise ValueError("Expected a JSON object")
@@ -386,9 +386,14 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_p
                         include_repo = data.pop("include_repository", False)
                         new_project = data.pop("new_project", False)
                         network_allowed = data.pop("network_allowed", False)
-                        extras={key:data.pop(key) for key in ("parent_id","agent_id","requested_model","memory_enabled","connector_allowed","attachments","skill_id","connected_provider","direct_chat","project_id","external_model_allowed","mcp_allowed","connected_write_allowed","deep_research","continue_source","reuse_files","output_check") if key in data}
+                        extras={key:data.pop(key) for key in ("parent_id","agent_id","requested_model","memory_enabled","connector_allowed","attachments","skill_id","connected_provider","direct_chat","project_id","external_model_allowed","mcp_allowed","connected_write_allowed","deep_research","continue_source","reuse_files","output_check","computer_mode") if key in data}
                         if set(data) != {"goal", "effort", "approve_writes"} or type(include_repo) is not bool or type(new_project) is not bool or (include_repo and new_project) or type(network_allowed) is not bool:
                             raise ValueError("Goal, effort and approval preference required")
+                        if extras.get("computer_mode"):
+                            from .operations import worker_status
+                            caps=worker_status(work.root)["capabilities"]
+                            if not caps.get("computer") or (extras["computer_mode"]=="agent" and not caps.get("vision")):
+                                raise ValueError("Desktop worker unavailable or missing local vision model")
                         if extras.get("connected_provider"):
                             service=self.oauth(work)
                             if not service or not any(x["provider"]==extras["connected_provider"] and x["connected"] for x in service.status()):raise ValueError("Connect provider first")
@@ -405,7 +410,7 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_p
                         else:
                             job = work.create(**data, new_project=new_project, network_allowed=network_allowed,**extras)
                         return self.json_response(job, 201)
-                    match = re.fullmatch(r"/api/work/jobs/([0-9a-f]{32})/(cancel|approve|resume|pause|browser-action|revise|revise-office|writing|delete)", path)
+                    match = re.fullmatch(r"/api/work/jobs/([0-9a-f]{32})/(cancel|approve|resume|pause|computer|browser-action|revise|revise-office|writing|delete)", path)
                     if not match:
                         return self.json_response({"error": "Not found"}, 404)
                     job_id, command = match.groups()
@@ -419,8 +424,16 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_p
                     if command=="revise-office" and set(data)=={"name","expected_sha","changes"}:return self.json_response(work.revise_office(job_id,**data),201)
                     if command=="delete" and data=={"confirm":True}:work.delete_job(job_id);return self.json_response({"ok":True})
                     if command=="pause" and not data:return self.json_response(work.pause(job_id))
+                    if command=="computer":
+                        from .computer_service import computer_request
+                        return self.json_response(computer_request(work,job_id,data))
                     if command=="browser-action":return self.json_response(work.manual_browser(job_id,data))
                     if command == "resume" and not data:
+                        if work.get(job_id,events=False).get("computer_mode"):
+                            from .operations import worker_status
+                            caps=worker_status(work.root)["capabilities"]
+                            if not caps.get("computer") or not caps.get("vision"):
+                                raise ValueError("Resuming Floki requires a desktop worker with local vision")
                         return self.json_response(work.resume(job_id))
                     raise ValueError("Invalid work command")
                 if identity:return self.json_response({"error":"Not found"},404)

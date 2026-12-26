@@ -201,10 +201,11 @@ def validate_decision(raw: dict, ws: Workspace | None = None) -> dict:
 
 class WorkRuntime:
     def __init__(self, store: WorkStore, model: Model, sandbox: DockerConfig | None = None,
-                 *, research_enabled=False, search_key=None, browser_manager=None, research_factory=None, embedding=None, connector=None, oauth_service=None,mcp_client=None,budget=None):
+                 *, research_enabled=False, search_key=None, browser_manager=None, computers=None, research_factory=None, embedding=None, connector=None, oauth_service=None,mcp_client=None,budget=None):
         self.budget=budget or ModelBudget()
         self.store, self.model, self.sandbox_config = store, model, sandbox
         self.research_enabled, self.search_key = research_enabled, search_key
+        self.computers = computers
         self.browser_manager, self.research_factory = browser_manager, research_factory
         self.personal=PersonalStore(store)
         self.embedding=embedding
@@ -322,6 +323,11 @@ class WorkRuntime:
         except (OSError,ValueError,RuntimeError,KeyError,TypeError):
             self.store.update(job_id,"running","failed","Response stream interrupted or invalid; partial draft is not a completed answer")
 
+    @staticmethod
+    def _latest_desktop(job):
+        return next((e for e in reversed(job["events"]) if e["kind"]=="receipt"
+                     and e["tool"] in ("computer_view","computer_control")),None)
+
     def run(self, job: dict):
         job_id = job["id"]
         try:
@@ -340,6 +346,24 @@ class WorkRuntime:
                                   output="Deep research needs a worker configured for public web research.")
                 return
             ws = Workspace(self.store.artifact_dir(job_id), repository, sandbox, research)
+            if job.get("computer_mode"):
+                if not self.computers or not getattr(self.model,"vision_model",None):
+                    self.store.update(job_id,"running","blocked","Desktop unavailable",
+                                      output="Configure the worker with a desktop image and a local vision model.")
+                    return
+                def computer(command,screen=None):
+                    from .computer import checked_frame
+                    revision = None
+                    if screen is not None:
+                        latest = self._latest_desktop(self.store.get(job_id))
+                        if not latest or latest["seq"]!=screen or not self._receipt_valid(latest,ws):
+                            raise ValueError("Use the latest desktop receipt")
+                        revision = latest["result"]["revision"]
+                    frame = self.computers.agent(job_id,command,revision)
+                    artifact = ws.create("desktop-"+uuid.uuid4().hex[:12]+".png",checked_frame(frame["png"]))
+                    return {"artifact":artifact,"revision":frame["revision"],"seconds":frame["seconds"],
+                            "operation":command["action"],"actions":frame["actions"]}
+                ws.computer = computer
             if research and self.browser_manager:
                 def browser(action,args):
                     if action == "type" and (not args["text"] or len(args["text"]) > 300):
@@ -403,13 +427,25 @@ class WorkRuntime:
                 if not validate_call(call, ws).write:
                     raise ValueError("Invalid approved operation")
                 self.execute(job_id, ws, [call])
+            if ws.computer and (not pending or pending["call"]["tool"]!="computer_control"):
+                self.execute(job_id,ws,[{"tool":"computer_view","arguments":{}}])
             while self.active(job_id):
                 job = self.store.get(job_id)
                 if job["rounds"] >= EFFORTS[job["effort"]]:
                     self.store.update(job_id, "running", "failed", "Reasoning/tool round budget exhausted")
                     return
                 images=list(input_images)
-                if not images and getattr(self.model,"vision_model",None) and job.get("requested_model") in (None,self.model.vision_model):
+                if ws.computer:
+                    latest = self._latest_desktop(job)
+                    if latest and not latest["ok"] and latest["tool"]=="computer_control":
+                        self.execute(job_id,ws,[{"tool":"computer_view","arguments":{}}])
+                        continue
+                    if not latest or not self._receipt_valid(latest,ws):
+                        self.store.update(job_id,"running","blocked","Desktop observation unavailable",
+                                          output="Could not verify a current desktop screenshot. Check worker capacity and image.")
+                        return
+                    images.append(base64.b64encode(normalize_image(ws.read(latest["result"]["artifact"]["name"]))).decode("ascii"))
+                elif not images and getattr(self.model,"vision_model",None) and job.get("requested_model") in (None,self.model.vision_model):
                     latest=next((e for e in reversed(job["events"]) if e["kind"]=="receipt" and e.get("ok") and e.get("tool","").startswith("browser_") and e["result"].get("artifact")),None)
                     if latest and self._receipt_valid(latest,ws):
                         try:
@@ -452,6 +488,11 @@ class WorkRuntime:
                            "remaining_rounds": EFFORTS[job["effort"]] - job["rounds"] - 1,
                            "recent_errors": [e["message"] for e in job["events"] if e["kind"] == "invalid_decision"][-3:]}
                 required = next((e["formats"] for e in job["events"] if e["kind"]=="requirements"), [])
+                if ws.computer:
+                    context["desktop"]={"screen":latest["seq"],"instructions":
+                        "Last image is the current 1120x700 offline Linux desktop. Use this screen ID for computer_control. "
+                        "Observe after changes, cite the latest desktop receipt in evidence. Never type credentials. "
+                        "This guest and its /workspace are temporary and separate from the source sandbox."}
                 if required:
                     context["required_output_formats"] = required
                     context["delivery_rule"] = "Create each requested output file and cite its successful receipt. If impossible, return blocked."
@@ -513,6 +554,9 @@ class WorkRuntime:
                 if decision["kind"] == "answer":
                     by_id = {e["seq"]: e for e in receipts}
                     ids = decision["evidence"]
+                    if ws.computer and latest["seq"] not in ids:
+                        self.store.event(job_id,"invalid_decision",{"message":"Cite the latest verified desktop screenshot"})
+                        continue
                     if ids and not all(n in by_id and self._receipt_valid(by_id[n], ws) for n in ids):
                         self.store.event(job_id, "invalid_decision", {"message": "Referenced evidence missing, failed or changed"})
                         continue
@@ -617,7 +661,7 @@ class WorkRuntime:
             self.active(job_id)
 
 
-def serve_worker(store: WorkStore, model: Model, sandbox: DockerConfig | None = None, *, research_enabled=False, search_key=None, browser_config=None,embedding=None,connector=None,oauth_service=None,concurrency=1,mcp_client=None,budget=None):
+def serve_worker(store: WorkStore, model: Model, sandbox: DockerConfig | None = None, *, research_enabled=False, search_key=None, browser_config=None,computer_config=None,computer_runtime="default",embedding=None,connector=None,oauth_service=None,concurrency=1,mcp_client=None,budget=None):
     """Real independent process; exclusive local lock prevents unsafe duplicate recovery."""
     if type(concurrency) is not int or not 1<=concurrency<=4:raise ValueError("Worker concurrency must be 1–4")
     try:
@@ -643,21 +687,26 @@ def serve_worker(store: WorkStore, model: Model, sandbox: DockerConfig | None = 
             manager.recover()
         elif browser_recovery.exists() and any(browser_recovery.rglob("neuroos-*.json")):
             raise RuntimeError("Unconfirmed browser cleanup; restart with original browser image/socket")
+        from .computer_service import ComputerService
+        computers = ComputerService(store,computer_config,computer_runtime) if computer_config else None
+        if not computers and any((store.root/"computer-recovery").rglob("neuroos-*.json")):
+            raise RuntimeError("Unconfirmed desktop cleanup. Restart with original desktop image and socket")
         store.recover_interrupted()
-        runtime = WorkRuntime(store, model, sandbox,research_enabled=research_enabled,search_key=search_key,browser_manager=manager,embedding=embedding,connector=connector,oauth_service=oauth_service,mcp_client=mcp_client,budget=budget)
+        runtime = WorkRuntime(store, model, sandbox,research_enabled=research_enabled,search_key=search_key,browser_manager=manager,computers=computers,embedding=embedding,connector=connector,oauth_service=oauth_service,mcp_client=mcp_client,budget=budget)
         personal=runtime.personal
         stop=threading.Event()
         old_term=signal.getsignal(signal.SIGTERM)
         if threading.current_thread() is threading.main_thread():signal.signal(signal.SIGTERM,lambda *_:stop.set())
         capability_path=store.root/"worker.json"
         def publish():
-            data={"browser":bool(manager),"research":bool(research_enabled),"sandbox":bool(sandbox),"vision":bool(getattr(model,"vision_model",None)),
+            data={"computer":bool(computers and not computers.unhealthy),"computer_runtime":computer_runtime if computers else None,"browser":bool(manager),"research":bool(research_enabled),"sandbox":bool(sandbox),"vision":bool(getattr(model,"vision_model",None)),
                   "models":sorted(getattr(model,"allowed",[])),"concurrency":concurrency,"heartbeat":time.time(),"direct_stream":hasattr(model,"stream_answer"),"mcp":bool(mcp_client)}
             temp=capability_path.with_suffix(".tmp")
             temp.write_text(json.dumps(data));os.replace(temp,capability_path)
         def execute_job(job):
             runtime.run(job)
             if sandbox: DockerSandbox(sandbox,recovery_dir=recovery/job["id"]).recover()
+        if computers:computers.start()
         print("NeuroOS work worker online. Ctrl+C stops at the current process boundary.",flush=True)
         try:
             with ThreadPoolExecutor(max_workers=concurrency) as pool:
@@ -667,6 +716,7 @@ def serve_worker(store: WorkStore, model: Model, sandbox: DockerConfig | None = 
                         if time.monotonic()-last_heartbeat>2:
                             publish();last_heartbeat=time.monotonic()
                         if manager:manager.reap(store)
+                        if computers:computers.reap()
                         for future in list(running):
                             if future.done():
                                 running.remove(future);future.result()
@@ -683,5 +733,6 @@ def serve_worker(store: WorkStore, model: Model, sandbox: DockerConfig | None = 
         finally:
             capability_path.unlink(missing_ok=True)
             store.recover_interrupted()
+            if computers:computers.close()
             if manager:manager.close()
             if threading.current_thread() is threading.main_thread():signal.signal(signal.SIGTERM,old_term)

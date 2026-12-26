@@ -93,7 +93,7 @@ jobs:
           echo "NEUROOS_TEST_BROWSER_IMAGE=$ref" >> "$GITHUB_ENV"
       - name: Real isolated Chromium integration gate
         run: |
-          curl --fail --silent --show-error --location https://raw.githubusercontent.com/microsoft/playwright/v1.66.0/utils/docker/seccomp_profile.json --output "$RUNNER_TEMP/playwright-seccomp.json"
+          curl --retry 5 --retry-max-time 90 --fail --silent --show-error --location https://raw.githubusercontent.com/microsoft/playwright/v1.66.0/utils/docker/seccomp_profile.json --output "$RUNNER_TEMP/playwright-seccomp.json"
           python deployment/browser-seccomp.py "$RUNNER_TEMP/playwright-seccomp.json" "$RUNNER_TEMP/browser-seccomp.json"
           export NEUROOS_TEST_BROWSER_SECCOMP="$RUNNER_TEMP/browser-seccomp.json"
           export NEUROOS_TEST_PUBLIC_WEB=1
