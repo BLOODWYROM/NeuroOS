@@ -58,6 +58,15 @@ jobs:
       - name: Exercise live graphical input and session isolation
         run: NEUROOS_TEST_COMPUTER_UI=1 python -m unittest neuroos_tests.test_computer -v
 
+      - name: Live local vision, exact approval and verified desktop result
+        if: github.event_name == 'push'
+        run: |
+          docker run -d --name floki-vision -p 127.0.0.1:11434:11434 -e OLLAMA_NO_CLOUD=1 -e OLLAMA_NUM_PARALLEL=1 ollama/ollama:0.40.26
+          trap 'docker rm -f floki-vision' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:11434/api/tags && break; sleep 1; done
+          docker exec floki-vision ollama pull qwen3-vl:2b
+          NEUROOS_TEST_DESKTOP_VISION=qwen3-vl:2b python -m unittest neuroos_tests.test_computer.LiveVisionTests -v
+
   browser-ui:
     runs-on: ubuntu-latest
     steps:

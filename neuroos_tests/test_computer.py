@@ -242,3 +242,58 @@ class DesktopDashboardTests(unittest.TestCase):
                 server.server_close()
                 thread.join()
                 controller.memory.close()
+
+
+class VisionProtocolTests(unittest.TestCase):
+    def test_screen_binding_and_mixed_tasks(self):
+        from neuroos.computer_vision import decision,desktop_turn
+        context={"desktop":{"screen":17}}
+        self.assertTrue(desktop_turn(context))
+        self.assertFalse(desktop_turn({**context,"required_output_formats":["pdf"]}))
+        self.assertFalse(desktop_turn({**context,"repository":{"files":4}}))
+        self.assertEqual(decision({"action":"answer","text":"done"},17)["evidence"],[17])
+        call=decision({"action":"launch","app":"editor"},17)["calls"][0]
+        self.assertEqual(call["arguments"]["screen"],17)
+        self.assertEqual(call["tool"],"computer_control")
+        for bad in ({"action":"read","name":"notes.txt"},{"action":"answer","text":"a","evidence":[1]}):
+            with self.assertRaises(ValueError):
+                decision(bad,17)
+
+
+@unittest.skipUnless(os.getenv("NEUROOS_TEST_DESKTOP_VISION"),"Requires local vision model and desktop")
+class LiveVisionTests(unittest.TestCase):
+    def test_authorized_application_launch(self):
+        import json
+        from neuroos.work_store import WorkStore
+        from neuroos.work_runtime import WorkRuntime,OllamaGateway
+        from neuroos.computer_service import ComputerService
+        model=os.environ["NEUROOS_TEST_DESKTOP_VISION"]
+        config=DockerConfig(os.environ["NEUROOS_TEST_COMPUTER_IMAGE"],os.getenv("NEUROOS_TEST_DOCKER_SOCKET","/var/run/docker.sock"))
+        with tempfile.TemporaryDirectory() as root:
+            store=WorkStore(root)
+            desktop=ComputerService(store,config)
+            desktop.start()
+            try:
+                runtime=WorkRuntime(store,OllamaGateway(model,vision_model=model),computers=desktop)
+                job=store.create("Open the calculator application once. When its window appears, tell me which app opened.",
+                                 effort="auto",computer_mode="agent")
+                runtime.run(store.claim())
+                before=store.get(job["id"])
+                self.assertEqual(before["status"],"awaiting_approval",before["events"][-5:])
+                proposal=before["pending"]
+                self.assertEqual(proposal["call"]["tool"],"computer_control")
+                self.assertEqual(json.loads(proposal["call"]["arguments"]["command_json"]),
+                                 {"action":"launch","app":"calculator"})
+                self.assertEqual(desktop.sessions[job["id"]].actions,0)
+                # Authorize only the isolated calculator launch checked above.
+                store.decide(job["id"],True,proposal["id"])
+                runtime.run(store.claim())
+                after=store.get(job["id"])
+                self.assertEqual(after["status"],"delivered",after["events"][-6:])
+                self.assertIn("calc",after["output"].lower())
+                self.assertEqual(desktop.sessions[job["id"]].actions,1)
+                frames=[e["result"]["artifact"]["sha256"] for e in after["events"] if e["kind"]=="receipt" and e["ok"]]
+                self.assertNotEqual(frames[0],frames[-1])
+                self.assertGreaterEqual(sum(e["kind"]=="usage" for e in after["events"]),2)
+            finally:
+                desktop.close()

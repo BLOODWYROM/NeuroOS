@@ -93,6 +93,14 @@ class OllamaGateway:
         return name
 
     def decide(self, job: dict, context: dict) -> dict:
+        from . import computer_vision
+        if computer_vision.desktop_turn(context):
+            planner = LocalModelPlanner(self.name_for_job(job), port=self.port, timeout=180)
+            response = planner.request(computer_vision.payload(planner.model,context))
+            usage={k:response[k] for k in ("prompt_eval_count","eval_count","total_duration") if type(response.get(k)) is int and response[k]>=0}
+            if usage and job.get("_usage_callback"):
+                job["_usage_callback"](usage)
+            return computer_vision.decision(json.loads(response["message"]["content"]),context["desktop"]["screen"])
         planner = LocalModelPlanner(self.name_for_job(job), port=self.port, timeout=90)
         user={"role":"user","content":json.dumps({k:v for k,v in context.items() if k!="_images"},ensure_ascii=False,allow_nan=False)}
         if context.get("_images"):

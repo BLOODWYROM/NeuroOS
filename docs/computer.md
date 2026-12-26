@@ -68,3 +68,14 @@ filenames in /workspace only. Uploaded copies cannot overwrite existing files.
 
 The isolated-computer CI job uses a real worker, Docker, Chromium and X11.
 It checks a file round trip through the dashboard and termination on Cancel.
+
+## Local vision test
+
+Dedicated desktop objectives with automatic, medium or instant effort use
+a compact visual action format. Mixed objectives with required artifacts,
+project inputs, planning or previous context use the general tool registry.
+Both paths enforce the same validation, approvals and screenshot checks.
+The push workflow also exercises a local Qwen3-VL 2B model in Ollama against
+a real guest. Its test approves only an exact calculator launch, checks
+the image changed, and requires the model to report the result with evidence.
+This is a narrow acceptance case. General visual accuracy remains unmeasured.

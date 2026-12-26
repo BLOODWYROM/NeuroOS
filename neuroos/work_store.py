@@ -187,7 +187,7 @@ class WorkStore:
         if effort=="auto" and (deep_research or len(required)>1):
             effort="extra_high"
         if effort=="auto":
-            effort="extra_high" if len(goal)>2500 else "high" if computer_mode or required or network_allowed or new_project or repo_path or attachments or continue_source else "instant" if direct_chat and len(goal)<200 else "medium"
+            effort="extra_high" if len(goal)>2500 else "high" if required or network_allowed or new_project or repo_path or attachments or continue_source else "instant" if direct_chat and len(goal)<200 else "medium"
         if not isinstance(effort, str) or effort not in EFFORTS or type(approve_writes) is not bool or type(network_allowed) is not bool or type(memory_enabled) is not bool or type(connector_allowed) is not bool:
             raise ValueError("Invalid execution settings")
         if type(mcp_allowed) is not bool or (mcp_allowed and (network_allowed or connector_allowed or connected_provider or direct_chat or external_model_allowed or attachments or repo_path or memory_enabled)):
