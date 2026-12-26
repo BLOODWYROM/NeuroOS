@@ -65,12 +65,12 @@ class VMConfig:
                 "-kernel",str(self.directory/"kernel"),"-initrd",str(self.directory/"initrd.gz"),
                 "-append","quiet panic=1 rdinit=/init random.trust_cpu=on",
                 "-chardev","stdio,id=agent,signal=off","-device","virtio-serial-pci",
-                "-device","virtserialport,bus=virtio-serial0.0,nr=1,chardev=agent,name=org.floki.control"]
+                "-device","virtserialport,nr=1,chardev=agent,name=org.floki.control"]
 
 
 class VirtualComputer(Computer):
     """Shares the same framed input, revision checks and screenshot verification as OCI."""
-    def __init__(self,config,cancelled):
+    def __init__(self,config,cancelled,*,diagnostics=subprocess.DEVNULL):
         command = config.command()
         self.process = self.marker = self.timer = None
         self.cancelled = cancelled
@@ -83,7 +83,7 @@ class VirtualComputer(Computer):
         try:
             self.process = subprocess.Popen([sys.executable,"-I",str(Path(__file__).with_name("vm_exec.py")),
                                              str(os.getpid()),*command],
-                stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,cwd="/",
+                stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=diagnostics,cwd="/",
                 env={"PATH":os.defpath,"HOME":"/nonexistent","LC_ALL":"C"})
             self.timer = threading.Timer(LIFETIME,self.process.kill)
             self.timer.daemon = True

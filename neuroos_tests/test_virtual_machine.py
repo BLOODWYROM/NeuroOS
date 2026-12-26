@@ -63,7 +63,7 @@ class LiveVMTests(unittest.TestCase):
                 cmd[cmd.index("-append")+1]+=" console=ttyS0"
                 try:
                     with patch.object(VMConfig,"command",return_value=cmd):
-                        vm=VirtualComputer(config,lambda:False)
+                        vm=VirtualComputer(config,lambda:False,diagnostics=None)
                 except Exception:
                     if console.exists():
                         print(console.read_text(errors="replace")[-1700:])
