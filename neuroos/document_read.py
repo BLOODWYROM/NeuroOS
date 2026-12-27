@@ -1,20 +1,19 @@
 """Bounded passive text extraction from PDF and Office Open XML files.
 
 No macros, links, archives on disk, OCR or external document fetching. Parsing
-runs in a separate process with hard resource limits on POSIX.
+runs in a separate process with CPU and file limits, a timeout and platform-specific memory controls.
 """
 from __future__ import annotations
 import json
 import os
 import subprocess
-import sys
-from pathlib import Path
+from .document_process import run_document
 
 FORMATS={".pdf",".docx",".xlsx",".pptx"}
 CHILD=r'''
 import resource,sys,io,json,re,zipfile,xml.etree.ElementTree as ET
 resource.setrlimit(resource.RLIMIT_CPU,(4,5))
-resource.setrlimit(resource.RLIMIT_AS,(384*1024*1024,384*1024*1024))
+if sys.platform != "darwin":resource.setrlimit(resource.RLIMIT_AS,(384*1024*1024,384*1024*1024))
 resource.setrlimit(resource.RLIMIT_FSIZE,(1000000,1000000))
 raw=sys.stdin.buffer.read(2000001)
 if len(raw)>2000000:raise ValueError("Document too large")
@@ -79,8 +78,7 @@ def extract_document(data,suffix):
     if suffix not in FORMATS or not isinstance(data,bytes) or not 1<=len(data)<=2_000_000 or os.name!="posix":
         raise ValueError("Unsupported or oversized document")
     try:
-        result=subprocess.run([sys.executable,"-I","-c",CHILD,suffix],input=data,capture_output=True,timeout=12,
-                              env={"PATH":os.defpath,"PYTHONIOENCODING":"utf-8","HOME":"/nonexistent"})
+        result=run_document(CHILD, data, timeout=12, memory_mib=384, args=(suffix,))
         if result.returncode or len(result.stdout)>350_000:raise ValueError("Document could not be safely parsed")
         parsed=json.loads(result.stdout)
         if not isinstance(parsed,dict) or not isinstance(parsed.get("text"),str) or not parsed["text"].strip():raise ValueError("No extractable text")

@@ -246,7 +246,7 @@ jobs:
           .venv/bin/python -m pip install -e '.[documents]'
           .venv/bin/python -m unittest -v neuroos_tests.test_macos_login neuroos_tests.test_latency \
             neuroos_tests.test_backup neuroos_tests.test_connector_writes neuroos_tests.test_oauth \
-            neuroos_tests.test_github_delivery neuroos_tests.test_document_artifacts
+            neuroos_tests.test_github_delivery neuroos_tests.test_document_artifacts neuroos_tests.test_office_edit
       - name: Prepare local model on the disposable Mac
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"

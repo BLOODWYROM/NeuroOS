@@ -54,6 +54,8 @@ class WorkStore:
                     approve_writes INTEGER NOT NULL, rounds INTEGER NOT NULL DEFAULT 0,
                     model TEXT, output TEXT, pending TEXT, network_allowed INTEGER NOT NULL DEFAULT 0
                 );
+                CREATE INDEX IF NOT EXISTS jobs_recent ON jobs(created DESC);
+                CREATE INDEX IF NOT EXISTS jobs_claim ON jobs(status,created);
                 CREATE TABLE IF NOT EXISTS work_events (
                     seq INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL,
                     at TEXT NOT NULL, kind TEXT NOT NULL, data TEXT NOT NULL,

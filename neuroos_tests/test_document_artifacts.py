@@ -96,3 +96,17 @@ class DocumentArtifactTests(unittest.TestCase):
             self.assertIn(b"/FontFile2",data)
         with self.assertRaisesRegex(ValueError,"DOCX"):
             make_document(".pdf","Plan",[{"heading":"A","text":"Missing glyph 🛸"}])
+
+    def test_mac_memory_monitor_kills_large_child_and_resumes_large_input(self):
+        import os, sys, subprocess
+        from neuroos.document_process import _watch
+        args = [sys.executable, "-I", "-c"]
+        env = {"PATH":os.defpath}
+        with self.assertRaisesRegex(ValueError,"memory limit"):
+            _watch(args+["import time; time.sleep(3)"], b"", env, 2, 1)
+        payload = b"x"*1_000_000
+        child = _watch(args+["import sys,time; time.sleep(.1); print(len(sys.stdin.buffer.read()))"],
+                       payload, env, 5, 384*1024*1024)
+        self.assertEqual(child.stdout.strip(), b"1000000")
+        with self.assertRaises(subprocess.TimeoutExpired):
+            _watch(args+["import time; time.sleep(3)"], b"", env, .1, 384*1024*1024)

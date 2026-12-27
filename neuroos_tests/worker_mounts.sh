@@ -10,7 +10,7 @@ for unit in deployment/systemd/*worker@.service; do
   while read -r setting; do
     setting="${setting//\/srv\/floki/$root}"
     properties+=("--property=${setting//%i/one}")
-  done < <(grep -E '^(ProtectSystem|NoNewPrivileges|TemporaryFileSystem|BindPaths|ReadWritePaths)=' "$unit")
+  done < <(grep -E '^(ProtectSystem|NoNewPrivileges|TemporaryFileSystem|BindPaths|BindReadOnlyPaths|ReadOnlyPaths|ReadWritePaths)=' "$unit")
   echo "Checking $unit with ${properties[*]}"
   sudo systemd-run --collect --wait --pipe --uid="$(id -u)" "${properties[@]}" \
     /usr/bin/python3 -I -B "$PWD/neuroos_tests/mount_probe.py" "$root"

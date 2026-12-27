@@ -9,13 +9,13 @@ import base64
 import json
 import os
 import subprocess
-import sys
+from .document_process import run_document
 
 FORMATS={".docx",".xlsx",".pptx"}
 CHILD=r'''
 import base64,io,json,math,re,resource,sys,zipfile,xml.etree.ElementTree as ET
 resource.setrlimit(resource.RLIMIT_CPU,(8,9))
-resource.setrlimit(resource.RLIMIT_AS,(512*1024*1024,512*1024*1024))
+if sys.platform != "darwin":resource.setrlimit(resource.RLIMIT_AS,(512*1024*1024,512*1024*1024))
 resource.setrlimit(resource.RLIMIT_FSIZE,(3000000,3000000))
 request=json.loads(sys.stdin.buffer.read(3500001))
 raw=base64.b64decode(request["data"],validate=True);kind=request["format"];changes=request["changes"]
@@ -128,8 +128,7 @@ def _run(data, suffix, changes):
     if len(payload)>3_500_000:
         raise ValueError("Office edit payload exceeds limit")
     try:
-        result=subprocess.run([sys.executable,"-I","-c",CHILD],input=payload,capture_output=True,timeout=15,
-                              env={"PATH":os.defpath,"PYTHONIOENCODING":"utf-8","HOME":"/nonexistent"})
+        result=run_document(CHILD, payload, timeout=15, memory_mib=512)
         if result.returncode or len(result.stdout)>3_000_000:
             raise ValueError("Office artifact could not be safely edited or inspected")
         return json.loads(result.stdout)

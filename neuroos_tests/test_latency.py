@@ -140,3 +140,20 @@ class LatencyTests(unittest.TestCase):
         self.assertEqual(metrics["chat_to_answer"]["count"], 1)
         self.assertIsNone(metrics["tools_to_delivery"]["median"])
         self.assertNotIn("private", json.dumps(metrics))
+
+    def test_existing_workspace_migrates_queue_and_sidebar_indexes(self):
+        first = self.store.create("first")
+        self.store.create("second")
+        with self.store.connect() as db:
+            db.execute("DROP INDEX jobs_recent")
+            db.execute("DROP INDEX jobs_claim")
+        store = WorkStore(self.store.root)
+        with store.connect() as db:
+            for sql, index in [
+                ("SELECT id FROM jobs ORDER BY created DESC LIMIT 50","jobs_recent"),
+                ("SELECT * FROM jobs WHERE status='queued' ORDER BY created LIMIT 1","jobs_claim"),
+            ]:
+                plan = " ".join(r[3] for r in db.execute("EXPLAIN QUERY PLAN "+sql))
+                self.assertIn(index, plan)
+                self.assertNotIn("TEMP B-TREE", plan)
+        self.assertEqual(store.claim()["id"], first["id"])

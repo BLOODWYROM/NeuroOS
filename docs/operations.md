@@ -112,3 +112,12 @@ no services and discards the copy on exit. Inspect the scratch area after a
 crash. Test restoring provider keys and permissions separately in staging.
 Encrypted provider grants can survive an old backup. Review those grants
 and check revocation at the provider before reactivating a restored service.
+
+## Document resource limits
+
+The documents extra includes a process memory monitor. On macOS, Floki
+samples the isolated parser's resident memory every 20 ms and stops it above
+384 MiB for extraction or 512 MiB for Office editing. A brief peak may exceed
+these thresholds between samples. Linux uses kernel address-space limits.
+Both paths retain CPU, elapsed-time, input size, file size and archive limits.
+Keep untrusted workloads in isolated infrastructure.

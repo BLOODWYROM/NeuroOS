@@ -34,7 +34,7 @@ The worker receives a one-byte wakeup after queue commits and retains a periodic
 sweep for missed signals. SQLite remains authoritative. Streams read new journal
 entries by cursor and send the first safe text immediately. The UI updates the
 visible draft from those events, resynchronizes from the saved job and displays
-only committed answers as complete. The sidebar requests summaries.
+only committed answers as complete. The sidebar requests summaries. Queue claims and recent history use indexed lookups.
 The Mac login service attempts one prompt-free preload of the default local
 Qwen model at worker startup. Direct local chat requests 15 minutes of model
 residency, which uses memory and can end early under resource pressure.
@@ -49,7 +49,7 @@ tool execution or complete answer latency.
 
 ## Verification
 
-The local suite discovers 212 tests. Twelve integration cases require a
+The local suite discovers 214 tests. Twelve integration cases require a
 different runtime on this editing host, including a Unix socket and real
 graphical desktops. Check the **push** workflow for the
 commit being evaluated. The pull-request workflow omits live inference.
