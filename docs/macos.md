@@ -199,6 +199,6 @@ fields, or silently initiate sensitive external actions.
 
 CI tests the actual native build, real Calculator launch, Apple Vision OCR on
 a rendered image, action validation, review freshness, voice phrase parsing,
-and local planner/API contracts. The push workflow also exercises the real local Gemma 3 vision model with a synthetic image-only window, with no OCR answer supplied. It cannot grant or bypass your Mac's
+and local planner/API contracts. The push workflow independently exercises the real local Qwen and Gemma 3 vision models with a synthetic image-only window, with no OCR answer supplied. Local vision inference has a 150-second safety deadline (the native app remains cancellable). Cold starts on CPU can take substantially longer than direct native actions. It cannot grant or bypass your Mac's
 Accessibility, Screen Recording, microphone or account permissions. Live
 messaging, calling and arbitrary app compatibility require user-present testing.

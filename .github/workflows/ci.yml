@@ -120,7 +120,30 @@ jobs:
           for i in $(seq 1 60); do curl -fsS http://127.0.0.1:11434/api/tags && break; sleep 1; done
           docker exec floki-vision ollama pull gemma3:4b
           NEUROOS_TEST_DESKTOP_VISION=gemma3:4b python -m unittest neuroos_tests.test_computer.LiveVisionTests -v
-          NEUROOS_TEST_MAC_VISION_MODEL=gemma3:4b python -m unittest neuroos_tests.test_mac_control.LiveMacVisionTests -v
+
+  native-mac-vision:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        model: ["qwen2.5vl:3b", "gemma3:4b"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install '.[documents]'
+      - name: Real local image-only native planner
+        env:
+          NEUROOS_TEST_MAC_VISION_MODEL: ${{ matrix.model }}
+        run: |
+          docker run -d --name floki-mac-vision -p 127.0.0.1:11434:11434 -e OLLAMA_NO_CLOUD=1 -e OLLAMA_NUM_PARALLEL=1 ollama/ollama:0.40.26
+          trap 'docker rm -f floki-mac-vision' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:11434/api/tags && break; sleep 1; done
+          docker exec floki-mac-vision ollama pull "$NEUROOS_TEST_MAC_VISION_MODEL"
+          python -m unittest neuroos_tests.test_mac_control.LiveMacVisionTests -v
 
   browser-ui:
     runs-on: ubuntu-latest

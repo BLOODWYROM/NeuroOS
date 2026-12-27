@@ -49,7 +49,7 @@ final class LocalAPI: NSObject, URLSessionTaskDelegate {
             completion(.failure(LocalError.invalid)); return
         }
         var request = URLRequest(url: url)
-        if path == "/api/work/mac-plan" { request.timeoutInterval = 65 }
+        if path == "/api/work/mac-plan" { request.timeoutInterval = 170 }
         request.setValue(origin, forHTTPHeaderField: "Origin")
         if authenticated { request.setValue(token, forHTTPHeaderField: "X-NeuroOS-Token") }
         if let body = body {
