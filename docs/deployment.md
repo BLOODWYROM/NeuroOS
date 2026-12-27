@@ -40,6 +40,56 @@ and organization policy can affect reachability. The templates do not
 provision NAT, firewall policies, DNS, certificates, identity roles, GPU
 capacity, container daemon, persistent external storage or alerts.
 
+## CI-verified release bundle for Linux x86_64 / Python 3.12
+
+The `cloud-release` CI job builds a dependency-complete wheelhouse from the
+exact checked-out commit, verifies all manifest entries, installs the wheel
+without package-index access into a new virtual environment, and launches
+actual private HTTPS and worker processes. The authenticated smoke test
+checks account isolation, CSRF, durable queue delivery and a downloaded Word
+document. The separate live-model job runs the hosted smoke with actual
+Ollama inference. CI publishes the bundle as the push-run artifact
+`floki-linux-x86_64-py312-COMMIT`; the bundle contains no cloud credentials,
+workspace data, TLS keys or Terraform state.
+
+Build it locally on a trusted Linux x86_64 build host with Python 3.12 and
+package-index access:
+
+```sh
+bash deployment/cloud/build-release.sh /private/new-floki-release
+python /private/new-floki-release/verify-release.py /private/new-floki-release
+```
+
+Use the artifact from the reviewed successful CI run for the intended commit.
+The checksum manifest detects missing, added, or changed files but is not a
+signature or independent guarantee of provenance. Review the CI run and
+verify the embedded REVISION against the intended commit before transfer.
+The release bundle is specific to Linux x86_64/Python 3.12; build compatible
+wheels separately for other hosts. It does not include model weights, Docker
+images, Chromium guests or VM guest kernels.
+
+For a **fresh authorized Linux server**, transfer the extracted bundle via
+the approved private connection, copy it into private root-owned storage with
+no symlinks or group/world-writable ancestors (for example a dedicated
+directory in /root), and verify the manifest before privileged installation.
+As the server operator:
+
+```sh
+sudo python3 /root/floki-release/verify-release.py /root/floki-release
+sudo bash /root/floki-release/install-release.sh
+```
+
+This creates the service identity, installs the exact offline wheelhouse
+into /opt/floki/venv, records REVISION and installs the service units. It
+refuses an existing installation and does not overwrite a live service,
+start a public endpoint, create accounts, pull a model or provision cloud
+resources. A failed install may leave partial files for operator review.
+On a prepared host continue with steps 3–6 below; do not mistake installed
+units for a running authenticated deployment. For an existing deployment,
+stop workers, take and rehearse an encrypted backup, then stage an operator-
+reviewed upgrade and rerun all live acceptance checks. No automatic destructive
+upgrade or rollback of user data is performed.
+
 ## Install the same release on any prepared Linux host
 
 1. Require modern systemd, Python 3.10+, encrypted live storage and swap, an
@@ -200,3 +250,16 @@ readable for account checks. The CI mount probe uses two disposable workspaces
 and an unprivileged process. Shared service identity, access to runtime
 sockets and shared host resources still require a trusted host. Validate
 the complete service and private storage on each deployment before rollout.
+
+
+## Mac and hosted acceptance are separate
+
+The native Mac app continues to use its loopback services and locally
+authorized Accessibility, speech and screen permissions. A private hosted
+workspace is a separate authenticated workspace accessible from the Mac's
+browser; it cannot silently operate the physical Mac or synchronize local
+history. Do not tunnel the unauthenticated loopback API or expose the Mac's
+Accessibility controller. For native Mac updates and live tests see
+[macOS](macos.md). Provisioning, domain/TLS trust, remote workers and provider
+consent must be checked on the chosen authorized host; an ephemeral CI
+runner is not a persistent cloud deployment.

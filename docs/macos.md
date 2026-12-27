@@ -219,3 +219,37 @@ a rendered image, action validation, review freshness, voice phrase parsing,
 and local planner/API contracts. The push workflow independently exercises the real local Qwen and Gemma 3 vision models with a synthetic image-only window, with no OCR answer supplied. Local vision inference has a 150-second safety deadline (the native app remains cancellable). Cold starts on CPU can take substantially longer than direct native actions. It cannot grant or bypass your Mac's
 Accessibility, Screen Recording, microphone or account permissions. Live
 messaging, calling and arbitrary app compatibility require user-present testing.
+
+
+## Repeatable Mac update and acceptance
+
+Run the following as the signed-in user from the existing managed checkout,
+after finishing or cancelling active jobs:
+
+```sh
+git fetch origin
+git switch agentic-os-phase-1
+git pull --ff-only origin agentic-os-phase-1
+FLOKI_INSTALL_VISION=1 bash deployment/macos/update-voice.sh
+bash deployment/macos/verify.sh
+```
+
+The verifier checks the native window, emergency-stop parser and handler,
+real Calculator launch, local Apple Vision OCR, service status, public-web
+citations, real isolated browser and terminal, core tests, the configured
+Ollama model, supported installed vision model and the native client's
+calculation through the running worker. Tests requiring other infrastructure
+remain explicitly skipped. `--native-only` intentionally does not exercise
+Docker, model inference or the dashboard. Do not run while operating Floki.
+
+Click the Floki menu bar item and choose **Mac permission status…** to see
+the actual current permission states from the native app. **Enable
+Accessibility…** asks macOS to show the grant prompt. If not already listed,
+add the exact Floki Wake.app path shown in the status report to System
+Settings → Privacy & Security → Accessibility. System Settings remains the
+authority: Floki never grants its own permissions. Enable visual permission
+only if you want the app to inspect the selected window. Reopen Floki after
+granting permissions, especially after a rebuild. Actual microphone pickup,
+window access, WhatsApp calling and message delivery require user-present
+acceptance with a harmless test app or consenting contact; no automated
+test sends your real contacts messages.

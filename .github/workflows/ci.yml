@@ -212,10 +212,40 @@ jobs:
           python -m playwright install --with-deps chromium
           python -m neuroos_tests.latency --model qwen2.5:3b-instruct
       - name: Real model streaming and verified execution
-        run: NEUROOS_TEST_LIVE_OLLAMA_MODEL=qwen2.5:3b-instruct python -m unittest neuroos_tests.test_release_gates.ReleaseGates.test_live_model_acceptance -v
+        run: NEUROOS_TEST_LIVE_OLLAMA_MODEL=qwen2.5:3b-instruct python -m unittest neuroos_tests.test_release_gates.ReleaseGates.test_live_model_acceptance neuroos_tests.test_hosted_process -v
       - name: Remove local test service
         if: always()
         run: docker rm -f floki-ci-ollama || true
+
+  cloud-release:
+    # Test the packaged distribution on a real disposable Linux cloud runner.
+    # No public endpoint, provider credentials, or infrastructure provisioning.
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build immutable offline installation bundle
+        run: |
+          bash -n deployment/cloud/build-release.sh
+          bash -n deployment/cloud/install-release.sh
+          bash deployment/cloud/build-release.sh "$RUNNER_TEMP/floki-release"
+          python "$RUNNER_TEMP/floki-release/verify-release.py" "$RUNNER_TEMP/floki-release"
+      - name: Install exact wheel offline and exercise actual private hosted services
+        run: |
+          python -m venv "$RUNNER_TEMP/floki-installed"
+          "$RUNNER_TEMP/floki-installed/bin/python" -m pip install --no-index --find-links "$RUNNER_TEMP/floki-release/wheelhouse" 'neuroos-agent[documents,browser]==1.0.0'
+          "$RUNNER_TEMP/floki-installed/bin/python" -m pip check
+          NEUROOS_TEST_INSTALLED_PACKAGE=1 "$RUNNER_TEMP/floki-installed/bin/python" -m unittest neuroos_tests.test_hosted_process -v
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push'
+        with:
+          name: floki-linux-x86_64-py312-${{ github.sha }}
+          path: ${{ runner.temp }}/floki-release
+          if-no-files-found: error
+          retention-days: 30
 
   deployment-validate:
     # Offline schema/unit validation only. No cloud credentials, plan or apply.
@@ -266,11 +296,9 @@ jobs:
           python-version: "3.12"
       - name: Build and verify the local wake app without using a microphone
         run: |
-          bash -n deployment/macos/setup.sh deployment/macos/update-voice.sh
+          for script in deployment/macos/{setup,update-voice,verify}.sh; do bash -n "$script"; done
           bash deployment/macos/build-wake.sh
-          "memory/Floki Wake.app/Contents/MacOS/FlokiWake" --window-check
-          "memory/Floki Wake.app/Contents/MacOS/FlokiWake" --mac-launch-check
-          "memory/Floki Wake.app/Contents/MacOS/FlokiWake" --mac-ocr-check
+          bash deployment/macos/verify.sh --native-only
       - name: Run Mac startup, streaming, recovery, publishing and artifact tests
         run: |
           python -m venv .venv

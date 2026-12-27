@@ -49,20 +49,17 @@ tool execution or complete answer latency.
 
 ## Verification
 
-The local suite discovers 222 tests. Twelve integration cases require a
-different runtime on this editing host, including a Unix socket and real
-graphical desktops. Check the **push** workflow for the
+The suite reports the current test and skip counts at execution time. Integration cases require additional runtimes, including a Unix socket, Ollama, and real graphical desktops. Check the **push** workflow for the
 commit being evaluated. The pull-request workflow omits live inference.
 The push workflow runs tests on Python 3.10, 3.11 and 3.12 and separately runs
 Chromium UI, Docker terminal, Docker browser, public HTTPS/citation, Ollama,
-X11 desktop takeover, private test-site login persistence, VM boot and file isolation, TLS account separation and deployment schema checks.
+X11 desktop takeover, private test-site login persistence, VM boot and file isolation, TLS account separation and deployment schema checks. The cloud release job assembles a checksummed Linux wheelhouse, installs it offline and checks real authenticated HTTPS and independent-worker delivery; the live-model job also exercises actual inference through that hosted interface.
 The push workflow also tests one approved application launch with local
 vision. Check each workflow result before relying on that model. The real model scenario tests approval, a reopened
 queue and numeric group totals from a CSV. It does not measure broad agent
 intelligence. Separate macOS jobs build the wake app, check phrase matching, open the native window and exercise a real native client task, and run regression tests, Chromium against
 a local SmolLM2 135M model, and real launchd install, repeat install, status
-and removal checks. No microphone activation, macOS host control, third-party provider accounts or public
-deployments were exercised.
+and removal checks. Native CI verifies window creation, emergency interruption, actual Calculator launch and local OCR. Physical wake-word capture, privileged AX/visual control, third-party provider accounts and persistent public cloud deployments require user-present or operator acceptance.
 
 ## Release sequence
 

@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 @preconcurrency import AVFoundation
 import Speech
 import CryptoKit
@@ -149,6 +150,10 @@ final class Wake: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpeechSyn
         open.target = self; toggle.target = self
         menu.addItem(open); menu.addItem(toggle)
         voiceApprovalItem.target=self; menu.addItem(voiceApprovalItem)
+        let permissions = NSMenuItem(title:"Mac permission status…",action:#selector(permissionStatus),keyEquivalent:"")
+        permissions.target=self; menu.addItem(permissions)
+        let accessibility = NSMenuItem(title:"Enable Accessibility…",action:#selector(accessibilityPermission),keyEquivalent:"")
+        accessibility.target=self; menu.addItem(accessibility)
         let visual = NSMenuItem(title:"Enable Mac visual permission…",action:#selector(visualPermission),keyEquivalent:"")
         visual.target=self; menu.addItem(visual)
         let dashboard = NSMenuItem(title:"Open web workspace",action:#selector(openDashboard),keyEquivalent:"")
@@ -305,6 +310,33 @@ final class Wake: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpeechSyn
         mac.voiceApprovalsEnabled.toggle()
         UserDefaults.standard.set(mac.voiceApprovalsEnabled,forKey:"voiceMacApprovals")
         voiceApprovalItem.state = mac.voiceApprovalsEnabled ? .on : .off
+    }
+    @objc private func permissionStatus() {
+        guard !busy,!submitting else { return }
+        let ax = AXIsProcessTrusted()
+        let mic = AVCaptureDevice.authorizationStatus(for:.audio) == .authorized
+        let speech = SFSpeechRecognizer.authorizationStatus() == .authorized
+        let onDevice = recognizer?.supportsOnDeviceRecognition == true
+        let visual = CGPreflightScreenCaptureAccess()
+        let report = [
+            "Accessibility: " + (ax ? "Granted" : "Not granted"),
+            "Microphone: " + (mic ? "Granted" : "Not granted"),
+            "Speech Recognition: " + (speech ? "Granted" : "Not granted"),
+            "On-device speech: " + (onDevice ? "Available" : "Unavailable"),
+            "Screen recording: " + (visual ? "Granted" : "Not granted")
+        ]
+        answer.string=report.joined(separator:"\n") +
+            "\n\nUse Floki's menu bar permission actions or System Settings → Privacy & Security. " +
+            "If Floki Wake is absent, add this exact app: " + Bundle.main.bundlePath +
+            "\nAfter granting permissions, quit and reopen Floki Wake."
+        NSApp.activate(ignoringOtherApps:true); window.deminiaturize(nil); window.makeKeyAndOrderFront(nil)
+    }
+    @objc private func accessibilityPermission() {
+        guard !busy,!submitting else { return }
+        if !AXIsProcessTrusted() {
+            _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt":true] as CFDictionary)
+        }
+        permissionStatus()
     }
     @objc private func visualPermission() {
         guard !mac.active else { return }
