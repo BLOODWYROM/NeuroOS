@@ -4,7 +4,7 @@ import re
 from .work_store import TERMINAL
 from .work_tools import Workspace
 
-WEB = re.compile(r"https?://|\b(?:browse|website|web search|search the (?:web|internet)|look up|research|wiki(?:pedia)?|cite sources|citations|(?:latest|current|today's) (?:news|weather|prices?|events?)|weather forecast)\b", re.I)
+WEB = re.compile(r"https?://|\b(?:browse|website|web search|search (?:the web|the internet|google)|google for|look up|research|wiki(?:pedia)?|open (?:google|youtube|a site|a page)|cite sources|citations|(?:latest|current|today's) (?:news|weather|prices?|events?)|weather forecast)\b", re.I)
 CODE = re.compile(r"\b(?:write|build|create|make|generate|run|execute|test|debug|fix|edit)\b.{0,100}\b(?:python|javascript|script|program|code|repository|app(?:lication)?|website|tests?|terminal|shell|source project)\b", re.I)
 CODE_FOLLOWUP = re.compile(r"\b(?:run|execute|test|debug|fix|edit|modify|change|continue|improve)\b", re.I)
 
@@ -58,7 +58,7 @@ def voice_state(store, job_id):
             activity.append(("Completed " if event.get("ok") else "Failed ") + tool)
             if event.get("ok"):
                 artifact = event.get("result", {}).get("artifact")
-                if isinstance(artifact, dict) and artifact.get("name", "").lower().endswith(".png"):
+                if isinstance(artifact, dict) and isinstance(artifact.get("name"), str) and artifact["name"].lower().endswith(".png") and isinstance(artifact.get("sha256"), str):
                     image = {k:artifact[k] for k in ("name","sha256")}
         elif kind in ("queued", "running", "dispatch", "verification", "awaiting_approval",
                       "paused", "cancel_requested", "cancelled", "failed", "blocked",

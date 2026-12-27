@@ -244,6 +244,7 @@ jobs:
         run: |
           bash -n deployment/macos/setup.sh deployment/macos/update-voice.sh
           bash deployment/macos/build-wake.sh
+          "memory/Floki Wake.app/Contents/MacOS/FlokiWake" --window-check
       - name: Run Mac startup, streaming, recovery, publishing and artifact tests
         run: |
           python -m venv .venv

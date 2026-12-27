@@ -1,5 +1,5 @@
 import AppKit
-import AVFoundation
+@preconcurrency import AVFoundation
 import Speech
 import CryptoKit
 
@@ -20,7 +20,7 @@ if CommandLine.arguments.contains("--quit-existing") {
     exit(0)
 }
 
-private let panel = NSColor(srgbRed: 0.065, green: 0.095, blue: 0.133, alpha: 1)
+private let flokiWindowColor = NSColor(srgbRed: 0.065, green: 0.095, blue: 0.133, alpha: 1)
 private let field = NSColor(srgbRed: 0.10, green: 0.16, blue: 0.20, alpha: 1)
 private let mint = NSColor(srgbRed: 0.36, green: 0.92, blue: 0.79, alpha: 1)
 
@@ -94,6 +94,14 @@ final class Wake: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpeechSyn
     func applicationDidFinishLaunching(_ notification: Notification) {
         synthesizer.delegate = self
         buildWindow()
+        if CommandLine.arguments.contains("--window-check") {
+            window.makeKeyAndOrderFront(nil)
+            window.contentView?.layoutSubtreeIfNeeded()
+            precondition(window.isVisible && prompt.bounds.width > 0 && answer.bounds.height > 0)
+            print("Floki native window and task fields launched without a microphone")
+            DispatchQueue.main.async { NSApp.terminate(nil) }
+            return
+        }
         item = NSStatusBar.system.statusItem(withLength:NSStatusItem.variableLength)
         let menu = NSMenu()
         menu.addItem(menuStatus); menu.addItem(.separator())
@@ -118,7 +126,7 @@ final class Wake: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpeechSyn
                           backing:.buffered,defer:false)
         window.title = "Floki · NeuroOS"
         window.appearance = NSAppearance(named:.darkAqua)
-        window.backgroundColor = panel
+        window.backgroundColor = flokiWindowColor
         window.isReleasedWhenClosed = false
         window.minSize = NSSize(width:440,height:560)
         window.delegate = self
@@ -212,6 +220,9 @@ final class Wake: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpeechSyn
     @objc private func show() {
         NSApp.activate(ignoringOtherApps:true); window.deminiaturize(nil); window.makeKeyAndOrderFront(nil)
         if !busy && enabled && permissionGranted && !capturing && !submitting { beginCapture() }
+    }
+    func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool) -> Bool {
+        show(); return true
     }
     func windowShouldClose(_ sender:NSWindow) -> Bool { sender.orderOut(nil); return false }
     @objc private func speechPreference() {
