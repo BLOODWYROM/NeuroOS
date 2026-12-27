@@ -127,6 +127,16 @@ func macOCR(_ image:CGImage) throws -> [MacOCR] {
 }
 
 func macCapture(_ app:NSRunningApplication,completion:@escaping (Result<MacFrame,Error>)->Void) {
+    var finished=false
+    let settle:(Result<MacFrame,Error>)->Void = { result in
+        guard !finished else { return }
+        finished=true; completion(result)
+    }
+    DispatchQueue.main.asyncAfter(deadline:.now()+10) { settle(.failure(MacVisualError.unavailable("Window capture timed out."))) }
+    macCaptureWindow(app,completion:settle)
+}
+
+private func macCaptureWindow(_ app:NSRunningApplication,completion:@escaping (Result<MacFrame,Error>)->Void) {
     guard #available(macOS 14.0,*) else { completion(.failure(MacVisualError.unavailable("Visual Mac control requires macOS 14 or newer."))); return }
     guard CGPreflightScreenCaptureAccess() else { completion(.failure(MacVisualError.unavailable("Grant Floki Wake Screen & System Audio Recording permission for visual actions."))); return }
     guard macFrontmost(app),!IsSecureEventInputEnabled(),let (id,bounds) = frontWindow(app.processIdentifier) else {
@@ -272,7 +282,7 @@ func macOCRTest() {
     _ = NSApplication.shared
     let width = 720,height = 160
     let rep = NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:width,pixelsHigh:height,bitsPerSample:8,
-                               samplesPerPixel:4,hasAlpha:true,colorSpaceName:.deviceRGB,bytesPerRow:0,bitsPerPixel:0)!
+                               samplesPerPixel:4,hasAlpha:true,isPlanar:false,colorSpaceName:.deviceRGB,bytesPerRow:0,bitsPerPixel:0)!
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep:rep)
     NSColor.white.setFill(); NSBezierPath(rect:CGRect(x:0,y:0,width:width,height:height)).fill()

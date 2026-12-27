@@ -63,7 +63,7 @@ final class MacAppCatalog:NSObject {
     }
 }
 
-func installedMacApps() -> [InstalledMacApp] {
+func installedMacApps(testRoots:[URL]? = nil) -> [InstalledMacApp] {
     let fm = FileManager.default
     let home = fm.homeDirectoryForCurrentUser
     let roots = ["/Applications","/Applications/Utilities","/System/Applications","/System/Applications/Utilities",
@@ -72,7 +72,7 @@ func installedMacApps() -> [InstalledMacApp] {
         (try? fm.contentsOfDirectory(at:url,includingPropertiesForKeys:[.isDirectoryKey,.isSymbolicLinkKey,.isAliasFileKey],options:[.skipsHiddenFiles])) ?? []
     }
     var urls:[URL] = []
-    var folders = roots.map { (URL(fileURLWithPath:$0),0) }
+    var folders = (testRoots ?? roots.map {URL(fileURLWithPath:$0)}).map {($0,0)}
     var scanned = 0
     while !folders.isEmpty && scanned < 3000 {
         let (folder,depth) = folders.removeFirst()
@@ -84,9 +84,11 @@ func installedMacApps() -> [InstalledMacApp] {
             } else if depth < 2,info?.isDirectory == true,item.pathExtension.isEmpty { folders.append((item,depth+1)) }
         }
     }
-    urls += MacAppCatalog.shared.urls
-    urls += NSWorkspace.shared.runningApplications.filter {$0.activationPolicy == .regular}.compactMap {$0.bundleURL}
-    if let finder = NSWorkspace.shared.urlForApplication(withBundleIdentifier:"com.apple.finder") { urls.append(finder) }
+    if testRoots == nil {
+        urls += MacAppCatalog.shared.urls
+        urls += NSWorkspace.shared.runningApplications.filter {$0.activationPolicy == .regular}.compactMap {$0.bundleURL}
+        if let finder = NSWorkspace.shared.urlForApplication(withBundleIdentifier:"com.apple.finder") { urls.append(finder) }
+    }
     var found:[String:InstalledMacApp] = [:]
     for item in urls {
         let alias = (try? item.resourceValues(forKeys:[.isAliasFileKey]).isAliasFile) == true
@@ -417,6 +419,7 @@ final class MacController {
     private var ticks = 0
     private var totalTicks = 0
     private var directAction = false
+    private var reviewedOutgoingInput = false
     private var beforeFrame:MacFrame?
     private var beforeAX:MacObservation?
     private var beforeDescription:String?
@@ -451,7 +454,7 @@ final class MacController {
     private func launchStage(_ token:Int) {
         guard active,generation == token,stages.indices.contains(stageIndex) else { return }
         let stage=stages[stageIndex]
-        goal=stage.task; history=[]; ticks=0; directAction=false
+        goal=stage.task; history=[]; ticks=0; directAction=false; reviewedOutgoingInput=false
         if goal.range(of:#"(?i)^\s*(?:please\s+)?send\s+(?:a\s+)?(?:text|message)\s+to\s+"#,options:.regularExpression) != nil,macCommunication(goal) == nil {
             end("Tell me the exact message, for example: send a text to Alex saying I will be there at five.",false); return
         }
@@ -578,7 +581,14 @@ final class MacController {
                 if proposal.action == "finish" || proposal.action == "blocked" {
                     let report=(proposal.action == "finish" ? "App observation (model report; review the result):\n" : "Task stopped:\n")+proposal.text +
                         (self.history.isEmpty ? "" : "\n\nAction receipts:\n"+self.history.joined(separator:"\n"))
-                    if proposal.action == "finish" { self.finishStage(report,token) } else { self.end(report,false) }; return
+                    if proposal.action == "finish" {
+                        if macCommunication(self.goal) != nil {
+                            guard self.reviewedOutgoingInput else {
+                                self.end("Communication not verified: there is no reviewed outgoing-action receipt. Check the app before trying again.",false); return
+                            }
+                            self.finishStage("Outgoing input was reviewed and dispatched. Delivery or call connection is not independently verified.\n"+report,token)
+                        } else { self.finishStage(report,token) }
+                    } else { self.end(report,false) }; return
                 }
                 if proposal.physical {
                     guard let frame=frame,proposal.action != "click_ocr" || !proposal.points(in:frame).isEmpty else { self.end("No current visual target. Nothing dispatched.",false); return }
@@ -690,6 +700,15 @@ final class MacController {
                 }
             }
             self.ticks += 1; self.totalTicks += 1
+            if reviewed,let communication=macCommunication(self.goal) {
+                let recognized=target.map {macOutgoingLabel($0.label)} ?? false
+                let physicalTrigger=["click_ocr","click_point","double_click"].contains(proposal.action) || (proposal.action == "key" && proposal.key == "return")
+                let evidence=([fresh.title,current?.title ?? ""]+fresh.elements.flatMap {[$0.label,$0.value]}+(current?.ocr.map {$0.text} ?? [])).joined(separator:" ")
+                if (recognized || physicalTrigger),macEvidenceContains(evidence,communication.recipient),
+                   communication.message.map({macEvidenceContains(evidence,$0)}) ?? true {
+                    self.reviewedOutgoingInput=true
+                }
+            }
             if self.directAction && proposal.action == "set_text" { self.finishStage("Entered and verified the text in \(app.localizedName ?? "the app").",token); return }
             self.beforeAX=fresh; self.beforeFrame=current
             self.beforeDescription=clip("\(proposal.action) · \(target?.label ?? proposal.description(in:current))",180)
@@ -724,6 +743,23 @@ func macCoreTests() {
     precondition(macAutomatic(bundle:app.identifier,role:"AXTextArea",label:"",current:"",proposal:type))
     precondition(!macAutomatic(bundle:app.identifier,role:"AXTextArea",label:"",current:"existing",proposal:type))
     precondition(!macAutomatic(bundle:"com.apple.mail",role:"AXTextArea",label:"",current:"",proposal:type))
+    do {
+        let fm=FileManager.default,root=fm.temporaryDirectory.appendingPathComponent("floki-catalog-"+UUID().uuidString)
+        try fm.createDirectory(at:root,withIntermediateDirectories:true)
+        defer { try? fm.removeItem(at:root) }
+        precondition(installedMacApps(testRoots:[root]).isEmpty)
+        let bundle=root.appendingPathComponent("New App.app"),macos=bundle.appendingPathComponent("Contents/MacOS")
+        try fm.createDirectory(at:macos,withIntermediateDirectories:true)
+        let binary=macos.appendingPathComponent("TestApp")
+        try Data("#!/bin/sh\nexit 0\n".utf8).write(to:binary)
+        try fm.setAttributes([.posixPermissions:0o700],ofItemAtPath:binary.path)
+        let info:[String:Any]=["CFBundleName":"New App","CFBundleDisplayName":"New App","CFBundleIdentifier":"com.floki.fixture","CFBundleExecutable":"TestApp","CFBundlePackageType":"APPL"]
+        try PropertyListSerialization.data(fromPropertyList:info,format:.xml,options:0).write(to:bundle.appendingPathComponent("Contents/Info.plist"))
+        try fm.createSymbolicLink(at:root.appendingPathComponent("Desktop Alias.app"),withDestinationURL:bundle)
+        let listed=installedMacApps(testRoots:[root])
+        precondition(macLaunch("open New App",apps:listed)?.app.identifier == "com.floki.fixture")
+        precondition(macLaunch("open Desktop Alias",apps:listed)?.app.identifier == "com.floki.fixture")
+    } catch { fatalError("Dynamic app catalog test failed: \(error)") }
     precondition(macStages("open TextEdit and write a note then open Chrome",apps:[app,chrome],hasTarget:false)?.count == 2)
     precondition(macStages("open Chrome then open MissingApp",apps:[app,chrome],hasTarget:false) == nil)
     precondition(macStages("type hello then open Chrome",apps:[app,chrome],hasTarget:true)?.count == 2)

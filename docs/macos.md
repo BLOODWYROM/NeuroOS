@@ -84,15 +84,15 @@ New chat forgets the selected app. No dashboard opens for native tasks.
 * Floki can launch protected apps on request but does not automate terminals,
   script editors, security/settings apps, password managers or other restricted
   targets. Secure controls and detected sensitive content are excluded.
-  There is no host shell executor, arbitrary keyboard injection, or remote
-  Mac-control endpoint. Existing sandbox terminal tools remain separate.
+  There is no host shell executor, unrestricted keyboard injection, or remote
+  Mac-control endpoint. See the visual controller below for restricted process-addressed input. Existing sandbox terminal tools remain separate.
 * App compatibility depends on accessible controls. Custom-rendered canvases,
   non-running apps installed outside the standard Applications folders, modal dialogs without
   accessible windows, complex editing and unsupported accessibility actions
   may need manual input. The native controller verifies successful launches
   and text replacement; other actions report acceptance and use the new app
   observation to assess results. It cannot guarantee semantic task completion.
-  Maximum 12 actions per automatic task. App labels and documents are
+  The visual controller below allows up to 24 actions per stage, 48 in a multi-app workflow. App labels and documents are
   untrusted. Approve only intended actions, especially in signed-in apps.
   Mac tasks are foreground user-present sessions; they do not resume after quit.
 
