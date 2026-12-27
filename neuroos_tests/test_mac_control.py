@@ -3,7 +3,7 @@ import copy
 import unittest
 from unittest.mock import patch
 
-from neuroos.mac_control import plan_mac, validate_context, validate_proposal, _GATE
+from neuroos.mac_control import plan_mac, validate_context, validate_proposal, proposal_schema, _GATE
 from neuroos_tests import test_native_voice
 
 
@@ -45,7 +45,7 @@ class PlannerTests(unittest.TestCase):
         planner.assert_called_once_with("qwen2.5:3b-instruct",port=11434,timeout=55)
         payload=planner.return_value.request.call_args.args[0]
         self.assertIn("untrusted data",payload["messages"][0]["content"])
-        self.assertEqual(payload["format"],"json")
+        self.assertEqual(payload["format"],proposal_schema(CONTEXT))
         planner.return_value.request.return_value={"message":{"content":'{"action":"press","element":1}'}}
         with self.assertRaisesRegex(RuntimeError,"No action dispatched"):
             plan_mac("unused",CONTEXT)
@@ -111,6 +111,24 @@ class VisualPlannerTests(unittest.TestCase):
         ctx["keyboard"]=False
         with self.assertRaises(ValueError):
             validate_proposal({"action":"key","key":"return"},ctx)
+
+    def test_schema_limits_current_evidence(self):
+        import jsonschema
+        context=self.context()
+        context["visual"]["ocr"]=[]
+        schema=proposal_schema(context,vision=True)
+        with self.assertRaises(jsonschema.ValidationError):
+            jsonschema.validate({"action":"click_ocr","visual_id":1},schema)
+        with self.assertRaises(jsonschema.ValidationError):
+            jsonschema.validate({"action":"press","element":1},schema)
+        jsonschema.validate({"action":"press","element":2},schema)
+        context["goal"]="Read the large word in the image"
+        schema=proposal_schema(context,vision=True)
+        jsonschema.validate({"action":"finish","text":"FLOKI"},schema)
+        with self.assertRaises(jsonschema.ValidationError):
+            jsonschema.validate({"action":"click_point","x":500,"y":500},schema)
+        with self.assertRaises(ValueError):
+            validate_proposal({"action":"click_point","x":500,"y":500},context,vision=True)
 
     def test_invalid_image_and_context(self):
         for mutation in (lambda c:c["visual"].update(image="invalid!"),
