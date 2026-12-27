@@ -5,6 +5,10 @@ import http.client
 import io
 import json
 import re
+import time
+import socket
+import threading
+from contextlib import contextmanager
 from dataclasses import dataclass
 from .backends import evaluate
 from .perception import find_target
@@ -91,20 +95,71 @@ class LocalModelPlanner:
         if not model.strip() or len(model) > 100 or not 1 <= port <= 65535:
             raise ValueError("Invalid local model configuration")
         self.model, self.vision, self.port, self.timeout = model, vision, port, timeout
+        self.cancelled = None  # Optional job-scoped cancellation predicate.
+
+    @contextmanager
+    def connection(self):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=self.timeout)
+        done = threading.Event()
+        watcher = None
+        try:
+            if self.cancelled is not None:
+                if self.cancelled():
+                    raise RuntimeError("Model request stopped")
+                conn.connect()
+                sock = conn.sock
+                def interrupt():
+                    while not done.wait(.05):
+                        try:
+                            stopped = self.cancelled()
+                        except Exception:
+                            stopped = True  # Do not continue without execution authorization.
+                        if stopped:
+                            try:
+                                sock.shutdown(socket.SHUT_RDWR)
+                            except OSError:
+                                pass
+                            return
+                watcher = threading.Thread(target=interrupt,daemon=True)
+                watcher.start()
+            yield conn
+            if self.cancelled is not None and self.cancelled():
+                raise RuntimeError("Model request stopped")
+        finally:
+            done.set()
+            conn.close()
+            if watcher is not None:
+                watcher.join(timeout=.1)
 
     def request(self, payload: dict) -> dict:
-        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=self.timeout)
-        try:
+        with self.connection() as conn:
             conn.request("POST", "/api/chat", json.dumps(payload), {"Content-Type": "application/json"})
             response = conn.getresponse()
             if response.status != 200:
                 raise RuntimeError(f"Local model server returned HTTP {response.status}")
-            data = response.read(1_048_577)
+            with response:
+                data = response.read(1_048_577)
             if len(data) > 1_048_576:
                 raise RuntimeError("Model response too large")
             return json.loads(data)
-        finally:
-            conn.close()
+
+    def request_stream(self,payload):
+        """Read real Ollama NDJSON chat frames, require an explicit done frame."""
+        with self.connection() as conn:
+            conn.request("POST","/api/chat",json.dumps(payload),{"Content-Type":"application/json"})
+            response=conn.getresponse()
+            if response.status!=200:raise RuntimeError(f"Local model server returned HTTP {response.status}")
+            total=0;frames=0;deadline=time.monotonic()+180
+            while time.monotonic()<deadline:
+                line=response.readline(1_048_577)
+                if not line:break
+                total+=len(line);frames+=1
+                if total>1_048_576 or frames>12000:raise RuntimeError("Model stream exceeds limit")
+                frame=json.loads(line)
+                if not isinstance(frame,dict) or frame.get("error"):raise RuntimeError("Model stream failed")
+                yield frame
+                if frame.get("done") is True:return
+            raise RuntimeError("Incomplete model stream")
 
     def next_action(self, ctx: PlanningContext) -> Action:
         instruction = """You are a cautious desktop agent. Decide ONE next action toward the user's goal.

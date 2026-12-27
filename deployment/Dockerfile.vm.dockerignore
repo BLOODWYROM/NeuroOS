@@ -1,0 +1,5 @@
+**
+!deployment/
+!deployment/vm-init.sh
+!neuroos/
+!neuroos/computer_worker.py

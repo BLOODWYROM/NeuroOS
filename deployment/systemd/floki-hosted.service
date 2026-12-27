@@ -1,0 +1,31 @@
+[Unit]
+Description=Floki authenticated staging workspace
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=floki
+Group=floki
+UMask=0077
+WorkingDirectory=/srv/floki
+EnvironmentFile=/etc/floki/hosted.env
+ExecStart=/opt/floki/venv/bin/neuroos hosted --root /srv/floki --origin ${FLOKI_ORIGIN} --host 127.0.0.1 --port ${FLOKI_PORT} --cert /etc/floki/tls/fullchain.pem --key /etc/floki/tls/key.pem
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=30s
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ReadWritePaths=/srv/floki
+InaccessiblePaths=-/run/docker.sock -/run/podman/podman.sock -/run/user
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LimitNOFILE=2048
+TasksMax=128
+
+[Install]
+WantedBy=multi-user.target
