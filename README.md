@@ -132,12 +132,12 @@ worker, and uses the existing memory directory. This worker enables opt-in resea
 and two concurrent jobs. Previously authorized scheduled work can run at login.
 The basic install command omits Docker and voice wake. It replaces an existing Mac tools configuration. Terminal secrets and VM settings are not imported.
 
-To bring up Floki by voice, open `http://127.0.0.1:8765` in Safari, use
-**File → Add to Dock** and name it **Floki**. In Shortcuts create **Wake Floki**
-with **Open App → Floki**. On supported Apple silicon Macs, enable **Vocal Shortcuts**
-in Accessibility, select **Wake Floki** and train the word **Floki**.
-macOS handles the microphone. The login service never listens, submits commands
-or unlocks the Mac. Refresh any page left open across a dashboard restart.
+For native voice wake, install the Mac tools and Floki Wake app using
+`bash deployment/macos/setup.sh` (or use `bash deployment/macos/update-voice.sh`
+to update an existing native installation). Grant the app microphone and speech
+recognition permissions when macOS asks. Saying “Floki” brings up its native
+window; the dashboard remains available separately. Floki cannot unlock the Mac.
+Refresh any page left open across a dashboard restart.
 
 The per-user agent is `~/Library/LaunchAgents/com.neuroos.floki.local.plist`.
 Keep this trusted checkout and its virtual environment in place outside protected

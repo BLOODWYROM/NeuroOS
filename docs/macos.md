@@ -87,7 +87,7 @@ New chat forgets the selected app. No dashboard opens for native tasks.
   There is no host shell executor, arbitrary keyboard injection, or remote
   Mac-control endpoint. Existing sandbox terminal tools remain separate.
 * App compatibility depends on accessible controls. Custom-rendered canvases,
-  apps outside the standard Applications folders, modal dialogs without
+  non-running apps installed outside the standard Applications folders, modal dialogs without
   accessible windows, complex editing and unsupported accessibility actions
   may need manual input. The native controller verifies successful launches
   and text replacement; other actions report acceptance and use the new app

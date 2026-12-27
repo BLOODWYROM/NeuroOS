@@ -41,7 +41,17 @@ func installedMacApps() -> [InstalledMacApp] {
     let fm = FileManager.default
     let roots = ["/Applications","/Applications/Utilities","/System/Applications","/System/Applications/Utilities",
                  fm.homeDirectoryForCurrentUser.appendingPathComponent("Applications").path]
-    var urls = roots.flatMap { (try? fm.contentsOfDirectory(at:URL(fileURLWithPath:$0),includingPropertiesForKeys:nil,options:[.skipsHiddenFiles])) ?? [] }
+    func children(_ url:URL) -> [URL] {
+        (try? fm.contentsOfDirectory(at:url,includingPropertiesForKeys:[.isDirectoryKey,.isSymbolicLinkKey],options:[.skipsHiddenFiles])) ?? []
+    }
+    let top = roots.flatMap { children(URL(fileURLWithPath:$0)) }
+    var urls = top
+    for folder in top.prefix(300) where folder.pathExtension.isEmpty {
+        if let info = try? folder.resourceValues(forKeys:[.isDirectoryKey,.isSymbolicLinkKey]), info.isDirectory == true,info.isSymbolicLink != true {
+            urls.append(contentsOf:children(folder).prefix(300))
+        }
+    }
+    urls.append(contentsOf:NSWorkspace.shared.runningApplications.filter {$0.activationPolicy == .regular}.compactMap {$0.bundleURL})
     if let finder = NSWorkspace.shared.urlForApplication(withBundleIdentifier:"com.apple.finder") { urls.append(finder) }
     var seen = Set<String>()
     return urls.compactMap { url in
@@ -166,7 +176,9 @@ private func macObserve(_ app:NSRunningApplication) throws -> MacObservation {
         let role = axString(ref,"AXRole"), subrole = axString(ref,"AXSubrole")
         let label = ["AXTitle","AXDescription","AXHelp","AXPlaceholderValue"].lazy.map { axString(ref,$0) }.first(where:{!$0.isEmpty}) ?? ""
         guard !role.isEmpty, !role.contains("Secure"), !subrole.contains("Secure"), !macSensitive(label) else { continue }
-        let rawValue = axString(ref,"AXValue")
+        let axValue = ax(ref,"AXValue")
+        let editableValue = axValue as? String
+        let rawValue = editableValue ?? (axValue as? NSNumber)?.stringValue ?? ""
         let value = macSensitive(rawValue) ? "" : rawValue
         let safeValue = !macSensitive(rawValue)
         let enabled = (ax(ref,"AXEnabled") as? Bool) != false
@@ -182,7 +194,7 @@ private func macObserve(_ app:NSRunningApplication) throws -> MacObservation {
                 }
             }
             var settable = DarwinBoolean(false)
-            if ["AXTextField","AXTextArea","AXComboBox"].contains(role),rawValue.unicodeScalars.count <= 4000,
+            if ["AXTextField","AXTextArea","AXComboBox"].contains(role),editableValue != nil,rawValue.unicodeScalars.count <= 4000,
                AXUIElementIsAttributeSettable(ref,"AXValue" as CFString,&settable) == .success,settable.boolValue {
                 actions.append("set_text")
             }
@@ -354,7 +366,7 @@ final class MacController {
         ticks += 1
         guard status == .success else { end("Mac rejected the action (\(status.rawValue)). It will not be retried automatically.",false); return }
         if proposal.action == "set_text" {
-            guard axString(target.ref,"AXValue") == proposal.text else { end("Text action returned successfully, but the resulting text could not be verified. Check the app.",false); return }
+            guard let actual = ax(target.ref,"AXValue") as? String,actual == proposal.text else { end("Text action returned successfully, but the resulting text could not be verified. Check the app.",false); return }
         }
         history.append(clip("\(proposal.action) · \(target.label.isEmpty ? target.role : target.label) · \(proposal.action == "set_text" ? "value verified" : "accepted by macOS; inspect resulting state")",350))
         _ = app.activate(options:[])
@@ -372,6 +384,7 @@ func macCoreTests() {
     precondition(macLaunch("open TextEdit and write a note",apps:[app,chrome])?.task == "write a note")
     precondition(macLaunch("Open Chrome.",apps:[app,chrome])?.app.identifier == chrome.identifier)
     precondition(macLaunch("open Chrome page",apps:[app,chrome]) == nil)
+    precondition(macLaunch("open Chromeand write",apps:[app,chrome]) == nil)
     precondition(macLaunch("open /bin/bash",apps:[app,chrome]) == nil)
     let ambiguous = InstalledMacApp(name:"TextEdit",url:URL(fileURLWithPath:"/Other/TextEdit.app"),identifier:"another",aliases:[])
     precondition(macLaunch("open TextEdit",apps:[app,ambiguous]) == nil)
