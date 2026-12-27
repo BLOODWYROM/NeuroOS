@@ -110,3 +110,33 @@ class LatencyTests(unittest.TestCase):
             conn.request.side_effect = TimeoutError
             self.assertFalse(macos_login.preload(macos_login.DEFAULT_MODEL))
             self.assertEqual(conn.close.call_count, 2)
+
+    def test_followup_keeps_streaming_only_after_direct_chat(self):
+        for direct in (True, False):
+            parent = self.store.create("First turn", direct_chat=direct)
+            self.store.claim()
+            self.store.update(parent["id"], "running", "answered", "Done", output="context")
+            child = self.store.create("Explain recursion", "auto", parent_id=parent["id"], output_check="auto")
+            self.assertEqual(child["direct_chat"], direct)
+            self.assertEqual(self.store.conversation(child["id"], for_model=True)[0]["output"], "context")
+            self.store.cancel(child["id"])
+
+    def test_latency_breakdown_separates_partial_and_complete_answers(self):
+        for index in range(2):
+            job = self.store.create("private objective", direct_chat=True)
+            self.store.claim()
+            self.store.event(job["id"], "answer_delta", {"delta":"private text"})
+            self.store.update(job["id"], "running", "failed" if index else "answered", "End")
+            with self.store.connect() as db:
+                db.execute("""UPDATE jobs SET created='2026-12-27T00:00:00+00:00',
+                           updated='2026-12-27T00:00:03+00:00' WHERE id=?""", (job["id"],))
+                db.execute("""UPDATE work_events SET at='2026-12-27T00:00:00.025+00:00'
+                           WHERE job_id=? AND kind='running'""", (job["id"],))
+                db.execute("""UPDATE work_events SET at=? WHERE job_id=? AND kind='answer_delta'""",
+                           (f"2026-12-27T00:00:0{index+1}+00:00", job["id"]))
+        metrics = self.store.metrics()["latency_ms"]
+        self.assertEqual(metrics["queue_to_claim"]["median"], 25)
+        self.assertEqual(metrics["chat_to_first_delta"], {"count":2, "median":1500, "p95":2000})
+        self.assertEqual(metrics["chat_to_answer"]["count"], 1)
+        self.assertIsNone(metrics["tools_to_delivery"]["median"])
+        self.assertNotIn("private", json.dumps(metrics))

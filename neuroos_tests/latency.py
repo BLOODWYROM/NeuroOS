@@ -1,13 +1,15 @@
 """End-to-end latency probe for an installed local Ollama model and Chromium."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import os
+import re
 import statistics
 import subprocess
 import sys
 import tempfile
 import threading
 import time
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 from neuroos.server import make_server
 from neuroos.operations import worker_status
 from neuroos.work_store import WorkStore
@@ -15,32 +17,65 @@ from neuroos.work_store import WorkStore
 
 def measure(page, store, prompt):
     page.locator("#objective").fill(prompt)
-    page.evaluate("""() => {
+    duration = page.evaluate("""() => new Promise((resolve, reject) => {
       const detail = document.querySelector('#job-detail');
       const form = document.querySelector('#work-form');
-      window.firstText = null;
+      const prompt = document.querySelector('#objective').value;
+      const timer = setTimeout(() => reject(new Error('No answer within 90s')), 90000);
       const obs = new MutationObserver(() => {
-        const text = detail.querySelector('.response')?.textContent;
-        if (detail.querySelector('h2')?.textContent === window.promptUnderTest && text?.trim()) {
+        if(detail.querySelector('h2')?.textContent !== prompt)return;
+        const status = detail.querySelector('.job-status')?.textContent;
+        if(['Failed','Blocked','Cancelled'].includes(status)){
           obs.disconnect();
-          requestAnimationFrame(() => window.firstText = performance.now() - window.sentAt);
+          clearTimeout(timer);
+          reject(new Error('Job ended with status ' + status));
+          return;
+        }
+        if(detail.querySelector('.response')?.textContent?.trim()){
+          obs.disconnect();
+          requestAnimationFrame(() => {
+            clearTimeout(timer);
+            resolve(performance.now() - sentAt);
+          });
         }
       });
-      window.promptUnderTest = document.querySelector('#objective').value;
       obs.observe(detail, {subtree:true, childList:true, characterData:true});
-      window.sentAt = performance.now();
+      const sentAt = performance.now();
       form.requestSubmit();
-    }""")
-    page.wait_for_function("window.firstText !== null", timeout=90000)
-    duration = round(page.evaluate("window.firstText"), 1)
-    page.wait_for_function("""() => ['Answered', 'Tool outputs verified'].includes(
-        document.querySelector('#job-detail .job-status')?.textContent)""", timeout=90000)
+    })""")
+    expect(page.locator("#job-detail .job-status")).to_have_text(
+        re.compile(r"^(Answered|Tool outputs verified)$"), timeout=90000)
     job = store.get(store.list()[0]["id"])
     if job["goal"] != prompt or not job["output"] or job["status"] not in ("answered", "delivered"):
         raise AssertionError("No successful answer for the measured objective")
     if page.locator("#job-detail .response").text_content() != job["output"]:
         raise AssertionError("Visible answer diverged from the durable result")
-    return duration
+    return round(duration, 1)
+
+
+def check_burst(store):
+    """Four independent producers on an isolated queue with two worker slots."""
+    def submit(number):
+        started = time.monotonic()
+        j = store.create(f"Calculate {number} * 17", "auto", output_check="auto")
+        while time.monotonic() - started < 15:
+            job = store.get(j["id"])
+            if job["status"] in ("queued", "running"):
+                time.sleep(.01)
+                continue
+            expected = str(number * 17)
+            receipts = [e for e in job["events"] if e["kind"] == "receipt"]
+            if (job["status"] != "delivered" or job["rounds"] != 0 or len(receipts) != 1
+                    or receipts[0]["result"]["value"] != expected
+                    or not job["output"].endswith(" = " + expected)):
+                raise AssertionError("Wrong, duplicated or incomplete calculation")
+            return (time.monotonic() - started) * 1000
+        raise AssertionError("Worker stopped draining the queue")
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        durations = sorted(pool.map(submit, range(1, 41)))
+    print(f"40 verified calculations, 4 producers (ms): median={statistics.median(durations):.1f}, "
+          f"p95={durations[37]:.1f}", flush=True)
 
 
 def run(model, port, samples):
@@ -49,7 +84,7 @@ def run(model, port, samples):
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         worker = subprocess.Popen([sys.executable, "-m", "neuroos", "worker", "--model", model,
-                                   "--port", str(port), "--work-dir", root])
+                                   "--port", str(port), "--work-dir", root, "--concurrency", "2"])
         try:
             store = WorkStore(root)
             with sync_playwright() as playwright:
@@ -75,9 +110,11 @@ def run(model, port, samples):
                 if job["status"] != "delivered" or job["rounds"] or "224" not in job["output"]:
                     raise AssertionError("Arithmetic did not use verified local execution")
                 print(f"Submit to verified calculation frame (ms): {times}", flush=True)
+                print("Server timings (ms)", store.metrics()["latency_ms"], flush=True)
                 browser.close()
                 if errors:
                     raise AssertionError(errors)
+                check_burst(store)
         finally:
             worker.terminate()
             worker.wait(timeout=15)

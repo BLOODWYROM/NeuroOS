@@ -157,12 +157,13 @@ class WorkStore:
             raise ValueError("Use tool mode to generate an output file")
         calculation = None
         if (output_check == "auto" and effort in ("auto", "instant") and direct_chat is False
-                and not required and not any((computer_mode, parent_id, attachments, agent_id, skill_id,
+                and not required and not any((computer_mode, attachments, agent_id, skill_id,
                     memory_enabled, repo_path, new_project, network_allowed, connected_provider,
                     connector_allowed, mcp_allowed, requested_model, continue_source, reuse_files))):
-            calculation = simple_calculation(goal)
+            if parent_id is None:
+                calculation = simple_calculation(goal)
             if not calculation and short_chat(goal):
-                direct_chat = True
+                direct_chat = parent_id is None or self.get(parent_id, events=False)["direct_chat"]
         if type(continue_source) is not bool or (continue_source and (new_project or repo_path is not None or direct_chat)):
             raise ValueError("Choose one source workspace and use tool mode")
         if continue_source or reuse_files is not None:
@@ -666,6 +667,7 @@ class WorkStore:
 
     def metrics(self):
         from decimal import Decimal,InvalidOperation
+        from .operations import latency_metrics
         with self.connect() as db:
             statuses={r["status"]:r["n"] for r in db.execute("SELECT status,count(*) AS n FROM jobs GROUP BY status")}
             usage={"input_tokens":0,"output_tokens":0,"reported_rounds":0};cost=Decimal(0);estimated=False
@@ -679,5 +681,5 @@ class WorkStore:
             from .quota import ModelBudget
             day=ModelBudget.day()
             daily=db.execute("SELECT day,local_calls,remote_calls,reserved_usd FROM model_budget WHERE day=?",(day,)).fetchone()
-            return {"statuses":statuses,"usage":usage,"estimated_usd":str(cost) if estimated else None,
+            return {"statuses":statuses,"latency_ms":latency_metrics(db),"usage":usage,"estimated_usd":str(cost) if estimated else None,
                     "today":dict(daily) if daily else {"day":day,"local_calls":0,"remote_calls":0,"reserved_usd":"0"}}

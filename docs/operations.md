@@ -81,3 +81,15 @@ admission attempts, 100 accepted jobs (50 per tenant), eight concurrent
 claim consumers, distinct claim receipts and full database integrity checks.
 It intentionally cancels synthetic jobs; this is a queue contention test, not
 a sustained production LLM/browser load benchmark.
+
+
+## Response times
+
+The authenticated workspace metrics response at `/api/work/metrics` includes
+`latency_ms` for the most recent 100 jobs. Each series reports a sample count,
+median and nearest-rank 95th percentile. Empty series use null values.
+The server measures from job creation to first claim, first persisted chat delta,
+successful chat completion or verified tool delivery. A partial stream can count
+toward first text even if the job later fails. Delivery time includes any wait
+for approvals or resumption. The timings omit network and browser rendering time.
+The separate Chromium test measures submission to the first answer frame.

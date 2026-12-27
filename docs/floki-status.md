@@ -26,7 +26,8 @@ internal systems or benchmark results.
 Automatic and Instant modes with format detection can stream short general questions
 or send standalone arithmetic to the existing bounded calculator. The calculator
 records a receipt and verification without inference. Invalid expressions block.
-This routing is a conservative English heuristic. Additional tools, context or file
+Short follow-up questions can stream when continuing a direct chat.
+This routing is a conservative English heuristic. Additional tools, files or output
 requirements retain the planner. Direct chat always excludes tool use.
 
 The worker receives a one-byte wakeup after queue commits and retains a periodic
@@ -42,13 +43,13 @@ The Chromium probe in `neuroos_tests/latency.py` measures submission to the
 first animation frame with nonempty answer text, then checks the final saved
 text against the DOM. It reports the first request and subsequent samples
 separately. Each test uses an isolated workspace, a real worker and a real
-local model. CI also checks three verified arithmetic results. These short
+local model. CI also checks three browser calculations and 40 concurrent submissions from four producers. These short
 samples do not bound cold start, long prompts, multiple users, inference time,
 tool execution or complete answer latency.
 
 ## Verification
 
-The local suite discovers 195 tests. Twelve integration cases require a
+The local suite discovers 197 tests. Twelve integration cases require a
 different runtime on this editing host, including a Unix socket and real
 graphical desktops. Check the **push** workflow for the
 commit being evaluated. The pull-request workflow omits live inference.
