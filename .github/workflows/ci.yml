@@ -240,6 +240,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Build and verify the local wake app without using a microphone
+        run: bash deployment/macos/build-wake.sh
       - name: Run Mac startup, streaming, recovery, publishing and artifact tests
         run: |
           python -m venv .venv
