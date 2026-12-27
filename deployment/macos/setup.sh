@@ -89,7 +89,6 @@ trap - EXIT
 echo "5/5   Starting Floki at login with browser, terminal and local voice wake"
 python -m neuroos.macos_login install --model "$model" --mac-tools "$sandbox" "$browser" "$socket" "$policy"
 python -m neuroos.macos_login status
-open -a Safari http://127.0.0.1:8765/
 open "$PWD/memory/Floki Wake.app"
 echo "Dashboard and Docker tools online. Check the Floki menu bar item for voice status."
-echo "Allow microphone and speech recognition. Allow Safari automation when prompted to reuse the tab."
+echo "Allow microphone and speech recognition. Say Floki to open the native window."

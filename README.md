@@ -84,14 +84,31 @@ Linux engine. Existing workers running outside the login service must
 be stopped separately. The Mac installer enables public browsing with
 per-job consent and approved commands inside offline containers only.
 
-Allow microphone and speech recognition for **Floki Wake**. It listens
-while enabled, requires on-device English (US) recognition and never
-saves audio or sends a prompt. A recognized “Floki” brings the matching
-Safari tab forward or opens it. Allow Safari automation to reuse the tab.
-If denied, it opens the dashboard in the default browser instead. Use
-the **Floki** menu-bar item to see the recognition state, pause persistently,
-or quit until next login. Recognition can miss a word or trigger by mistake.
-For unsupported speech configurations use the Vocal Shortcuts option below.
+Allow microphone and speech recognition for **Floki Wake**. It requires
+on-device English (US) recognition and does not save audio. Say “Floki”
+to reveal the native window, then speak the instruction, or say both in
+one phrase. The app transcribes your instruction, waits for a short pause,
+and submits the text to the actual loopback work service. Results, exact
+approval controls, citations, image previews and artifact downloads remain
+in the native window. The optional menu command opens the web workspace
+only when explicitly selected. The default Auto mode uses the existing
+agent router, chooses public research for explicit web requests and opens
+a job-local source workspace for programming requests. You can select Web
+research or Code & terminal explicitly. Tool checkpoints still require
+review. The app cannot access arbitrary signed-in sites or host files.
+While a reply is playing, the microphone listener is stopped. The app
+accepts the next wake after the current job and retains conversation context.
+Hide the window to keep the background assistant available. The Floki
+menu-bar item can pause recognition persistently or quit until next login.
+Recognition can miss a word or trigger accidentally.
+
+For an already installed managed Docker setup, update the checkout, finish
+active jobs and run:
+
+```bash
+bash deployment/macos/update-voice.sh
+```
+
 The login uninstall command below stops future launches. Quit the menu app
 separately and close Docker Desktop when you no longer need them.
 

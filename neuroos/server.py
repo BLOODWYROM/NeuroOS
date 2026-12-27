@@ -259,6 +259,10 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_p
                         finally:
                             stream_slots.release()
                         return
+                    native = re.fullmatch(r"/api/work/jobs/([0-9a-f]{32})/native", path)
+                    if native and not identity:
+                        from .native_voice import voice_state
+                        return self.json_response(voice_state(work, native[1]))
                     if path == "/api/work/jobs":
                         from .operations import worker_status
                         worker=worker_status(work.root)
@@ -407,6 +411,10 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_p
                         return self.json_response({"ok":True})
                     if path=="/api/work/notifications/read" and set(data)=={"seq","through"}:
                         return self.json_response(work.read_notifications(data["seq"],through=data["through"]))
+                    if path == "/api/work/voice" and not identity and set(data) == {"goal","mode","parent_id"}:
+                        from .native_voice import create_voice_job
+                        job = create_voice_job(work, **data)
+                        return self.json_response({"id":job["id"]}, 201)
                     if path == "/api/work/jobs":
                         connection_id = data.pop("connection_id", None)
                         include_repo = data.pop("include_repository", False)

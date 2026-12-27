@@ -17,17 +17,18 @@ cat >"$bundle/Contents/Info.plist" <<'PLIST'
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSUIElement</key><true/>
 <key>NSMicrophoneUsageDescription</key><string>Listen for Floki on this Mac while the menu bar listener is enabled.</string>
-<key>NSSpeechRecognitionUsageDescription</key><string>Recognize Floki on this Mac to show the workspace. No voice commands are submitted.</string>
-<key>NSAppleEventsUsageDescription</key><string>Find and bring your Floki tab to the front in Safari.</string>
+<key>NSSpeechRecognitionUsageDescription</key><string>Recognize Floki and spoken instructions locally. Only the task text is sent to the local Floki service.</string>
 </dict></plist>
 PLIST
-xcrun swiftc -swift-version 5 deployment/macos/FlokiWake.swift -o "$bundle/Contents/MacOS/FlokiWake"
+cp deployment/macos/FlokiWake.swift "$stage/main.swift"
+xcrun swiftc -swift-version 5 deployment/macos/VoiceCore.swift "$stage/main.swift" -o "$bundle/Contents/MacOS/FlokiWake"
 plutil -lint "$bundle/Contents/Info.plist"
 codesign --force --sign - "$bundle"
 codesign --verify --strict "$bundle"
 "$bundle/Contents/MacOS/FlokiWake" --self-test
 if [[ -e "$dest" || -L "$dest" ]]; then
   [[ ! -L "$dest" && "$(plutil -extract CFBundleIdentifier raw "$dest/Contents/Info.plist")" == com.neuroos.floki.wake ]] || exit 1
+  "$bundle/Contents/MacOS/FlokiWake" --quit-existing "$dest"
   mv "$dest" "$stage/old.app"
 fi
 mv "$bundle" "$dest" || { [[ ! -e "$stage/old.app" ]] || mv "$stage/old.app" "$dest"; exit 1; }

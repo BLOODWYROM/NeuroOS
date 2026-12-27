@@ -1,178 +1,529 @@
 import AppKit
 import AVFoundation
 import Speech
-
-// A local wake event can only reveal the fixed dashboard. Never send a prompt.
-func heardFloki(_ text: String) -> Bool {
-    text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).last == "floki"
-}
-
-let focusScript = """
-tell application "Safari"
-    activate
-    repeat with w in windows
-        repeat with t in tabs of w
-            if URL of t is "http://127.0.0.1:8765/" then
-                set current tab of w to t
-                set miniaturized of w to false
-                set index of w to 1
-                return
-            end if
-        end repeat
-    end repeat
-    make new document with properties {URL:"http://127.0.0.1:8765/"}
-end tell
-"""
+import CryptoKit
 
 if CommandLine.arguments.contains("--self-test") {
-    precondition(heardFloki("Floki!") && heardFloki("Hello, FLOKI"))
-    precondition(!heardFloki("flocking") && !heardFloki("Floki send mail"))
-    precondition(!heardFloki("superfloki") && !heardFloki(""))
-    var error: NSDictionary?
-    let script = NSAppleScript(source: focusScript)!
-    precondition(script.compileAndReturnError(&error), String(describing: error))
-    print("Wake matching and Safari script compilation passed")
+    coreTests()
+    exit(0)
+}
+if CommandLine.arguments.contains("--api-check") { nativeAPITest() }
+if CommandLine.arguments.contains("--quit-existing") {
+    let expected = CommandLine.arguments.last!
+    for app in NSRunningApplication.runningApplications(withBundleIdentifier: "com.neuroos.floki.wake")
+        where app.bundleURL?.standardizedFileURL.path == expected && app.processIdentifier != ProcessInfo.processInfo.processIdentifier {
+        if !app.terminate() { exit(1) }
+        let limit = Date().addingTimeInterval(5)
+        while !app.isTerminated && Date() < limit { Thread.sleep(forTimeInterval: 0.1) }
+        if !app.isTerminated { exit(1) }
+    }
     exit(0)
 }
 
-final class Wake: NSObject, NSApplicationDelegate {
+private let panel = NSColor(srgbRed: 0.065, green: 0.095, blue: 0.133, alpha: 1)
+private let field = NSColor(srgbRed: 0.10, green: 0.16, blue: 0.20, alpha: 1)
+private let mint = NSColor(srgbRed: 0.36, green: 0.92, blue: 0.79, alpha: 1)
+
+final class Orb: NSView {
+    var active = false { didSet { needsDisplay = true } }
+    override var intrinsicContentSize: NSSize { NSSize(width: 108, height: 108) }
+    override func draw(_ dirtyRect: NSRect) {
+        let center = NSPoint(x: bounds.midX, y: bounds.midY)
+        for r in [50.0, 44.0, 37.0] {
+            let circle = NSBezierPath(ovalIn: NSRect(x:center.x-r, y:center.y-r, width:2*r,height:2*r))
+            mint.withAlphaComponent(active ? 0.16 : 0.05).setFill()
+            circle.fill()
+            mint.withAlphaComponent(active ? 0.75 : 0.28).setStroke()
+            circle.lineWidth = 1.4
+            circle.stroke()
+        }
+        let wave = NSBezierPath()
+        wave.move(to: NSPoint(x:center.x-25,y:center.y-4))
+        for x in 0...50 {
+            wave.line(to:NSPoint(x:center.x-25+CGFloat(x),
+                  y:center.y+CGFloat(sin(Double(x)*0.26)) * (active ? 12 : 5)))
+        }
+        mint.setStroke(); wave.lineWidth = 2.0; wave.stroke()
+    }
+}
+
+final class Wake: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpeechSynthesizerDelegate {
     private let engine = AVAudioEngine()
+    private let synthesizer = AVSpeechSynthesizer()
     private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
-    private var task: SFSpeechRecognitionTask?
+    private var recognition: SFSpeechRecognitionTask?
     private var generation = 0
     private var tapped = false
     private var enabled = false
+    private var permissionGranted = false
+    private var capturing = false
+    private var wakeInSession = false
+    private var silence: DispatchWorkItem?
+    private var idle: DispatchWorkItem?
+    private var lastWords = ""
     private var item: NSStatusItem!
-    private let status = NSMenuItem()
-    private let toggle = NSMenuItem(title: "Enable listening", action: #selector(change), keyEquivalent: "")
+    private let menuStatus = NSMenuItem()
+    private let toggle = NSMenuItem(title:"Enable listening",action:#selector(change),keyEquivalent:"")
+    private let api = LocalAPI()
+    private var job: String?
+    private var previous: String?
+    private var busy = false
+    private var submitting = false
+    private var polling = false
+    private var uncertain = false
+    private var snapshot: JSON = [:]
+    private var approval: String?
+    private var lastDisplay = ""
+    private var window: NSWindow!
+    private let orb = Orb()
+    private let state = NSTextField(labelWithString: "Ready")
+    private let activity = NSTextField(wrappingLabelWithString: "")
+    private let prompt = NSTextView()
+    private let answer = NSTextView()
+    private let mode = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let speak = NSButton(checkboxWithTitle:"Speak replies",target:nil,action:nil)
+    private let finish = NSButton(title:"Finish",target:nil,action:nil)
+    private let run = NSButton(title:"Run",target:nil,action:nil)
+    private let previewButton = NSButton(title:"Preview image",target:nil,action:nil)
+    private let stopButton = NSButton(title:"Stop",target:nil,action:nil)
+    private let approveButton = NSButton(title:"Approve exact action…",target:nil,action:nil)
+    private let denyButton = NSButton(title:"Decline",target:nil,action:nil)
+    private let saveButton = NSButton(title:"Save file…",target:nil,action:nil)
+    private let newButton = NSButton(title:"New chat",target:nil,action:nil)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        synthesizer.delegate = self
+        buildWindow()
+        item = NSStatusBar.system.statusItem(withLength:NSStatusItem.variableLength)
         let menu = NSMenu()
-        menu.addItem(status)
-        menu.addItem(.separator())
-        let open = NSMenuItem(title: "Show Floki", action: #selector(show), keyEquivalent: "")
-        open.target = self
-        toggle.target = self
-        menu.addItem(open)
-        menu.addItem(toggle)
-        menu.addItem(withTitle: "Quit Floki Wake", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.addItem(menuStatus); menu.addItem(.separator())
+        let open = NSMenuItem(title:"Show Floki",action:#selector(show),keyEquivalent:"")
+        open.target = self; toggle.target = self
+        menu.addItem(open); menu.addItem(toggle)
+        let dashboard = NSMenuItem(title:"Open web workspace",action:#selector(openDashboard),keyEquivalent:"")
+        dashboard.target = self; menu.addItem(dashboard)
+        menu.addItem(withTitle:"Quit Floki",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
         item.menu = menu
-        setStatus("Listening paused")
-        if !UserDefaults.standard.bool(forKey: "paused") { change() }
+        if let saved = UserDefaults.standard.string(forKey:"voiceJob"), validJob(saved) {
+            job = saved; busy = true; poll()
+        }
+        updateControls()
+        setStatus("Say “Floki” or type a task")
+        if !UserDefaults.standard.bool(forKey:"paused") { change() }
     }
 
-    private func setStatus(_ message: String, live: Bool = false) {
-        status.title = message
-        item.button?.title = live ? "Floki •" : "Floki"
-        item.button?.toolTip = message
+    private func buildWindow() {
+        window = NSWindow(contentRect:NSRect(x:0,y:0,width:500,height:625),
+                          styleMask:[.titled,.closable,.miniaturizable,.resizable],
+                          backing:.buffered,defer:false)
+        window.title = "Floki · NeuroOS"
+        window.appearance = NSAppearance(named:.darkAqua)
+        window.backgroundColor = panel
+        window.isReleasedWhenClosed = false
+        window.minSize = NSSize(width:440,height:560)
+        window.delegate = self
+        window.center()
+        let root = NSStackView()
+        root.orientation = .vertical; root.alignment = .centerX; root.spacing = 10
+        root.edgeInsets = NSEdgeInsets(top:12,left:18,bottom:14,right:18)
+        let title = NSTextField(labelWithString:"FLOKI")
+        title.font = .monospacedSystemFont(ofSize:16,weight:.semibold); title.textColor = mint
+        root.addArrangedSubview(title)
+        root.addArrangedSubview(orb)
+        state.textColor = .secondaryLabelColor; state.alignment = .center
+        root.addArrangedSubview(state)
+        let promptScroll = editor(prompt, editable:true)
+        promptScroll.heightAnchor.constraint(equalToConstant:78).isActive = true
+        root.addArrangedSubview(promptScroll)
+        mode.addItems(withTitles:["Auto","Web research","Code & terminal"])
+        mode.toolTip = "Auto uses local tools and recognizes explicit web or coding requests."
+        configure(finish,#selector(finishCapture)); configure(run,#selector(runTyped))
+        configure(stopButton,#selector(stopAction)); configure(newButton,#selector(newChat))
+        configure(approveButton,#selector(reviewApproval)); configure(denyButton,#selector(decline))
+        configure(saveButton,#selector(saveFile)); configure(previewButton,#selector(previewImage))
+        root.addArrangedSubview(row([finish,run,stopButton,newButton]))
+        root.addArrangedSubview(row([mode,saveButton,previewButton]))
+        let approvalRow = row([approveButton,denyButton])
+        root.addArrangedSubview(approvalRow)
+        activity.font = .systemFont(ofSize:11); activity.textColor = .secondaryLabelColor
+        root.addArrangedSubview(activity)
+        let resultScroll = editor(answer,editable:false)
+        resultScroll.heightAnchor.constraint(greaterThanOrEqualToConstant:150).isActive = true
+        resultScroll.setContentHuggingPriority(.defaultLow,for:.vertical)
+        root.addArrangedSubview(resultScroll)
+        speak.state = UserDefaults.standard.object(forKey:"speakReplies") == nil ||
+            UserDefaults.standard.bool(forKey:"speakReplies") ? .on : .off
+        speak.target = self; speak.action = #selector(speechPreference)
+        root.addArrangedSubview(speak)
+        answer.string = "Say “Floki” followed by a task, or speak after the window opens. Pause when you finish. Review sensitive tool actions here."
+        let holder = NSView()
+        holder.addSubview(root); root.translatesAutoresizingMaskIntoConstraints = false
+        window.contentView = holder
+        NSLayoutConstraint.activate([
+            root.topAnchor.constraint(equalTo:holder.topAnchor),
+            root.bottomAnchor.constraint(equalTo:holder.bottomAnchor),
+            root.leadingAnchor.constraint(equalTo:holder.leadingAnchor),
+            root.trailingAnchor.constraint(equalTo:holder.trailingAnchor),
+            promptScroll.widthAnchor.constraint(equalTo:root.widthAnchor,constant:-36),
+            resultScroll.widthAnchor.constraint(equalTo:root.widthAnchor,constant:-36),
+            activity.widthAnchor.constraint(equalTo:root.widthAnchor,constant:-36),
+        ])
+    }
+
+    private func editor(_ view: NSTextView, editable: Bool) -> NSScrollView {
+        view.isEditable = editable; view.isRichText = false
+        view.isAutomaticTextCompletionEnabled = false
+        view.backgroundColor = field; view.textColor = .labelColor
+        view.insertionPointColor = mint; view.font = .systemFont(ofSize:13)
+        view.textContainerInset = NSSize(width:10,height:8)
+        view.isVerticallyResizable = true; view.isHorizontallyResizable = false
+        view.autoresizingMask = [.width]; view.textContainer?.widthTracksTextView = true
+        let scroll = NSScrollView()
+        scroll.documentView = view; scroll.hasVerticalScroller = true
+        scroll.borderType = .lineBorder; scroll.drawsBackground = true; scroll.backgroundColor = field
+        return scroll
+    }
+    private func configure(_ button:NSButton,_ action:Selector) { button.target = self; button.action = action }
+    private func row(_ views:[NSView]) -> NSStackView {
+        let stack = NSStackView(views:views); stack.orientation = .horizontal; stack.spacing = 8
+        return stack
+    }
+    private func setStatus(_ message:String, live:Bool = false) {
+        state.stringValue = message; menuStatus.title = message
+        item?.button?.title = live ? "Floki •" : "Floki"
+        item?.button?.toolTip = message
         toggle.title = enabled ? "Pause listening" : "Enable listening"
+        orb.active = live || busy
+    }
+    private func updateControls() {
+        prompt.isEditable = !busy && !submitting
+        mode.isEnabled = !busy && !submitting
+        finish.isEnabled = capturing && !busy
+        run.isEnabled = !busy && !submitting && !uncertain
+        stopButton.isEnabled = capturing || busy || synthesizer.isSpeaking
+        newButton.isEnabled = !busy && !submitting
+        approveButton.isEnabled = approval != nil && !submitting
+        denyButton.isEnabled = approval != nil && !submitting
+        saveButton.isEnabled = (snapshot["artifacts"] as? [JSON])?.isEmpty == false
+        previewButton.isEnabled = snapshot["image"] is JSON
     }
 
+    @objc private func openDashboard() { NSWorkspace.shared.open(URL(string:"http://127.0.0.1:8765/")!) }
     @objc private func show() {
-        var error: NSDictionary?
-        NSAppleScript(source: focusScript)?.executeAndReturnError(&error)
-        if error != nil {
-            NSWorkspace.shared.open(URL(string: "http://127.0.0.1:8765/")!)
-        }
+        NSApp.activate(ignoringOtherApps:true); window.deminiaturize(nil); window.makeKeyAndOrderFront(nil)
+        if !busy && enabled && permissionGranted && !capturing && !submitting { beginCapture() }
+    }
+    func windowShouldClose(_ sender:NSWindow) -> Bool { sender.orderOut(nil); return false }
+    @objc private func speechPreference() {
+        UserDefaults.standard.set(speak.state == .on,forKey:"speakReplies")
+        if speak.state == .off && synthesizer.isSpeaking { synthesizer.stopSpeaking(at:.immediate) }
     }
 
-    private func stop() {
+    private func stopAudio() {
         generation += 1
-        if tapped {
-            engine.stop()
-            engine.inputNode.removeTap(onBus: 0)
-            tapped = false
-        }
-        task?.cancel()
-        task = nil
+        silence?.cancel(); idle?.cancel()
+        if tapped { engine.stop(); engine.inputNode.removeTap(onBus:0); tapped = false }
+        recognition?.cancel(); recognition = nil
     }
-
     @objc private func change() {
-        stop()
+        stopAudio(); capturing = false
         enabled.toggle()
-        UserDefaults.standard.set(!enabled, forKey: "paused")
-        guard enabled else { setStatus("Listening paused"); return }
-        setStatus("Waiting for permission")
+        UserDefaults.standard.set(!enabled,forKey:"paused")
+        updateControls()
+        guard enabled else { setStatus("Voice paused"); return }
+        setStatus("Waiting for speech permission")
         let token = generation
         SFSpeechRecognizer.requestAuthorization { permission in
             DispatchQueue.main.async {
                 guard self.generation == token else { return }
                 guard permission == .authorized else {
-                    self.enabled = false
-                    self.setStatus("Allow Speech Recognition in Privacy & Security")
-                    return
+                    self.enabled = false; self.setStatus("Allow Speech Recognition in Privacy & Security"); return
                 }
-                AVCaptureDevice.requestAccess(for: .audio) { allowed in
+                AVCaptureDevice.requestAccess(for:.audio) { allowed in
                     DispatchQueue.main.async {
                         guard self.generation == token else { return }
                         guard allowed else {
-                            self.enabled = false
-                            self.setStatus("Allow Microphone in Privacy & Security")
-                            return
+                            self.enabled = false; self.setStatus("Allow Microphone in Privacy & Security"); return
                         }
-                        self.listen()
+                        self.permissionGranted = true
+                        self.resumeWake()
                     }
                 }
             }
         }
     }
-
-    private func retry(_ message: String, after delay: Double) {
-        stop()
-        setStatus(message)
-        let token = generation
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-            guard let self = self, self.generation == token, self.enabled else { return }
-            self.listen()
-        }
+    private func resumeWake() {
+        stopAudio(); capturing = false; wakeInSession = false
+        updateControls()
+        guard enabled, permissionGranted, !submitting, !synthesizer.isSpeaking else { return }
+        setStatus(busy ? "Working · say “Floki” to show" : "Say “Floki”",live:true)
+        listen()
     }
-
+    private func beginCapture() {
+        stopAudio(); capturing = true; wakeInSession = false; lastWords = ""
+        prompt.string = ""
+        setStatus("Listening on-device…",live:true); updateControls()
+        listen()
+        armIdle()
+    }
+    private func armIdle() {
+        idle?.cancel()
+        let token = generation
+        let timer = DispatchWorkItem { [weak self] in
+            guard let self = self, self.generation == token, self.capturing else { return }
+            self.resumeWake()
+        }
+        idle = timer; DispatchQueue.main.asyncAfter(deadline:.now()+15,execute:timer)
+    }
     private func listen() {
+        guard enabled, permissionGranted, !submitting else { return }
         guard let speech = recognizer, speech.supportsOnDeviceRecognition, speech.isAvailable else {
-            retry("On-device English speech unavailable", after: 30)
-            return
+            setStatus("On-device English speech unavailable")
+            capturing = false; updateControls()
+            retry(after:25); return
         }
         let input = engine.inputNode
-        let format = input.outputFormat(forBus: 0)
+        let format = input.outputFormat(forBus:0)
         guard format.sampleRate > 0, format.channelCount > 0 else {
-            retry("Waiting for microphone", after: 5)
-            return
+            setStatus("Microphone unavailable"); retry(after:5); return
         }
         let request = SFSpeechAudioBufferRecognitionRequest()
-        request.requiresOnDeviceRecognition = true
-        request.shouldReportPartialResults = true
+        request.requiresOnDeviceRecognition = true; request.shouldReportPartialResults = true
         request.contextualStrings = ["Floki"]
         let token = generation
-        input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
-            request.append(buffer)
-        }
+        input.installTap(onBus:0,bufferSize:1024,format:format) { buffer,_ in request.append(buffer) }
         tapped = true
-        do { try engine.start() } catch {
-            retry("Microphone unavailable", after: 5)
-            return
-        }
-        task = speech.recognitionTask(with: request) { result, error in
-            let matched = result.map { heardFloki($0.bestTranscription.formattedString) } ?? false
-            let finished = result?.isFinal == true
+        do { try engine.start() } catch { stopAudio(); retry(after:5); return }
+        recognition = speech.recognitionTask(with:request) { result,error in
+            let words = result?.bestTranscription.formattedString
+            let final = result?.isFinal == true
             DispatchQueue.main.async {
                 guard self.generation == token else { return }
-                if matched {
-                    self.retry("Opening Floki", after: 2)
-                    self.show()
-                } else if finished || error != nil {
-                    self.retry("Restarting local recognition", after: error == nil ? 0.2 : 3)
+                if let words = words { self.recognized(words,final:final) }
+                if self.generation == token && (final || error != nil) {
+                    if error != nil && self.capturing {
+                        self.stopAudio(); self.capturing = false
+                        self.setStatus("Speech interrupted · review text and press Run")
+                        self.updateControls()
+                    } else if self.capturing && !self.prompt.string.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty {
+                        self.finishCapture()
+                    } else if self.capturing {
+                        self.beginCapture()
+                    } else { self.retry(after:error == nil ? 0.1 : 2) }
                 }
             }
         }
-        setStatus("Listening locally for Floki", live: true)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 50) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline:.now()+50) { [weak self] in
             guard let self = self, self.generation == token else { return }
-            self.retry("Refreshing local recognition", after: 0.1)
+            if self.capturing { self.finishCapture() } else { self.resumeWake() }
         }
     }
-
-    func applicationWillTerminate(_ notification: Notification) { stop() }
+    private func retry(after delay:Double) {
+        stopAudio(); let token = generation
+        DispatchQueue.main.asyncAfter(deadline:.now()+delay) { [weak self] in
+            guard let self = self,self.generation == token,self.enabled else { return }
+            self.resumeWake()
+        }
+    }
+    private func recognized(_ words:String,final:Bool) {
+        if busy {
+            if wakeCommand(words) != nil {
+                NSApp.activate(ignoringOtherApps:true); window.deminiaturize(nil); window.makeKeyAndOrderFront(nil)
+                retry(after:0.4)
+            }
+            return
+        }
+        var command = words
+        if !capturing {
+            guard let remainder = wakeCommand(words) else { return }
+            capturing = true; wakeInSession = true; lastWords = ""; prompt.string = ""
+            NSApp.activate(ignoringOtherApps:true); window.deminiaturize(nil); window.makeKeyAndOrderFront(nil)
+            setStatus("Listening on-device…",live:true); updateControls(); armIdle()
+            command = remainder
+        } else if wakeInSession {
+            guard let remainder = wakeCommand(words) else { return }
+            command = remainder
+        }
+        command = command.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard !command.isEmpty, command != lastWords else {
+            if final && !command.isEmpty { finishCapture() }; return
+        }
+        lastWords = command; prompt.string = command
+        idle?.cancel(); silence?.cancel()
+        if final { finishCapture(); return }
+        let token = generation
+        let timer = DispatchWorkItem { [weak self] in
+            guard let self = self, self.generation == token,self.capturing else { return }
+            self.finishCapture()
+        }
+        silence = timer; DispatchQueue.main.asyncAfter(deadline:.now()+1.25,execute:timer)
+    }
+    @objc private func finishCapture() {
+        let text = prompt.string.trimmingCharacters(in:.whitespacesAndNewlines)
+        if text.isEmpty { resumeWake(); return }
+        submit(text)
+    }
+    @objc private func runTyped() { finishCapture() }
+    @objc private func newChat() {
+        guard !busy && !submitting else { return }
+        previous = nil; job = nil; snapshot = [:]; uncertain = false
+        UserDefaults.standard.removeObject(forKey:"voiceJob")
+        prompt.string = ""; answer.string = ""; activity.stringValue = ""
+        lastDisplay = ""; resumeWake()
+    }
+    private func submit(_ text:String) {
+        guard !busy, !submitting, !uncertain else { return }
+        guard !text.isEmpty, text.count <= 6000 else { setStatus("Speak or type a shorter task"); return }
+        stopAudio(); capturing = false; submitting = true; updateControls()
+        answer.string = ""; activity.stringValue = ""; lastDisplay = ""
+        setStatus("Sending task to Floki…")
+        let selected = ["auto","web","code"][max(0,mode.indexOfSelectedItem)]
+        let body:JSON = ["goal":text,"mode":selected,"parent_id":previous.map { $0 as Any } ?? NSNull()]
+        api.json("/api/work/voice",body:body) { result in
+            self.submitting = false
+            switch result {
+            case .failure(let error):
+                self.uncertain = (error as? LocalError).map { if case .uncertain = $0 { return true }; return false } ?? false
+                self.answer.string = error.localizedDescription
+                self.setStatus(self.uncertain ? "Check workspace before retrying" : "Task could not start")
+                self.updateControls()
+            case .success(let value):
+                guard let id = value["id"] as? String,validJob(id) else {
+                    self.uncertain = true; self.setStatus("Task outcome unknown"); self.updateControls(); return
+                }
+                self.job = id; self.busy = true; self.snapshot = [:]; self.approval = nil
+                UserDefaults.standard.set(id,forKey:"voiceJob")
+                self.setStatus("Working…"); self.updateControls(); self.resumeWake(); self.poll()
+            }
+        }
+    }
+    private func poll() {
+        guard let id = job,busy,!polling else { return }
+        polling = true
+        api.json("/api/work/jobs/\(id)/native") { result in
+            self.polling = false
+            guard self.job == id else { return }
+            switch result {
+            case .failure(let error):
+                self.setStatus("Reconnecting to Floki…")
+                self.activity.stringValue = error.localizedDescription
+            case .success(let value):
+                self.render(value)
+                if value["terminal"] as? Bool == true { return }
+            }
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.35) { [weak self] in self?.poll() }
+        }
+    }
+    private func render(_ data:JSON) {
+        snapshot = data
+        let status = data["status"] as? String ?? "unknown"
+        let terminal = data["terminal"] as? Bool == true
+        let raw = data["answer"] as? String ?? ""
+        let sources = (data["sources"] as? [JSON] ?? []).map {
+            "\($0["title"] as? String ?? "Source")\n\($0["url"] as? String ?? "")"
+        }
+        let content = raw + (sources.isEmpty ? "" : "\n\nSources\n" + sources.joined(separator:"\n\n"))
+        if content != lastDisplay { answer.string = content; lastDisplay = content; answer.scrollToEndOfDocument(nil) }
+        activity.stringValue = (data["activity"] as? [String] ?? []).suffix(2).joined(separator:" · ")
+        approval = status == "awaiting_approval" ? (data["pending"] as? JSON)?["id"] as? String : nil
+        setStatus(["answered":"Answered","delivered":"Verified delivery","reported_done":"Reported complete · unverified",
+                   "awaiting_approval":"Review required","queued":"Queued","running":"Working…",
+                   "cancel_requested":"Stopping…","blocked":"Blocked","failed":"Failed","cancelled":"Stopped",
+                   "interrupted":"Interrupted","paused":"Paused"][status] ?? status)
+        if terminal {
+            stopAudio()
+            busy = false; previous = job; approval = nil
+            if speak.state == .on && ["answered","delivered","reported_done"].contains(status) && !raw.isEmpty {
+                let utterance = AVSpeechUtterance(string:String(raw.prefix(1800)))
+                stopAudio(); synthesizer.speak(utterance)
+            } else { resumeWake() }
+        }
+        updateControls()
+    }
+    func speechSynthesizer(_ synthesizer:AVSpeechSynthesizer,didFinish utterance:AVSpeechUtterance) {
+        DispatchQueue.main.async { self.resumeWake() }
+    }
+    func speechSynthesizer(_ synthesizer:AVSpeechSynthesizer,didCancel utterance:AVSpeechUtterance) {
+        DispatchQueue.main.async { self.resumeWake() }
+    }
+    private func mutate(_ path:String,body:JSON) {
+        guard let id = job,!submitting else { return }
+        submitting = true; updateControls()
+        api.json("/api/work/jobs/\(id)/"+path,body:body) { result in
+            self.submitting = false
+            if case .failure(let error) = result { self.activity.stringValue = error.localizedDescription }
+            self.updateControls(); self.poll()
+        }
+    }
+    @objc private func stopAction() {
+        if synthesizer.isSpeaking { synthesizer.stopSpeaking(at:.immediate) }
+        if busy { mutate("cancel",body:[:]); return }
+        stopAudio(); capturing = false; resumeWake()
+    }
+    @objc private func reviewApproval() {
+        guard let exact = approval,let proposal = snapshot["pending"] as? JSON,
+              let call = proposal["call"] as? JSON,
+              let data = try? JSONSerialization.data(withJSONObject:call,options:[.prettyPrinted,.sortedKeys]),
+              let text = String(data:data,encoding:.utf8) else { return }
+        let alert = NSAlert()
+        alert.messageText = "Review this exact tool action"; alert.informativeText = "Approve only if the target and arguments match your request."
+        alert.addButton(withTitle:"Cancel"); alert.addButton(withTitle:"Approve")
+        let view = NSTextView(frame:NSRect(x:0,y:0,width:400,height:250))
+        view.string = text; view.isEditable = false; view.font = .monospacedSystemFont(ofSize:12,weight:.regular)
+        let scroll = NSScrollView(frame:view.frame); scroll.documentView = view; scroll.hasVerticalScroller = true
+        alert.accessoryView = scroll
+        alert.beginSheetModal(for:window) { response in
+            if response == .alertSecondButtonReturn && self.approval == exact {
+                self.mutate("approve",body:["allowed":true,"approval_id":exact])
+            }
+        }
+    }
+    @objc private func decline() {
+        if let exact = approval { mutate("approve",body:["allowed":false,"approval_id":exact]) }
+    }
+    @objc private func previewImage() {
+        guard let id = job, let file = snapshot["image"] as? JSON,
+              let name = file["name"] as? String, let hash = file["sha256"] as? String,
+              let escaped = name.addingPercentEncoding(withAllowedCharacters:.alphanumerics.union(CharacterSet(charactersIn:"-._"))) else { return }
+        api.data("/api/work/jobs/\(id)/files/\(escaped)") { result in
+            do {
+                let bytes = try result.get()
+                let actual = SHA256.hash(data:bytes).map { String(format:"%02x",$0) }.joined()
+                guard actual == hash, let image = NSImage(data:bytes) else { throw LocalError.invalid }
+                let view = NSImageView(frame:NSRect(x:0,y:0,width:420,height:300))
+                view.image = image; view.imageScaling = .scaleProportionallyUpOrDown
+                let alert = NSAlert(); alert.messageText = name; alert.accessoryView = view
+                alert.addButton(withTitle:"Close"); alert.beginSheetModal(for:self.window,completionHandler:nil)
+            } catch { self.activity.stringValue = error.localizedDescription }
+        }
+    }
+    @objc private func saveFile() {
+        guard let id = job,let files = snapshot["artifacts"] as? [JSON],!files.isEmpty else { return }
+        let alert = NSAlert(); alert.messageText = "Save a Floki artifact"
+        let choose = NSPopUpButton(frame:NSRect(x:0,y:0,width:360,height:26))
+        choose.addItems(withTitles:files.map { $0["name"] as? String ?? "" })
+        alert.accessoryView = choose; alert.addButton(withTitle:"Choose"); alert.addButton(withTitle:"Cancel")
+        alert.beginSheetModal(for:window) { response in
+            guard response == .alertFirstButtonReturn,choose.indexOfSelectedItem >= 0,
+                  let name = files[choose.indexOfSelectedItem]["name"] as? String,
+                  let hash = files[choose.indexOfSelectedItem]["sha256"] as? String,
+                  let escaped = name.addingPercentEncoding(withAllowedCharacters:.alphanumerics.union(CharacterSet(charactersIn:"-._"))) else { return }
+            let save = NSSavePanel(); save.nameFieldStringValue = name
+            save.beginSheetModal(for:self.window) { response in
+                guard response == .OK,let destination = save.url else { return }
+                self.api.data("/api/work/jobs/\(id)/files/\(escaped)") { result in
+                    do {
+                        let bytes = try result.get()
+                        let actual = SHA256.hash(data:bytes).map { String(format:"%02x",$0) }.joined()
+                        guard actual == hash else { throw LocalError.failed("File changed. Refresh and choose it again.") }
+                        try bytes.write(to:destination,options:.atomic)
+                        self.activity.stringValue = "Saved "+name
+                    } catch { self.activity.stringValue = error.localizedDescription }
+                }
+            }
+        }
+    }
+    func applicationWillTerminate(_ notification:Notification) { stopAudio(); synthesizer.stopSpeaking(at:.immediate) }
 }
 
 let app = NSApplication.shared

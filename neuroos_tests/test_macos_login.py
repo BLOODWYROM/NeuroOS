@@ -125,3 +125,11 @@ class LoginTests(unittest.TestCase):
         for key in ("browser","sandbox","browser_image","sandbox_image","browser_policy"):
             with patch.dict(caps,{key:False}):
                 self.assertEqual(login.health("local",tools)["worker"],"different tools")
+
+    @patch.object(login, "launchctl")
+    def test_explicit_reload_restarts_unchanged_owned_service(self, ctl):
+        login.save(login.PLIST, self.config)
+        ctl.side_effect = [True, True, True]
+        login.configure(self.config, restart=True)
+        self.assertEqual([call.args[0] for call in ctl.call_args_list], ["print","bootout","bootstrap"])
+        self.assertEqual(login.current(login.PLIST),self.config)

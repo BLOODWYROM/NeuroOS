@@ -226,14 +226,14 @@ def launchctl(*args, check=True):
     return result.returncode == 0
 
 
-def configure(config):
+def configure(config, *, restart=False):
     previous = current(PLIST)
     domain = f"gui/{os.getuid()}"
     service = f"{domain}/{LABEL}"
     loaded = launchctl("print", service, check=False)
     if loaded and not previous:
         raise RuntimeError(f"An unmanaged service already uses {LABEL}")
-    if loaded and previous == config:
+    if loaded and previous == config and not restart:
         return
     if loaded:
         launchctl("bootout", service)
@@ -253,6 +253,22 @@ def configure(config):
         raise
 
 
+def require_idle():
+    """Do not intentionally interrupt an active objective when updating the managed service."""
+    import sqlite3
+    db = ROOT / "memory/work/work.sqlite3"
+    if not db.exists():
+        return
+    from .work_store import TERMINAL
+    conn = sqlite3.connect(db.as_uri()+"?mode=ro", uri=True, timeout=4)
+    try:
+        marks = ",".join("?" for _ in TERMINAL)
+        if conn.execute(f"SELECT 1 FROM jobs WHERE status NOT IN ({marks}) LIMIT 1", tuple(TERMINAL)).fetchone():
+            raise ValueError("Finish or cancel active tasks before refreshing Floki")
+    finally:
+        conn.close()
+
+
 def report(model, timeout, tools=None):
     deadline = time.monotonic() + timeout
     while True:
@@ -266,7 +282,7 @@ def report(model, timeout, tools=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("install", "status", "uninstall", "run"))
+    parser.add_argument("action", choices=("install", "status", "uninstall", "run", "reload"))
     parser.add_argument("--model", default=DEFAULT_MODEL)
     parser.add_argument("--ollama", type=Path)
     parser.add_argument("--mac-tools", nargs=4, metavar=("SANDBOX", "BROWSER", "SOCKET", "POLICY"))
@@ -284,6 +300,17 @@ def main():
         configure(None)
         print("Floki login startup removed. Your workspace and shortcuts are unchanged.")
         return 0
+    if args.action == "reload":
+        config = current(PLIST)
+        if not config:
+            parser.error("No managed Floki login service. Run the full Mac installer.")
+        tools = login_tools(config)
+        if not tools:
+            parser.error("The existing service has no Docker tools. Run the full Mac installer.")
+        require_idle()
+        docker_options(tools, verify=True)
+        configure(config, restart=True)
+        return 0 if report(config["ProgramArguments"][-1], 120, tools) else 1
     if args.action == "status":
         config = current(PLIST)
         if not config:
@@ -314,7 +341,9 @@ def main():
         tools = dict(sandbox=sandbox, browser=browser, socket=socket, policy=policy,
                      digest=hashlib.sha256(Path(policy).read_bytes()).hexdigest())
         docker_options(tools, verify=True)
-    configure(definition(ROOT, sys.executable, ollama, args.model, tools))
+    if tools is not None:
+        require_idle()
+    configure(definition(ROOT, sys.executable, ollama, args.model, tools), restart=tools is not None)
     print("Floki login startup installed. Checking services…", flush=True)
     if report(args.model, 120 if tools else 45, tools):
         print("Ready at http://127.0.0.1:8765")

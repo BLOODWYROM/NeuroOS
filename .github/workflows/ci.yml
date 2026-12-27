@@ -242,7 +242,7 @@ jobs:
           python-version: "3.12"
       - name: Build and verify the local wake app without using a microphone
         run: |
-          bash -n deployment/macos/setup.sh
+          bash -n deployment/macos/setup.sh deployment/macos/update-voice.sh
           bash deployment/macos/build-wake.sh
       - name: Run Mac startup, streaming, recovery, publishing and artifact tests
         run: |
@@ -250,7 +250,7 @@ jobs:
           .venv/bin/python -m pip install -e '.[documents]'
           .venv/bin/python -m unittest -v neuroos_tests.test_macos_login neuroos_tests.test_latency \
             neuroos_tests.test_backup neuroos_tests.test_connector_writes neuroos_tests.test_oauth \
-            neuroos_tests.test_github_delivery neuroos_tests.test_document_artifacts neuroos_tests.test_office_edit
+            neuroos_tests.test_github_delivery neuroos_tests.test_document_artifacts neuroos_tests.test_office_edit neuroos_tests.test_native_voice
       - name: Prepare local model on the disposable Mac
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"
@@ -280,6 +280,7 @@ jobs:
           floki_login install --model smollm2:135m
           floki_login status
           curl -fsS http://127.0.0.1:8765/ | grep '<title>Floki '
+          "memory/Floki Wake.app/Contents/MacOS/FlokiWake" --api-check
           floki_login uninstall
           trap - EXIT
           test ! -e "$HOME/Library/LaunchAgents/com.neuroos.floki.local.plist"
