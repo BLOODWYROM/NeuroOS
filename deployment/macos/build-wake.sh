@@ -16,6 +16,7 @@ cat >"$bundle/Contents/Info.plist" <<'PLIST'
 <key>CFBundleVersion</key><string>1</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSUIElement</key><true/>
+<key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 <key>NSMicrophoneUsageDescription</key><string>Listen for Floki on this Mac while the menu bar listener is enabled.</string>
 <key>NSSpeechRecognitionUsageDescription</key><string>Recognize Floki and spoken instructions locally. Only the task text is sent to the local Floki service.</string>
 </dict></plist>

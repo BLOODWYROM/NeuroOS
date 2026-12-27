@@ -67,6 +67,7 @@ final class Wake: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpeechSyn
     private let api = LocalAPI()
     private var job: String?
     private var previous: String?
+    private var speakJob: String?
     private var busy = false
     private var submitting = false
     private var polling = false
@@ -112,6 +113,9 @@ final class Wake: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpeechSyn
         dashboard.target = self; menu.addItem(dashboard)
         menu.addItem(withTitle:"Quit Floki",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
         item.menu = menu
+        if let parent = UserDefaults.standard.string(forKey:"previousVoiceJob"), validJob(parent) {
+            previous = parent
+        }
         if let saved = UserDefaults.standard.string(forKey:"voiceJob"), validJob(saved) {
             job = saved; busy = true; poll()
         }
@@ -379,6 +383,7 @@ final class Wake: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpeechSyn
         guard !busy && !submitting else { return }
         previous = nil; job = nil; snapshot = [:]; uncertain = false
         UserDefaults.standard.removeObject(forKey:"voiceJob")
+        UserDefaults.standard.removeObject(forKey:"previousVoiceJob")
         prompt.string = ""; answer.string = ""; activity.stringValue = ""
         lastDisplay = ""; resumeWake()
     }
@@ -402,7 +407,7 @@ final class Wake: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpeechSyn
                 guard let id = value["id"] as? String,validJob(id) else {
                     self.uncertain = true; self.setStatus("Task outcome unknown"); self.updateControls(); return
                 }
-                self.job = id; self.busy = true; self.snapshot = [:]; self.approval = nil
+                self.job = id; self.speakJob = id; self.busy = true; self.snapshot = [:]; self.approval = nil
                 UserDefaults.standard.set(id,forKey:"voiceJob")
                 self.setStatus("Working…"); self.updateControls(); self.resumeWake(); self.poll()
             }
@@ -418,6 +423,13 @@ final class Wake: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpeechSyn
             case .failure(let error):
                 self.setStatus("Reconnecting to Floki…")
                 self.activity.stringValue = error.localizedDescription
+                if let local = error as? LocalError, case .failed(let message) = local, message == "Invalid job or artifact" {
+                    self.busy = false; self.job = nil; self.previous = nil; self.approval = nil; self.speakJob = nil
+                    UserDefaults.standard.removeObject(forKey:"voiceJob")
+                    UserDefaults.standard.removeObject(forKey:"previousVoiceJob")
+                    self.setStatus("Objective no longer available"); self.updateControls()
+                    self.resumeWake(); return
+                }
             case .success(let value):
                 self.render(value)
                 if value["terminal"] as? Bool == true { return }
@@ -444,7 +456,11 @@ final class Wake: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpeechSyn
         if terminal {
             stopAudio()
             busy = false; previous = job; approval = nil
-            if speak.state == .on && ["answered","delivered","reported_done"].contains(status) && !raw.isEmpty {
+            UserDefaults.standard.removeObject(forKey:"voiceJob")
+            UserDefaults.standard.set(previous,forKey:"previousVoiceJob")
+            let shouldSpeak = job != nil && speakJob == job
+            speakJob = nil
+            if shouldSpeak && speak.state == .on && ["answered","delivered","reported_done"].contains(status) && !raw.isEmpty {
                 let utterance = AVSpeechUtterance(string:String(raw.prefix(1800)))
                 stopAudio(); synthesizer.speak(utterance)
             } else { resumeWake() }

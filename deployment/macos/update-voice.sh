@@ -9,6 +9,18 @@ if [[ ! -x .venv/bin/python || ! -e "$HOME/Library/LaunchAgents/com.neuroos.flok
 fi
 .venv/bin/python -m pip install -e '.[documents,browser]'
 .venv/bin/python -c 'from neuroos.macos_login import current,PLIST,require_idle; current(PLIST); require_idle()'
+if ! .venv/bin/python -c 'from neuroos.macos_login import login_tools,current,PLIST; assert login_tools(current(PLIST))'; then
+  exec bash deployment/macos/setup.sh
+fi
+socket=$(.venv/bin/python -c 'from neuroos.macos_login import login_tools,current,PLIST; print(login_tools(current(PLIST))["socket"])')
+if ! docker --host "unix://$socket" info >/dev/null 2>&1; then
+  open -gj -a Docker
+  for i in {1..90}; do
+    docker --host "unix://$socket" info >/dev/null 2>&1 && break
+    sleep 2
+  done
+  docker --host "unix://$socket" info >/dev/null
+fi
 bash deployment/macos/build-wake.sh
 .venv/bin/python -m neuroos.macos_login reload
 open "$PWD/memory/Floki Wake.app"
