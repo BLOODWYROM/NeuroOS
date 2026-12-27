@@ -74,6 +74,13 @@ class MacHTTPTests(unittest.TestCase):
         status,_=self.request("POST","/api/work/mac-plan",{"command":"osascript"},True)
         self.assertEqual(status,400)
 
+    def test_mac_stop_requires_local_auth(self):
+        body={"request_id":"b"*32}
+        self.assertEqual(self.request("POST","/api/work/mac-plan/stop",body)[0],403)
+        self.assertEqual(self.request("POST","/api/work/mac-plan/stop",body,True)[0],200)
+        status,_=self.request("POST","/api/work/mac-plan",dict(CONTEXT,**body),True)
+        self.assertEqual(status,400)
+
     @patch("neuroos.mac_control.plan_mac",return_value={"action":"press","element":2})
     def test_plan_is_proposal_only(self,plan):
         status,data=self.request("POST","/api/work/mac-plan",CONTEXT,True)
@@ -208,3 +215,70 @@ class LiveMacVisionTests(unittest.TestCase):
                     worker.wait(timeout=10)
                 except subprocess.TimeoutExpired:
                     worker.kill(); worker.wait()
+
+
+class StopInferenceTests(unittest.TestCase):
+    def test_cancel_unblocks_real_http_model_connection(self):
+        import json, threading, time
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from neuroos.mac_control import cancel_mac_plan
+        from neuroos.planners import LocalModelPlanner
+        requested=threading.Event()
+        release=threading.Event()
+        class SlowModel(BaseHTTPRequestHandler):
+            def log_message(self,*args): pass
+            def do_POST(self):
+                self.rfile.read(int(self.headers["Content-Length"]))
+                requested.set()
+                release.wait(10)
+                payload=json.dumps({"message":{"content":'{"action":"press","element":2}'}}).encode()
+                try:
+                    self.send_response(200);self.send_header("Content-Length",str(len(payload)));self.end_headers()
+                    self.wfile.write(payload)
+                except OSError: pass
+        server=ThreadingHTTPServer(("127.0.0.1",0),SlowModel)
+        threading.Thread(target=server.serve_forever,daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.addCleanup(release.set)
+        request="a"*32
+        errors=[]
+        def run():
+            try:
+                plan_mac("/test-stop",dict(CONTEXT,request_id=request))
+            except Exception as exc:
+                errors.append(exc)
+        with patch("neuroos.mac_control.worker_status",return_value={"state":"online","capabilities":{"default_model":"test","model_port":server.server_port}}):
+            thread=threading.Thread(target=run,daemon=True)
+            thread.start()
+            self.assertTrue(requested.wait(3))
+            started=time.monotonic()
+            cancel_mac_plan("/test-stop",request)
+            thread.join(2)
+            self.assertFalse(thread.is_alive(),"local model socket did not release")
+            self.assertLess(time.monotonic()-started,2)
+            self.assertEqual(len(errors),1)
+            self.assertTrue(_GATE.acquire(blocking=False))
+            _GATE.release()
+            # A stop that overtakes admission cannot open another model request.
+            with self.assertRaisesRegex(RuntimeError,"already stopped"):
+                plan_mac("/test-stop",dict(CONTEXT,request_id=request))
+            release.set()
+        # Streaming and non-streaming model requests use the same interruptible socket.
+        requested.clear(); release.clear()
+        planner=LocalModelPlanner("test",port=server.server_port,timeout=10)
+        cancelled=threading.Event(); planner.cancelled=cancelled.is_set
+        def stream():
+            try: list(planner.request_stream({"stream":True}))
+            except Exception as exc: errors.append(exc)
+        worker=threading.Thread(target=stream,daemon=True); worker.start()
+        self.assertTrue(requested.wait(3))
+        cancelled.set();worker.join(2)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(len(errors),2)
+
+    def test_mac_plan_stop_endpoint_auth(self):
+        # Check the real HTTP route in the standard HTTP test fixture below.
+        from neuroos.mac_control import cancel_mac_plan
+        with self.assertRaises(ValueError):
+            cancel_mac_plan("/test-stop", "../invalid")

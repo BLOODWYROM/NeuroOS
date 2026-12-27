@@ -70,6 +70,10 @@ class WorkStore:
                     day TEXT PRIMARY KEY, local_calls INTEGER NOT NULL DEFAULT 0,
                     remote_calls INTEGER NOT NULL DEFAULT 0, reserved_usd TEXT NOT NULL DEFAULT '0'
                 );
+                CREATE TABLE IF NOT EXISTS voice_requests(
+                    id TEXT PRIMARY KEY, job_id TEXT, cancelled INTEGER NOT NULL DEFAULT 0,
+                    created TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS work_inputs(
                     job_id TEXT NOT NULL,name TEXT NOT NULL,kind TEXT NOT NULL,content BLOB NOT NULL,sha256 TEXT NOT NULL,
                     PRIMARY KEY(job_id,name)
@@ -145,7 +149,9 @@ class WorkStore:
         job["pending"] = json.loads(job["pending"]) if job["pending"] else None
         return job
 
-    def create(self, goal: str, effort: str = "medium", approve_writes: bool = False, *, repo_path: Path | None = None, new_project: bool = False, network_allowed: bool = False, memory_enabled: bool = False, parent_id: str | None = None, agent_id: str | None = None, requested_model: str | None = None, connector_allowed: bool = False, attachments=None, skill_id=None, connected_provider=None, direct_chat=False, project_id=None, external_model_allowed=False, mcp_allowed=False, connected_write_allowed=False, connection_id=None, deep_research=False, continue_source=False, reuse_files=None, output_check=None, computer_mode=None) -> dict:
+    def create(self, goal: str, effort: str = "medium", approve_writes: bool = False, *, repo_path: Path | None = None, new_project: bool = False, network_allowed: bool = False, memory_enabled: bool = False, parent_id: str | None = None, agent_id: str | None = None, requested_model: str | None = None, connector_allowed: bool = False, attachments=None, skill_id=None, connected_provider=None, direct_chat=False, project_id=None, external_model_allowed=False, mcp_allowed=False, connected_write_allowed=False, connection_id=None, deep_research=False, continue_source=False, reuse_files=None, output_check=None, computer_mode=None, voice_request_id=None) -> dict:
+        if voice_request_id is not None and (not isinstance(voice_request_id,str) or not re.fullmatch(r"[0-9a-f]{32}",voice_request_id)):
+            raise ValueError("Invalid voice request ID")
         if not isinstance(goal, str) or not goal.strip() or len(goal) > 6000:
             raise ValueError("Goal must contain 1–6000 characters")
         from .workflow import select_outputs, short_chat, simple_calculation
@@ -282,6 +288,11 @@ class WorkStore:
             with self.connect() as db:
                 db.execute("BEGIN IMMEDIATE")
                 self.require_execution(db)
+                if voice_request_id is not None:
+                    if db.execute("SELECT 1 FROM voice_requests WHERE id=?", (voice_request_id,)).fetchone():
+                        raise ValueError("Voice request already admitted or stopped")
+                    db.execute("INSERT INTO voice_requests(id,job_id,created) VALUES(?,?,?)",
+                               (voice_request_id,job_id,timestamp))
                 if parent_id:
                     row = db.execute("SELECT status FROM jobs WHERE id=?", (parent_id,)).fetchone()
                     if not row or row["status"] != parent["status"]:
@@ -444,6 +455,28 @@ class WorkStore:
         if allowed:
             notify(self.root)
         return self.get(job_id)
+
+    def cancel_voice_request(self, request_id: str) -> dict:
+        """Stop admission and execution atomically, even if POST /voice arrives later."""
+        if not isinstance(request_id,str) or not re.fullmatch(r"[0-9a-f]{32}",request_id):
+            raise ValueError("Invalid voice request ID")
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("INSERT OR IGNORE INTO voice_requests(id,cancelled,created) VALUES(?,1,?)",
+                       (request_id,now()))
+            row=db.execute("SELECT job_id FROM voice_requests WHERE id=?",(request_id,)).fetchone()
+            db.execute("UPDATE voice_requests SET cancelled=1 WHERE id=?",(request_id,))
+            job_id=row["job_id"]
+            status="cancelled"
+            if job_id:
+                job=db.execute("SELECT status FROM jobs WHERE id=?",(job_id,)).fetchone()
+                if job:
+                    status=job["status"]
+                    if status in ("queued","awaiting_approval","running","paused","pause_requested"):
+                        status="cancel_requested" if status in ("running","pause_requested") else "cancelled"
+                        db.execute("UPDATE jobs SET status=?,pending=NULL,updated=? WHERE id=?",(status,now(),job_id))
+                        self._event(db,job_id,status,{"message":"Native voice stop requested"})
+            return {"status":status,"id":job_id}
 
     def cancel(self, job_id: str) -> dict:
         job = self.get(job_id, events=False)

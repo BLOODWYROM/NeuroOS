@@ -405,6 +405,7 @@ private final class MacReviewImage:NSView {
 final class MacController {
     private let api = LocalAPI()
     private var generation = 0
+    private var planRequest:String?
     private var app:NSRunningApplication?
     private var goal = ""
     private var history:[String] = []
@@ -430,20 +431,26 @@ final class MacController {
     var voiceApprovalsEnabled = true
     var hasTarget:Bool { app != nil && app?.isTerminated == false }
     func forget() { if !active { app = nil } }
-    func cancel() { if active { end("Stopped. Changes already made in apps remain.",false) } }
+    func cancel(notify:Bool=true) {
+        if active { end("Stopped. Changes already made in apps remain.",false,notify:notify) }
+    }
     func voiceReview(_ words:String) -> Bool {
         guard active,voiceApprovalsEnabled,let challenge=voiceChallenge,let decision=macVoiceDecision(words,challenge:challenge),
               let sheet=sheet,let parent=sheet.sheetParent,NSApp.isActive,parent.isVisible else { return false }
         parent.endSheet(sheet,returnCode:decision ? .alertSecondButtonReturn : .alertFirstButtonReturn)
         return true
     }
-    private func end(_ message:String,_ success:Bool) {
+    private func end(_ message:String,_ success:Bool,notify:Bool=true) {
+        if let request=planRequest {
+            planRequest=nil
+            api.json("/api/work/mac-plan/stop",body:["request_id":request]) { _ in }
+        }
         generation += 1; active = false; approval = nil; voiceChallenge = nil; approvalToken = nil
         if let sheet = sheet,let parent = sheet.sheetParent { parent.endSheet(sheet,returnCode:.cancel) }
         sheet = nil; beforeFrame=nil; beforeAX=nil; beforeDescription=nil; stages=[]
         let prefix = stageResults.isEmpty ? "" : stageResults.joined(separator:"\n\n")+"\n\n"
         stageResults=[]
-        completed?(prefix+message,success)
+        if notify { completed?(prefix+message,success) }
     }
     func start(_ instruction:String,stages newStages:[MacStage],window:NSWindow) {
         guard !active,!newStages.isEmpty,newStages.count <= 4 else { return }
@@ -504,8 +511,18 @@ final class MacController {
         guard active,generation == token,let app=app else { return }
         guard ticks < 24,totalTicks < 48 else { end("Reached the action safety limit. Review the apps and give the next instruction.\n"+history.joined(separator:"\n"),false); return }
         guard macFrontmost(app) else { end("The selected app is no longer in front. Repeat your instruction to resume.",false); return }
-        let observation:MacObservation
-        do { observation=try macObserve(app) } catch { end(error.localizedDescription,false); return }
+        DispatchQueue.global(qos:.userInitiated).async {
+            let result=Result { try macObserve(app) }
+            DispatchQueue.main.async {
+                guard self.active,self.generation == token else { return }
+                do { self.observed(try result.get(),app,token) }
+                catch { self.end(error.localizedDescription,false) }
+            }
+        }
+    }
+    private func observed(_ observation:MacObservation,_ app:NSRunningApplication,_ token:Int) {
+        guard active,generation == token else { return }
+        guard macFrontmost(app) else { end("App focus changed. No input dispatched.",false); return }
         progress?("Inspecting \(app.localizedName ?? "app")…","Stage \(stageIndex+1)/\(stages.count) · "+history.suffix(2).joined(separator:" · "))
         if #available(macOS 14.0,*),CGPreflightScreenCaptureAccess() {
             macCapture(app) { result in
@@ -572,8 +589,10 @@ final class MacController {
         if let frame=frame { body["visual"]=frame.json; body["keyboard"]=macKeyboardAvailable() }
         if let last=stageResults.last { body["previous_stage"]=clip(last,2500) }
         progress?("Planning next Mac action…",history.suffix(2).joined(separator:"\n"))
+        let request=newVoiceID(); planRequest=request; body["request_id"]=request
         api.json("/api/work/mac-plan",body:body) { result in
-            guard self.active,self.generation == token else { return }
+            guard self.active,self.generation == token,self.planRequest == request else { return }
+            self.planRequest=nil
             switch result {
             case .failure(let error): self.end("Mac planning stopped. \(error.localizedDescription)\n"+self.history.joined(separator:"\n"),false)
             case .success(let data):
@@ -670,20 +689,56 @@ final class MacController {
     }
     private func dispatch(_ proposal:MacProposal,_ element:MacElement?,_ previous:MacObservation,_ frame:MacFrame?,_ app:NSRunningApplication,_ token:Int,reviewed:Bool) {
         guard active,generation == token else { return }
-        guard macFrontmost(app),let fresh=try? macObserve(app),sameWindow(previous,fresh) else { end("App or window changed. Action not performed.",false); return }
+        guard macFrontmost(app) else { end("App or window changed. Action not performed.",false); return }
+        DispatchQueue.global(qos:.userInitiated).async {
+            let fresh=try? macObserve(app)
+            DispatchQueue.main.async {
+                guard self.active,self.generation == token else { return }
+                guard let fresh=fresh,macFrontmost(app),sameWindow(previous,fresh) else {
+                    self.end("App or window changed. Action not performed.",false); return
+                }
+                self.dispatchFresh(proposal,element,previous,frame,app,token,reviewed:reviewed,fresh:fresh)
+            }
+        }
+    }
+    private func dispatchFresh(_ proposal:MacProposal,_ element:MacElement?,_ previous:MacObservation,_ frame:MacFrame?,_ app:NSRunningApplication,_ token:Int,reviewed:Bool,fresh:MacObservation) {
+        guard active,generation == token else { return }
         let target=element.flatMap { expected in fresh.elements.first(where:{expected.matches($0)}) }
         guard proposal.physical || target != nil else { end("Selected control changed. Action not performed.",false); return }
         // An outgoing message/call or any reviewed action must remain bound
         // to the observed context, not merely a generic Send/Call button.
         if reviewed && !sameContent(previous,fresh) { end("The app context changed during review. Repeat the instruction.",false); return }
+        let record:(MacFrame?)->Void = { current in
+            guard self.active,self.generation == token else { return }
+            self.ticks += 1; self.totalTicks += 1
+            if reviewed,let communication=macCommunication(self.goal) {
+                let recognized=target.map {macOutgoingLabel($0.label)} ?? false
+                let physicalTrigger=["click_ocr","click_point","double_click"].contains(proposal.action) || (proposal.action == "key" && proposal.key == "return")
+                let evidence=([fresh.title,current?.title ?? ""]+fresh.elements.flatMap {[$0.label,$0.value]}+(current?.ocr.map {$0.text} ?? [])).joined(separator:" ")
+                if (recognized || physicalTrigger),macEvidenceContains(evidence,communication.recipient),
+                   communication.message.map({macEvidenceContains(evidence,$0)}) ?? true {
+                    self.reviewedOutgoingInput=true
+                }
+            }
+            if self.directAction && proposal.action == "set_text" { self.finishStage("Entered and verified the text in \(app.localizedName ?? "the app").",token); return }
+            self.beforeAX=fresh; self.beforeFrame=current
+            self.beforeDescription=clip("\(proposal.action) · \(target?.label ?? proposal.description(in:current))",180)
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.45) { self.next(token) }
+        }
         let perform:(MacFrame?)->Void = { current in
             guard self.active,self.generation == token else { return }
             guard macFrontmost(app),macKeyboardAvailable() else { self.end("Mac focus or secure input changed. Nothing dispatched.",false); return }
             if proposal.physical {
                 do {
                     guard let current=current else { throw MacVisualError.changed }
-                    try macDispatchVisual(proposal,frame:current,app:app)
-                } catch { self.end(error.localizedDescription,false); return }
+                    try macDispatchVisual(proposal,frame:current,app:app,
+                        canContinue:{self.active && self.generation == token}) { ok in
+                        guard self.active,self.generation == token else { return }
+                        guard ok else { self.end("Input interrupted or focus changed. Review any partial input.",false); return }
+                        record(current)
+                    }
+                } catch { self.end(error.localizedDescription,false) }
+                return
             } else {
                 guard let target=target else { self.end("Control not found.",false); return }
                 let status:AXError
@@ -699,20 +754,7 @@ final class MacController {
                     guard let actual=ax(target.ref,"AXValue") as? String,actual == proposal.text else { self.end("Text replacement could not be verified. Check the app.",false); return }
                 }
             }
-            self.ticks += 1; self.totalTicks += 1
-            if reviewed,let communication=macCommunication(self.goal) {
-                let recognized=target.map {macOutgoingLabel($0.label)} ?? false
-                let physicalTrigger=["click_ocr","click_point","double_click"].contains(proposal.action) || (proposal.action == "key" && proposal.key == "return")
-                let evidence=([fresh.title,current?.title ?? ""]+fresh.elements.flatMap {[$0.label,$0.value]}+(current?.ocr.map {$0.text} ?? [])).joined(separator:" ")
-                if (recognized || physicalTrigger),macEvidenceContains(evidence,communication.recipient),
-                   communication.message.map({macEvidenceContains(evidence,$0)}) ?? true {
-                    self.reviewedOutgoingInput=true
-                }
-            }
-            if self.directAction && proposal.action == "set_text" { self.finishStage("Entered and verified the text in \(app.localizedName ?? "the app").",token); return }
-            self.beforeAX=fresh; self.beforeFrame=current
-            self.beforeDescription=clip("\(proposal.action) · \(target?.label ?? proposal.description(in:current))",180)
-            DispatchQueue.main.asyncAfter(deadline:.now()+0.45) { self.next(token) }
+            record(current)
         }
         if let frame=frame,reviewed || proposal.physical {
             macCapture(app) { result in

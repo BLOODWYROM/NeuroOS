@@ -197,7 +197,8 @@ func macKeyboardAvailable() -> Bool { AXIsProcessTrusted() && !IsSecureEventInpu
 // All events are addressed to the verified selected PID, never HID-wide.
 // Foreground, window identity, unobscured target and secure-input checks are
 // repeated immediately before dispatch. No global hotkeys or clipboard access.
-func macDispatchVisual(_ proposal:MacProposal,frame:MacFrame,app:NSRunningApplication) throws {
+func macDispatchVisual(_ proposal:MacProposal,frame:MacFrame,app:NSRunningApplication,
+                       canContinue:@escaping ()->Bool,completion:@escaping (Bool)->Void) throws {
     guard macFrontmost(app),macKeyboardAvailable(),frame.pid == app.processIdentifier,
           let front = frontWindow(frame.pid),front.0 == frame.windowID,front.1 == frame.bounds else { throw MacVisualError.changed }
     let points = proposal.points(in:frame)
@@ -253,8 +254,19 @@ func macDispatchVisual(_ proposal:MacProposal,frame:MacFrame,app:NSRunningApplic
     default: throw MacVisualError.input
     }
     guard !events.isEmpty,macFrontmost(app),macKeyboardAvailable() else { throw MacVisualError.changed }
-    // A prebuilt sequence keeps down/up events paired. Do not replay it on failure.
-    for event in events { event.postToPid(pid) }
+    // Clicks/drag/keys remain atomic pairs. Long text yields to emergency
+    // stop between groups of eight complete down/up pairs.
+    if proposal.action == "type_text" {
+        postInBatches(events,batchSize:16,canContinue:{
+            guard canContinue(),macFrontmost(app),macKeyboardAvailable(),
+                  let front=frontWindow(pid),front.0 == frame.windowID,front.1 == frame.bounds else { return false }
+            return true
+        },post:{$0.postToPid(pid)},completion:completion)
+    } else {
+        guard canContinue() else { completion(false); return }
+        for event in events { event.postToPid(pid) }
+        completion(true)
+    }
 }
 
 func macVisualTests() {

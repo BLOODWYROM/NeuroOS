@@ -414,7 +414,12 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_p
                     if path == "/api/work/mac-plan" and not identity:
                         from .mac_control import plan_mac
                         return self.json_response(plan_mac(work.root, data))
-                    if path == "/api/work/voice" and not identity and set(data) == {"goal","mode","parent_id"}:
+                    if path == "/api/work/voice/stop" and not identity and set(data) == {"request_id"}:
+                        return self.json_response(work.cancel_voice_request(data["request_id"]))
+                    if path == "/api/work/mac-plan/stop" and not identity and set(data) == {"request_id"}:
+                        from .mac_control import cancel_mac_plan
+                        return self.json_response(cancel_mac_plan(work.root,data["request_id"]))
+                    if path == "/api/work/voice" and not identity and set(data) in ({"goal","mode","parent_id"}, {"goal","mode","parent_id","request_id"}):
                         from .native_voice import create_voice_job
                         job = create_voice_job(work, **data)
                         return self.json_response({"id":job["id"]}, 201)

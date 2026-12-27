@@ -154,8 +154,22 @@ rather than escalating to global input.
 Explicit app sequences such as “Open TextEdit and type Hello then open
 Calculator” run up to four stages, with a maximum of 24 actions per stage and
 48 total. Stage results are labeled observations, not guaranteed completion.
-My Mac stays selected for follow-up commands. Say “Floki stop” to cancel while
-listening. App focus changes, screen sleep and user-session changes stop work.
+My Mac stays selected for follow-up commands. **“Floki stop”** is an emergency
+interrupt in the native window: it works while capturing a command, starting a
+task, awaiting approval, planning, controlling apps, and speaking a reply.
+There is no need to open the webpage or press Finish. The mic stays on-device in
+stop-only mode during speech and request admission. The Stop button uses the
+same path. Pending approvals and future steps are discarded; long typed input
+yields between complete key pairs. The native window immediately returns to
+wake-word listening, and local model connections are interrupted. A durable
+request ID prevents an overtaken admission from starting after cancellation.
+If the backend is disconnected, the UI retries cancellation before admitting
+new work. Already-dispatched clicks, text, sent messages, calls, or external
+effects are not undone; worker tools already inside an operation cancel at a
+safe boundary. The command applies to the current native voice workflow, not
+unrelated independently scheduled jobs. Speech recognition latency and the
+microphone's pickup of speech during playback depend on the Mac and its audio
+devices. App focus changes, screen sleep and user-session changes stop Mac work.
 
 ### Hands-free review and communication
 
@@ -191,6 +205,9 @@ fields, or silently initiate sensitive external actions.
 3. Decline a proposed visual click. Repeat, change the window during review,
    then approve; changed content must prevent dispatch.
 4. Try the explicit two-app sequence above. Say “Floki stop” during a task.
+   Repeat during speech output, an approval dialog and task submission. Check
+   that Floki returns to listening, no later actions dispatch, and a new
+   “Floki, calculate 6 times 7” command works. Use a harmless scratch app.
 5. In a signed-in messenger, send a harmless test message to yourself or a
    consenting test contact. Check the recipient and exact text before approving.
    Do not test by contacting anyone without authorization.

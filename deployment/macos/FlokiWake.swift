@@ -57,6 +57,10 @@ final class Wake: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpeechSyn
     private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
     private var recognition: SFSpeechRecognitionTask?
     private var generation = 0
+    private var taskGeneration = 0
+    private var voiceRequest:String?
+    private var currentUtterance:AVSpeechUtterance?
+    private var pendingStops:[String:String] = [:]
     private var tapped = false
     private var enabled = false
     private var permissionGranted = false
@@ -111,8 +115,7 @@ final class Wake: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpeechSyn
         mac.completed = { [weak self] message, ok in self?.completeMac(message,ok:ok) }
         mac.reviewVoice = { [weak self] message in
             guard let self=self else { return }
-            self.stopAudio()
-            if self.speak.state == .on { self.synthesizer.speak(AVSpeechUtterance(string:message)) }
+            if self.speak.state == .on { self.speakReply(message) }
             else { self.resumeWake() }
         }
         mac.voiceApprovalsEnabled = UserDefaults.standard.object(forKey:"voiceMacApprovals") == nil || UserDefaults.standard.bool(forKey:"voiceMacApprovals")
@@ -121,7 +124,16 @@ final class Wake: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpeechSyn
             window.makeKeyAndOrderFront(nil)
             window.contentView?.layoutSubtreeIfNeeded()
             precondition(window.isVisible && prompt.bounds.width > 0 && answer.bounds.height > 0)
-            print("Floki native window and task fields launched without a microphone")
+            // Exercise the real interrupt entry point without microphone permissions.
+            busy=true; submitting=true; capturing=true; approval="stale"
+            currentUtterance=AVSpeechUtterance(string:"Reply")
+            let before=taskGeneration
+            let savedJob=UserDefaults.standard.object(forKey:"voiceJob"), savedRequest=UserDefaults.standard.object(forKey:"voiceRequest")
+            recognized("Floki stop",final:false)
+            UserDefaults.standard.set(savedJob,forKey:"voiceJob"); UserDefaults.standard.set(savedRequest,forKey:"voiceRequest")
+            precondition(taskGeneration == before+1 && !busy && !submitting && !capturing &&
+                         approval == nil && currentUtterance == nil && job == nil)
+            print("Floki native window, task fields and emergency interruption checked without a microphone")
             DispatchQueue.main.async { NSApp.terminate(nil) }
             return
         }
@@ -143,11 +155,26 @@ final class Wake: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpeechSyn
         dashboard.target = self; menu.addItem(dashboard)
         menu.addItem(withTitle:"Quit Floki",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
         item.menu = menu
+        if let stops=UserDefaults.standard.dictionary(forKey:"pendingVoiceStops") as? [String:String] {
+            for (key,kind) in stops where validJob(key) {
+                if kind == "request" { requestStop("/api/work/voice/stop",body:["request_id":key],key:key) }
+                else if kind == "job" { requestStop("/api/work/jobs/\(key)/cancel",body:[:],key:key) }
+            }
+        }
         if let parent = UserDefaults.standard.string(forKey:"previousVoiceJob"), validJob(parent) {
             previous = parent
         }
-        if let saved = UserDefaults.standard.string(forKey:"voiceJob"), validJob(saved) {
-            job = saved; busy = true; poll()
+        let savedRequest=UserDefaults.standard.string(forKey:"voiceRequest")
+        if let saved = UserDefaults.standard.string(forKey:"voiceJob"), validJob(saved),
+           pendingStops[saved] == nil, savedRequest.map({pendingStops[$0] == nil}) ?? true {
+            job = saved; busy = true
+            voiceRequest = UserDefaults.standard.string(forKey:"voiceRequest")
+            poll()
+        } else if let request = UserDefaults.standard.string(forKey:"voiceRequest"),validJob(request) {
+            // A crash during admission may have left an unseen task.
+            if pendingStops[request] == nil { self.requestStop("/api/work/voice/stop",body:["request_id":request],key:request) }
+            UserDefaults.standard.removeObject(forKey:"voiceRequest")
+            UserDefaults.standard.removeObject(forKey:"voiceJob")
         }
         updateControls()
         setStatus("Say “Floki” or type a task")
@@ -242,7 +269,7 @@ final class Wake: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpeechSyn
         mode.isEnabled = !busy && !submitting
         finish.isEnabled = capturing && !busy
         run.isEnabled = !busy && !submitting && !uncertain
-        stopButton.isEnabled = capturing || busy || synthesizer.isSpeaking
+        stopButton.isEnabled = capturing || busy || submitting || uncertain || currentUtterance != nil
         newButton.isEnabled = !busy && !submitting
         approveButton.isEnabled = approval != nil && !submitting
         denyButton.isEnabled = approval != nil && !submitting
@@ -261,13 +288,13 @@ final class Wake: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpeechSyn
     func windowShouldClose(_ sender:NSWindow) -> Bool { sender.orderOut(nil); return false }
     @objc private func speechPreference() {
         UserDefaults.standard.set(speak.state == .on,forKey:"speakReplies")
-        if speak.state == .off && synthesizer.isSpeaking { synthesizer.stopSpeaking(at:.immediate) }
+        if speak.state == .off && currentUtterance != nil { silenceReply(); resumeWake() }
     }
 
     @objc private func macSessionInactive(_ notification:Notification) {
         if notification.name == NSWorkspace.screensDidSleepNotification { screenAwake=false } else { sessionActive=false }
-        if mac.active { mac.cancel() }
-        stopAudio(); synthesizer.stopSpeaking(at:.immediate)
+        if mac.active { stopAction() }
+        stopAudio(); silenceReply()
     }
     @objc private func macSessionActive(_ notification:Notification) {
         if notification.name == NSWorkspace.screensDidWakeNotification { screenAwake=true } else { sessionActive=true }
@@ -326,9 +353,14 @@ final class Wake: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpeechSyn
     private func resumeWake() {
         stopAudio(); capturing = false; wakeInSession = false
         updateControls()
-        guard enabled, permissionGranted, sessionActive, screenAwake, !submitting, !synthesizer.isSpeaking else { return }
+        guard enabled, permissionGranted, sessionActive, screenAwake else { return }
+        if currentUtterance != nil || submitting {
+            setStatus(currentUtterance != nil ? "Speaking · say “Floki stop”" : "Starting · say “Floki stop”",live:true)
+            listen(); return
+        }
         if let challenge=mac.voiceChallenge { setStatus("Say “Floki approve \(challenge)” or cancel",live:true) }
-        else { setStatus(busy ? "Working · say “Floki stop” to cancel" : "Say “Floki”",live:true) }
+        else { setStatus(busy ? "Working · say “Floki stop” to cancel" :
+                         pendingStops.isEmpty ? "Say “Floki”" : "Listening · confirming stop",live:true) }
         listen()
     }
     private func beginCapture() {
@@ -348,7 +380,7 @@ final class Wake: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpeechSyn
         idle = timer; DispatchQueue.main.asyncAfter(deadline:.now()+15,execute:timer)
     }
     private func listen() {
-        guard enabled, permissionGranted, sessionActive, screenAwake, !submitting else { return }
+        guard enabled, permissionGranted, sessionActive, screenAwake else { return }
         guard let speech = recognizer, speech.supportsOnDeviceRecognition, speech.isAvailable else {
             setStatus("On-device English speech unavailable")
             capturing = false; updateControls()
@@ -398,11 +430,16 @@ final class Wake: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpeechSyn
         }
     }
     private func recognized(_ words:String,final:Bool) {
+        if stopWake(words,active:busy || capturing || submitting || currentUtterance != nil) {
+            stopAction(); return
+        }
+        // While speaking or admitting a request, listen ONLY for emergency stop.
+        guard currentUtterance == nil,!submitting else { return }
         if busy {
             guard let remainder=wakeCommand(words) else { voiceReviewWork?.cancel(); voiceReviewPhrase=""; return }
             if mac.active {
                 let decision=macVoiceDecision(remainder,challenge:mac.voiceChallenge)
-                if decision == false { stopAudio(); mac.cancel(); return }
+                if decision == false { stopAction(); return }
                 if decision == true,mac.voiceApprovalsEnabled,let challenge=mac.voiceChallenge {
                     let phrase=remainder
                     if !final && phrase == voiceReviewPhrase { return }
@@ -422,7 +459,7 @@ final class Wake: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpeechSyn
                 if remainder.lowercased() == "show" { NSApp.activate(ignoringOtherApps:true); window.deminiaturize(nil); window.makeKeyAndOrderFront(nil) }
                 return
             }
-            if macVoiceDecision(remainder,challenge:nil) == false { stopAudio(); mutate("cancel",body:[:]); return }
+            if macVoiceDecision(remainder,challenge:nil) == false { stopAction(); return }
             NSApp.activate(ignoringOtherApps:true); window.deminiaturize(nil); window.makeKeyAndOrderFront(nil)
             retry(after:0.4); return
         }
@@ -459,6 +496,7 @@ final class Wake: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpeechSyn
     @objc private func runTyped() { finishCapture() }
     @objc private func newChat() {
         guard !busy && !submitting else { return }
+        taskGeneration += 1; silenceReply()
         previous = nil; job = nil; snapshot = [:]; uncertain = false
         mac.forget(); mode.selectItem(at:0)
         UserDefaults.standard.removeObject(forKey:"voiceJob")
@@ -467,8 +505,14 @@ final class Wake: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpeechSyn
         lastDisplay = ""; resumeWake()
     }
     private func submit(_ text:String) {
+        if stopWake(text) || (capturing && macVoiceDecision(text,challenge:nil) == false) { stopAction(); return }
         guard !busy, !submitting, !uncertain,sessionActive,screenAwake else { return }
+        guard pendingStops.isEmpty else {
+            answer.string = "Waiting for cancellation acknowledgement. Retry when Floki is connected."
+            resumeWake(); return
+        }
         guard !text.isEmpty, text.count <= 6000 else { setStatus("Speak or type a shorter task"); return }
+        taskGeneration += 1; silenceReply()
         let selection = max(0,mode.indexOfSelectedItem)
         let opening = macOpening(text)
         let stages=(selection == 3 || (selection == 0 && opening)) ? macStages(text,apps:installedMacApps(),hasTarget:selection == 3 && mac.hasTarget) : nil
@@ -489,18 +533,27 @@ final class Wake: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpeechSyn
         answer.string = ""; activity.stringValue = ""; lastDisplay = ""
         setStatus("Sending task to Floki…")
         let selected = ["auto","web","code"][max(0,mode.indexOfSelectedItem)]
-        let body:JSON = ["goal":text,"mode":selected,"parent_id":previous.map { $0 as Any } ?? NSNull()]
+        let request = newVoiceID(), token = taskGeneration
+        voiceRequest = request
+        UserDefaults.standard.set(request,forKey:"voiceRequest")
+        let body:JSON = ["goal":text,"mode":selected,"parent_id":previous.map { $0 as Any } ?? NSNull(),"request_id":request]
+        resumeWake()
         api.json("/api/work/voice",body:body) { result in
+            guard self.taskGeneration == token else { return } // Stop is durable, even before admission.
             self.submitting = false
             switch result {
             case .failure(let error):
                 self.uncertain = (error as? LocalError).map { if case .uncertain = $0 { return true }; return false } ?? false
                 self.answer.string = error.localizedDescription
                 self.setStatus(self.uncertain ? "Check workspace before retrying" : "Task could not start")
-                self.updateControls()
+                if !self.uncertain {
+                    self.voiceRequest = nil
+                    UserDefaults.standard.removeObject(forKey:"voiceRequest")
+                }
+                self.updateControls(); self.resumeWake()
             case .success(let value):
                 guard let id = value["id"] as? String,validJob(id) else {
-                    self.uncertain = true; self.setStatus("Task outcome unknown"); self.updateControls(); return
+                    self.uncertain = true; self.setStatus("Task outcome unknown"); self.updateControls(); self.resumeWake(); return
                 }
                 self.job = id; self.speakJob = id; self.busy = true; self.snapshot = [:]; self.approval = nil
                 UserDefaults.standard.set(id,forKey:"voiceJob")
@@ -513,15 +566,16 @@ final class Wake: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpeechSyn
         answer.string = message; lastDisplay = message; activity.stringValue = ""
         setStatus(ok ? "Mac task returned" : "Mac task stopped"); updateControls()
         if speak.state == .on && !message.isEmpty {
-            synthesizer.speak(AVSpeechUtterance(string:String(message.prefix(1800))))
+            speakReply(message)
         } else { resumeWake() }
     }
     private func poll() {
         guard let id = job,busy,!polling else { return }
         polling = true
+        let token = taskGeneration
         api.json("/api/work/jobs/\(id)/native") { result in
+            guard self.taskGeneration == token,self.job == id else { return }
             self.polling = false
-            guard self.job == id else { return }
             switch result {
             case .failure(let error):
                 self.setStatus("Reconnecting to Floki…")
@@ -529,6 +583,8 @@ final class Wake: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpeechSyn
                 if let local = error as? LocalError, case .failed(let message) = local, message == "Invalid job or artifact" {
                     self.busy = false; self.job = nil; self.previous = nil; self.approval = nil; self.speakJob = nil
                     UserDefaults.standard.removeObject(forKey:"voiceJob")
+                    UserDefaults.standard.removeObject(forKey:"voiceRequest")
+                    self.voiceRequest=nil
                     UserDefaults.standard.removeObject(forKey:"previousVoiceJob")
                     self.setStatus("Objective no longer available"); self.updateControls()
                     self.resumeWake(); return
@@ -537,7 +593,10 @@ final class Wake: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpeechSyn
                 self.render(value)
                 if value["terminal"] as? Bool == true { return }
             }
-            DispatchQueue.main.asyncAfter(deadline:.now()+0.35) { [weak self] in self?.poll() }
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.35) { [weak self] in
+                guard let self=self,self.taskGeneration == token else { return }
+                self.poll()
+            }
         }
     }
     private func render(_ data:JSON) {
@@ -560,36 +619,90 @@ final class Wake: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpeechSyn
             stopAudio()
             busy = false; previous = job; approval = nil
             UserDefaults.standard.removeObject(forKey:"voiceJob")
+            UserDefaults.standard.removeObject(forKey:"voiceRequest"); voiceRequest=nil
             UserDefaults.standard.set(previous,forKey:"previousVoiceJob")
             let shouldSpeak = job != nil && speakJob == job
             speakJob = nil
             if shouldSpeak && speak.state == .on && ["answered","delivered","reported_done"].contains(status) && !raw.isEmpty {
-                let utterance = AVSpeechUtterance(string:String(raw.prefix(1800)))
-                stopAudio(); synthesizer.speak(utterance)
+                speakReply(raw)
             } else { resumeWake() }
         }
         updateControls()
     }
+    private func silenceReply() {
+        currentUtterance=nil
+        if synthesizer.isSpeaking { synthesizer.stopSpeaking(at:.immediate) }
+    }
+    private func speakReply(_ text:String) {
+        silenceReply()
+        let utterance=AVSpeechUtterance(string:speechWithoutWakeWord(String(text.prefix(1800))))
+        currentUtterance=utterance
+        resumeWake() // An interrupt-only microphone stays active during TTS.
+        synthesizer.speak(utterance)
+    }
     func speechSynthesizer(_ synthesizer:AVSpeechSynthesizer,didFinish utterance:AVSpeechUtterance) {
-        DispatchQueue.main.async { self.resumeWake() }
+        DispatchQueue.main.async {
+            guard self.currentUtterance === utterance else { return }
+            self.currentUtterance=nil; self.resumeWake()
+        }
     }
     func speechSynthesizer(_ synthesizer:AVSpeechSynthesizer,didCancel utterance:AVSpeechUtterance) {
-        DispatchQueue.main.async { self.resumeWake() }
+        speechSynthesizer(synthesizer,didFinish:utterance)
     }
     private func mutate(_ path:String,body:JSON) {
-        guard let id = job,!submitting else { return }
+        guard let id = job,!submitting, busy else { return }
+        let token=taskGeneration
         submitting = true; updateControls()
         api.json("/api/work/jobs/\(id)/"+path,body:body) { result in
+            guard self.taskGeneration == token,self.job == id else { return }
             self.submitting = false
             if case .failure(let error) = result { self.activity.stringValue = error.localizedDescription }
-            self.updateControls(); self.poll()
+            self.updateControls(); self.resumeWake(); self.poll()
+        }
+    }
+    private func requestStop(_ path:String,body:JSON,key:String,attempt:Int=0) {
+        pendingStops[key] = path == "/api/work/voice/stop" ? "request" : "job"
+        UserDefaults.standard.set(pendingStops,forKey:"pendingVoiceStops")
+        api.json(path,body:body) { result in
+            switch result {
+            case .success:
+                self.pendingStops.removeValue(forKey:key)
+                UserDefaults.standard.set(self.pendingStops,forKey:"pendingVoiceStops")
+                if self.pendingStops.isEmpty,!self.busy,!self.submitting {
+                    self.activity.stringValue = "Stop acknowledged. Already dispatched effects cannot be undone."
+                    if !self.capturing,self.currentUtterance == nil { self.setStatus("Say “Floki”",live:self.enabled) }
+                }
+            case .failure:
+                if attempt == 0 {
+                    self.activity.stringValue = "Stop sent locally; reconnecting to confirm server cancellation."
+                }
+                // Stop requests are idempotent; never retry a task or its input.
+                DispatchQueue.main.asyncAfter(deadline:.now()+min(10.0,pow(2.0,Double(min(attempt,4))))) {
+                    self.requestStop(path,body:body,key:key,attempt:min(attempt+1,4))
+                }
+            }
         }
     }
     @objc private func stopAction() {
-        if synthesizer.isSpeaking { synthesizer.stopSpeaking(at:.immediate) }
-        if mac.active { mac.cancel(); return }
-        if busy { mutate("cancel",body:[:]); return }
-        stopAudio(); capturing = false; resumeWake()
+        let id=job, request=voiceRequest, needsCancel=busy || submitting || uncertain
+        taskGeneration += 1
+        stopAudio(); silenceReply()
+        mac.cancel(notify:false)
+        approval=nil
+        if let sheet=window.attachedSheet { window.endSheet(sheet,returnCode:.cancel) }
+        job=nil; voiceRequest=nil; speakJob=nil; approval=nil
+        busy=false; submitting=false; polling=false; uncertain=false; capturing=false
+        snapshot=[:]; prompt.string=""; lastWords=""
+        answer.string="Stopped. Listening for your next command."
+        lastDisplay=answer.string
+        activity.stringValue=""
+        if needsCancel {
+            if let request=request { requestStop("/api/work/voice/stop",body:["request_id":request],key:request) }
+            else if let id=id { requestStop("/api/work/jobs/\(id)/cancel",body:[:],key:id) }
+        }
+        UserDefaults.standard.removeObject(forKey:"voiceJob")
+        UserDefaults.standard.removeObject(forKey:"voiceRequest")
+        resumeWake()
     }
     @objc private func reviewApproval() {
         guard let exact = approval,let proposal = snapshot["pending"] as? JSON,
@@ -604,7 +717,7 @@ final class Wake: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpeechSyn
         let scroll = NSScrollView(frame:view.frame); scroll.documentView = view; scroll.hasVerticalScroller = true
         alert.accessoryView = scroll
         alert.beginSheetModal(for:window) { response in
-            if response == .alertSecondButtonReturn && self.approval == exact {
+            if response == .alertSecondButtonReturn && self.approval == exact && self.busy {
                 self.mutate("approve",body:["allowed":true,"approval_id":exact])
             }
         }

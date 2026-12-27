@@ -97,3 +97,37 @@ class NativeVoiceTests(unittest.TestCase):
         self.assertEqual(code,200)
         self.assertEqual(self.state(job)["status"],"cancelled")
         self.assertIsNone(self.state(job)["pending"])
+
+    def test_voice_stop_before_admission_is_durable(self):
+        request="1"*32
+        body={"goal":"Write and run a Python program","mode":"code","parent_id":None,"request_id":request}
+        self.assertEqual(self.request("POST","/api/work/voice/stop",{"request_id":request})[0],403)
+        self.assertEqual(self.request("POST","/api/work/voice/stop",{"request_id":request},True)[0],200)
+        self.assertEqual(self.request("POST","/api/work/voice",body,True)[0],400)
+        self.assertIsNone(WorkStore(self.tmp.name).claim())
+        self.assertFalse(any((self.store.root/"repositories").glob("*")))
+        # A later, independent task still works.
+        other=self.create("Calculate 6 * 7")
+        self.assertEqual(self.store.claim()["id"],other["id"])
+
+    def test_voice_stop_running_and_pending_approval(self):
+        for index,waiting in enumerate((False,True)):
+            request=str(index+2)*32
+            body={"goal":"Open a website","mode":"web","parent_id":None,"request_id":request}
+            code,data=self.request("POST","/api/work/voice",body,True)
+            self.assertEqual(code,201,data)
+            job=self.store.claim()
+            self.assertEqual(job["id"],data["id"])
+            if waiting:
+                self.store.update(job["id"],"running","awaiting_approval","Review",
+                                  pending={"id":"review","call":{"tool":"browser_type"},"approved":False})
+            code,result=self.request("POST","/api/work/voice/stop",{"request_id":request},True)
+            self.assertEqual(code,200)
+            self.assertEqual(result["status"],"cancelled" if waiting else "cancel_requested")
+            self.assertIsNone(self.store.get(job["id"])["pending"])
+            self.assertEqual(self.request("POST","/api/work/voice",body,True)[0],400)
+            self.assertEqual(self.request("POST",f'/api/work/jobs/{job["id"]}/approve',
+                                          {"allowed":True,"approval_id":"review"},True)[0],400)
+            self.assertFalse(WorkRuntime(self.store,None).active(job["id"]))
+            self.assertEqual(self.state(job)["status"],"cancelled")
+            self.assertEqual(self.request("POST","/api/work/voice/stop",{"request_id":request},True)[1]["status"],"cancelled")

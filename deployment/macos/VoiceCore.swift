@@ -10,6 +10,37 @@ func wakeCommand(_ text: String) -> String? {
     return String(text[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
 }
 
+// Emergency commands are recognized from partial transcripts, without waiting
+// for end-of-speech. During active work, accept a fresh wake phrase even after
+// earlier words in the recognizer's running transcript.
+func stopWake(_ text:String, active:Bool = false) -> Bool {
+    let start = active ? #"(?i)\b(?:hey[\s,]+)?floki[\s,.:!-]+"# : #"(?i)^\s*(?:hey[\s,]+)?floki[\s,.:!-]+"#
+    return text.range(of:start + #"(?:stop|cancel|decline)(?:\s+(?:everything|all tasks|current task|action))?[\s.!?,]*$"#,options:.regularExpression) != nil
+}
+
+func speechWithoutWakeWord(_ text:String) -> String {
+    // Do not feed an audible wake word back into the always-on microphone.
+    text.replacingOccurrences(of:#"(?i)\bfloki\b"#,with:"the wake word",options:.regularExpression)
+}
+
+func newVoiceID() -> String { UUID().uuidString.replacingOccurrences(of:"-",with:"").lowercased() }
+
+// Yield to voice/UI callbacks between bounded, complete input pairs.
+func postInBatches<T>(_ values:[T],batchSize:Int,canContinue:@escaping ()->Bool,
+                      post:@escaping (T)->Void,completion:@escaping (Bool)->Void) {
+    precondition(batchSize > 0)
+    var offset=0
+    func next() {
+        guard canContinue() else { completion(false); return }
+        let end=min(offset+batchSize,values.count)
+        for value in values[offset..<end] { post(value) }
+        offset=end
+        if offset == values.count { completion(true); return }
+        DispatchQueue.main.asyncAfter(deadline:.now()+0.005) { next() }
+    }
+    next()
+}
+
 enum LocalError: LocalizedError {
     case invalid, failed(String), uncertain
     var errorDescription: String? {
@@ -117,7 +148,20 @@ func coreTests() {
     precondition(wakeCommand("flocking") == nil && wakeCommand("superfloki") == nil)
     precondition(wakeCommand("we were talking about Floki") == nil)
     precondition(validJob(String(repeating: "a", count: 32)) && !validJob("../jobs"))
-    print("Native wake phrase and job identifier tests passed")
+    precondition(stopWake("Floki stop") && stopWake("Hey, FLOKI, cancel everything!"))
+    precondition(stopWake("Open Notes. Floki stop",active:true))
+    precondition(!stopWake("Open Notes. Floki stop") && !stopWake("Floki stop playing music"))
+    precondition(!stopWake("flocking stop") && !stopWake("Floki approve cedar moon pine"))
+    precondition(!stopWake(speechWithoutWakeWord("Floki stop"),active:true))
+    precondition(validJob(newVoiceID()))
+    var posted:[Int]=[], finished=false
+    postInBatches(Array(0..<64),batchSize:16,canContinue:{posted.isEmpty},post:{posted.append($0)}) {
+        precondition(!$0); finished=true
+    }
+    let deadline=Date().addingTimeInterval(1)
+    while !finished && Date() < deadline { _ = RunLoop.main.run(mode:.default,before:Date().addingTimeInterval(0.02)) }
+    precondition(finished && posted.count == 16)
+    print("Native wake, emergency stop, speech isolation and job identifier tests passed")
 }
 
 // Used in macOS CI against a real running dashboard and its real worker.

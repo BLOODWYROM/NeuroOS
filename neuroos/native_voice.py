@@ -9,7 +9,7 @@ CODE = re.compile(r"\b(?:write|build|create|make|generate|run|execute|test|debug
 CODE_FOLLOWUP = re.compile(r"\b(?:run|execute|test|debug|fix|edit|modify|change|continue|improve)\b", re.I)
 
 
-def create_voice_job(store, goal, mode, parent_id):
+def create_voice_job(store, goal, mode, parent_id, request_id=None):
     if not isinstance(goal, str) or not goal.strip() or len(goal) > 6000:
         raise ValueError("Speak or type a task of up to 6000 characters")
     if mode not in ("auto", "web", "code"):
@@ -39,7 +39,7 @@ def create_voice_job(store, goal, mode, parent_id):
     return store.create(goal, "auto", False, parent_id=parent_id,
                         network_allowed=web, deep_research=web and "deep research" in goal.casefold(),
                         new_project=code and not continuing, continue_source=continuing,
-                        output_check="auto")
+                        output_check="auto", voice_request_id=request_id)
 
 
 def voice_state(store, job_id):
