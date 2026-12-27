@@ -6,8 +6,10 @@ import CryptoKit
 if CommandLine.arguments.contains("--self-test") {
     coreTests()
     macCoreTests()
+    macVisualTests()
     exit(0)
 }
+if CommandLine.arguments.contains("--mac-ocr-check") { macOCRTest(); exit(0) }
 if CommandLine.arguments.contains("--mac-launch-check") { macLaunchTest() }
 if CommandLine.arguments.contains("--api-check") { nativeAPITest() }
 if CommandLine.arguments.contains("--quit-existing") {
@@ -68,6 +70,11 @@ final class Wake: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpeechSyn
     private let toggle = NSMenuItem(title:"Enable listening",action:#selector(change),keyEquivalent:"")
     private let api = LocalAPI()
     private let mac = MacController()
+    private var voiceReviewWork:DispatchWorkItem?
+    private var voiceReviewPhrase = ""
+    private var sessionActive = true
+    private var screenAwake = true
+    private let voiceApprovalItem = NSMenuItem(title:"Voice action approvals",action:#selector(changeVoiceApproval),keyEquivalent:"")
     private var job: String?
     private var previous: String?
     private var speakJob: String?
@@ -102,6 +109,14 @@ final class Wake: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpeechSyn
             self?.setStatus(status); self?.activity.stringValue = detail
         }
         mac.completed = { [weak self] message, ok in self?.completeMac(message,ok:ok) }
+        mac.reviewVoice = { [weak self] message in
+            guard let self=self else { return }
+            self.stopAudio()
+            if self.speak.state == .on { self.synthesizer.speak(AVSpeechUtterance(string:message)) }
+            else { self.resumeWake() }
+        }
+        mac.voiceApprovalsEnabled = UserDefaults.standard.object(forKey:"voiceMacApprovals") == nil || UserDefaults.standard.bool(forKey:"voiceMacApprovals")
+        voiceApprovalItem.state = mac.voiceApprovalsEnabled ? .on : .off
         if CommandLine.arguments.contains("--window-check") {
             window.makeKeyAndOrderFront(nil)
             window.contentView?.layoutSubtreeIfNeeded()
@@ -110,12 +125,20 @@ final class Wake: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpeechSyn
             DispatchQueue.main.async { NSApp.terminate(nil) }
             return
         }
+        MacAppCatalog.shared.start()
+        NSWorkspace.shared.notificationCenter.addObserver(self,selector:#selector(macSessionInactive(_:)),name:NSWorkspace.sessionDidResignActiveNotification,object:nil)
+        NSWorkspace.shared.notificationCenter.addObserver(self,selector:#selector(macSessionInactive(_:)),name:NSWorkspace.screensDidSleepNotification,object:nil)
+        NSWorkspace.shared.notificationCenter.addObserver(self,selector:#selector(macSessionActive(_:)),name:NSWorkspace.sessionDidBecomeActiveNotification,object:nil)
+        NSWorkspace.shared.notificationCenter.addObserver(self,selector:#selector(macSessionActive(_:)),name:NSWorkspace.screensDidWakeNotification,object:nil)
         item = NSStatusBar.system.statusItem(withLength:NSStatusItem.variableLength)
         let menu = NSMenu()
         menu.addItem(menuStatus); menu.addItem(.separator())
         let open = NSMenuItem(title:"Show Floki",action:#selector(show),keyEquivalent:"")
         open.target = self; toggle.target = self
         menu.addItem(open); menu.addItem(toggle)
+        voiceApprovalItem.target=self; menu.addItem(voiceApprovalItem)
+        let visual = NSMenuItem(title:"Enable Mac visual permission…",action:#selector(visualPermission),keyEquivalent:"")
+        visual.target=self; menu.addItem(visual)
         let dashboard = NSMenuItem(title:"Open web workspace",action:#selector(openDashboard),keyEquivalent:"")
         dashboard.target = self; menu.addItem(dashboard)
         menu.addItem(withTitle:"Quit Floki",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
@@ -241,7 +264,33 @@ final class Wake: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpeechSyn
         if speak.state == .off && synthesizer.isSpeaking { synthesizer.stopSpeaking(at:.immediate) }
     }
 
+    @objc private func macSessionInactive(_ notification:Notification) {
+        if notification.name == NSWorkspace.screensDidSleepNotification { screenAwake=false } else { sessionActive=false }
+        if mac.active { mac.cancel() }
+        stopAudio(); synthesizer.stopSpeaking(at:.immediate)
+    }
+    @objc private func macSessionActive(_ notification:Notification) {
+        if notification.name == NSWorkspace.screensDidWakeNotification { screenAwake=true } else { sessionActive=true }
+        if sessionActive && screenAwake { resumeWake() }
+    }
+    @objc private func changeVoiceApproval() {
+        guard !mac.active else { return }
+        mac.voiceApprovalsEnabled.toggle()
+        UserDefaults.standard.set(mac.voiceApprovalsEnabled,forKey:"voiceMacApprovals")
+        voiceApprovalItem.state = mac.voiceApprovalsEnabled ? .on : .off
+    }
+    @objc private func visualPermission() {
+        guard !mac.active else { return }
+        if #available(macOS 14.0,*) {
+            if CGPreflightScreenCaptureAccess() { setStatus("Visual permission granted") }
+            else {
+                _ = CGRequestScreenCaptureAccess()
+                setStatus("Allow Floki Wake in Screen & System Audio Recording")
+            }
+        } else { setStatus("Visual control requires macOS 14 or newer") }
+    }
     private func stopAudio() {
+        voiceReviewWork?.cancel(); voiceReviewWork=nil; voiceReviewPhrase=""
         generation += 1
         silence?.cancel(); idle?.cancel()
         if tapped { engine.stop(); engine.inputNode.removeTap(onBus:0); tapped = false }
@@ -277,8 +326,9 @@ final class Wake: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpeechSyn
     private func resumeWake() {
         stopAudio(); capturing = false; wakeInSession = false
         updateControls()
-        guard enabled, permissionGranted, !submitting, !synthesizer.isSpeaking else { return }
-        setStatus(busy ? "Working · say “Floki” to show" : "Say “Floki”",live:true)
+        guard enabled, permissionGranted, sessionActive, screenAwake, !submitting, !synthesizer.isSpeaking else { return }
+        if let challenge=mac.voiceChallenge { setStatus("Say “Floki approve \(challenge)” or cancel",live:true) }
+        else { setStatus(busy ? "Working · say “Floki stop” to cancel" : "Say “Floki”",live:true) }
         listen()
     }
     private func beginCapture() {
@@ -298,7 +348,7 @@ final class Wake: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpeechSyn
         idle = timer; DispatchQueue.main.asyncAfter(deadline:.now()+15,execute:timer)
     }
     private func listen() {
-        guard enabled, permissionGranted, !submitting else { return }
+        guard enabled, permissionGranted, sessionActive, screenAwake, !submitting else { return }
         guard let speech = recognizer, speech.supportsOnDeviceRecognition, speech.isAvailable else {
             setStatus("On-device English speech unavailable")
             capturing = false; updateControls()
@@ -311,7 +361,7 @@ final class Wake: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpeechSyn
         }
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.requiresOnDeviceRecognition = true; request.shouldReportPartialResults = true
-        request.contextualStrings = ["Floki"]
+        request.contextualStrings = ["Floki","WhatsApp","Floki stop","Floki cancel"] + (mac.voiceChallenge.map {["Floki approve "+$0]} ?? [])
         let token = generation
         input.installTap(onBus:0,bufferSize:1024,format:format) { buffer,_ in request.append(buffer) }
         tapped = true
@@ -349,11 +399,32 @@ final class Wake: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpeechSyn
     }
     private func recognized(_ words:String,final:Bool) {
         if busy {
-            if wakeCommand(words) != nil {
-                NSApp.activate(ignoringOtherApps:true); window.deminiaturize(nil); window.makeKeyAndOrderFront(nil)
-                retry(after:0.4)
+            guard let remainder=wakeCommand(words) else { voiceReviewWork?.cancel(); voiceReviewPhrase=""; return }
+            if mac.active {
+                let decision=macVoiceDecision(remainder,challenge:mac.voiceChallenge)
+                if decision == false { stopAudio(); mac.cancel(); return }
+                if decision == true,mac.voiceApprovalsEnabled,let challenge=mac.voiceChallenge {
+                    let phrase=remainder
+                    if !final && phrase == voiceReviewPhrase { return }
+                    voiceReviewWork?.cancel(); voiceReviewPhrase=phrase
+                    let token=generation
+                    let work=DispatchWorkItem { [weak self] in
+                        guard let self=self,self.generation == token,self.mac.voiceChallenge == challenge else { return }
+                        self.stopAudio()
+                        _ = self.mac.voiceReview(phrase)
+                        self.resumeWake()
+                    }
+                    voiceReviewWork=work
+                    if final { work.perform() } else { DispatchQueue.main.asyncAfter(deadline:.now()+1.2,execute:work) }
+                    return
+                }
+                voiceReviewWork?.cancel(); voiceReviewPhrase=""
+                if remainder.lowercased() == "show" { NSApp.activate(ignoringOtherApps:true); window.deminiaturize(nil); window.makeKeyAndOrderFront(nil) }
+                return
             }
-            return
+            if macVoiceDecision(remainder,challenge:nil) == false { stopAudio(); mutate("cancel",body:[:]); return }
+            NSApp.activate(ignoringOtherApps:true); window.deminiaturize(nil); window.makeKeyAndOrderFront(nil)
+            retry(after:0.4); return
         }
         var command = words
         if !capturing {
@@ -396,18 +467,14 @@ final class Wake: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpeechSyn
         lastDisplay = ""; resumeWake()
     }
     private func submit(_ text:String) {
-        guard !busy, !submitting, !uncertain else { return }
+        guard !busy, !submitting, !uncertain,sessionActive,screenAwake else { return }
         guard !text.isEmpty, text.count <= 6000 else { setStatus("Speak or type a shorter task"); return }
         let selection = max(0,mode.indexOfSelectedItem)
-        let opening = text.range(of:#"^\s*(open|launch|start|switch to)\s+"#,options:[.regularExpression,.caseInsensitive]) != nil
-        let launch = (selection == 0 || selection == 3) && opening ? macLaunch(text,apps:installedMacApps()) : nil
-        if selection == 3 || launch != nil {
-            if opening && launch == nil {
-                answer.string = "Name an installed Mac application exactly, or switch to Auto for web and sandbox tasks."
-                resumeWake(); return
-            }
-            if launch == nil && !mac.hasTarget {
-                answer.string = "Start by saying “Floki, open Calculator” or name another installed application."
+        let opening = macOpening(text)
+        let stages=(selection == 3 || (selection == 0 && opening)) ? macStages(text,apps:installedMacApps(),hasTarget:selection == 3 && mac.hasTarget) : nil
+        if selection == 3 || stages != nil {
+            guard let stages=stages else {
+                answer.string = "Name installed Mac apps exactly (including later app switches), or switch to Auto for web and sandbox tasks. Start with “Floki, open WhatsApp”."
                 resumeWake(); return
             }
             stopAudio(); capturing = false; busy = true; job = nil; speakJob = nil
@@ -415,7 +482,7 @@ final class Wake: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpeechSyn
             mode.selectItem(at:3)
             answer.string = ""; lastDisplay = ""; activity.stringValue = ""
             updateControls(); resumeWake()
-            mac.start(text,launch:launch,window:window)
+            mac.start(text,stages:stages,window:window)
             return
         }
         stopAudio(); capturing = false; submitting = true; updateControls()
@@ -445,7 +512,7 @@ final class Wake: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpeechSyn
         stopAudio(); busy = false; submitting = false; approval = nil
         answer.string = message; lastDisplay = message; activity.stringValue = ""
         setStatus(ok ? "Mac task returned" : "Mac task stopped"); updateControls()
-        if speak.state == .on && ok && !message.isEmpty {
+        if speak.state == .on && !message.isEmpty {
             synthesizer.speak(AVSpeechUtterance(string:String(message.prefix(1800))))
         } else { resumeWake() }
     }

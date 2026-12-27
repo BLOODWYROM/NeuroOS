@@ -23,5 +23,13 @@ if ! docker --host "unix://$socket" info >/dev/null 2>&1; then
 fi
 bash deployment/macos/build-wake.sh
 .venv/bin/python -m neuroos.macos_login reload
+if [[ "${FLOKI_INSTALL_VISION:-0}" == 1 ]]; then
+  export OLLAMA_HOST=127.0.0.1:11434 OLLAMA_NO_CLOUD=1
+  for i in {1..60}; do
+    curl --max-time 3 -fsS http://127.0.0.1:11434/api/tags >/dev/null 2>&1 && break
+    sleep 1
+  done
+  ollama show qwen2.5vl:3b >/dev/null 2>&1 || ollama pull qwen2.5vl:3b
+fi
 open "$PWD/memory/Floki Wake.app"
 echo 'Native Floki updated. Say “Floki” followed by your task.'

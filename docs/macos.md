@@ -111,3 +111,94 @@ New chat forgets the selected app. No dashboard opens for native tasks.
 CI builds the signed-local native app, runs parser and policy self-tests, and
 opens the real Calculator on a disposable macOS runner. It does not edit TCC
 or claim to test microphone recognition or privileged AX input on your Mac.
+
+## Native visual and voice app control
+
+The My Mac controller now resolves applications from a fresh scan of the standard
+Applications folders and your Desktop (including application aliases), running
+apps and Spotlight's local application index. Newly installed apps do not need a
+hard-coded integration. Duplicate names require disambiguation, and Spotlight
+may need time to index an unusual location. Floki launches the verified bundle
+using NSWorkspace, not a model-supplied command.
+
+On macOS 14 or newer, grant Floki Wake **Screen & System Audio Recording** in
+Privacy & Security as well as **Accessibility**, **Microphone** and **Speech
+Recognition**. The first in-app task can request Screen Recording. The menu bar
+also has **Enable Mac visual permission…**. Floki captures only the selected
+foreground application's ordinary window through ScreenCaptureKit. The Apple
+Vision framework recognizes visible text locally. When installed, the local
+`qwen2.5vl:3b` model receives the bounded window image for pixel-level planning:
+
+```bash
+FLOKI_INSTALL_VISION=1 bash deployment/macos/update-voice.sh
+```
+
+The extra model requires a multi-gigabyte download, disk space and enough RAM.
+Without it, Floki still uses Accessibility and local OCR-target actions; the
+text model never receives raw screenshot bytes. Only local Ollama receives
+vision data, and Floki does not use cloud image APIs. Run a trusted local-only
+Ollama service. Sensitive detected windows and secure input are blocked, but
+OCR and heuristic filtering are imperfect; avoid confidential content.
+
+Supported physical actions include clicking a unique OCR text label, pixel
+click/double-click, drag, scroll, literal Unicode text and a limited set of
+navigation/editing shortcuts. The visual model is needed for arbitrary pixel
+planning, not for exact OCR-label clicks or direct keyboard requests. Each
+physical action is scoped to the verified foreground process and window,
+reviewed, re-observed and checked for changes before dispatch. No global HID
+fallback, clipboard access, arbitrary scripts, unrestricted hotkeys or TCC
+bypass. Protected apps and security dialogs remain blocked. Some custom apps
+ignore process-addressed input events; Floki stops or reports uncertainty
+rather than escalating to global input.
+
+Explicit app sequences such as “Open TextEdit and type Hello then open
+Calculator” run up to four stages, with a maximum of 24 actions per stage and
+48 total. Stage results are labeled observations, not guaranteed completion.
+My Mac stays selected for follow-up commands. Say “Floki stop” to cancel while
+listening. App focus changes, screen sleep and user-session changes stop work.
+
+### Hands-free review and communication
+
+Say “Floki, open WhatsApp” (if the native app is installed and signed in).
+Then say “Floki, send a text to Alex saying I'll be there at five” or
+“Floki, video call Alex”. Floki attempts to find the named contact and compose
+the requested action through the app's accessible/visual UI. A recognized
+Send or Call control requires explicit communication intent and visible
+recipient/message evidence; if uncertain Floki stops. Other physical actions
+are also individually reviewed, and the approval sheet displays the exact
+operation, goal, observed context, and window screenshot with click markers
+when available. Continue only when the actual recipient, message and control
+are correct. These are UI-driven workflows, not private WhatsApp APIs or
+guaranteed provider-specific integrations.
+
+For a hands-free review, say the exact one-time phrase displayed and spoken
+by Floki, for example “Floki approve amber cedar river” (real phrases are
+random, expire after 90 seconds and are single-use). Say “Floki cancel” to
+reject. A bare “yes” never approves. The recognizer pauses while Floki speaks;
+voice approval is a user-present confirmation, NOT authentication or speaker
+verification. Anyone near the microphone could repeat the phrase. Disable
+**Voice action approvals** in the menu bar and use the click approval if other
+people can hear your Mac. Do not leave the microphone and unlocked app
+unattended. Floki cannot sign into apps, bypass their permissions, access secure
+fields, or silently initiate sensitive external actions.
+
+### Additional acceptance checks
+
+1. Install or copy a harmless app into Desktop or Applications, say “Floki,
+   open [exact app name]” without restarting Floki, and verify the launched app.
+2. In a scratch document, test “Floki, click [unique visible label]” and
+   “Floki, press tab”, accept one exact voice challenge, and check the state.
+3. Decline a proposed visual click. Repeat, change the window during review,
+   then approve; changed content must prevent dispatch.
+4. Try the explicit two-app sequence above. Say “Floki stop” during a task.
+5. In a signed-in messenger, send a harmless test message to yourself or a
+   consenting test contact. Check the recipient and exact text before approving.
+   Do not test by contacting anyone without authorization.
+6. Test calls only with a consenting contact. Verify the call screen before
+   reporting success.
+
+CI tests the actual native build, real Calculator launch, Apple Vision OCR on
+a rendered image, action validation, review freshness, voice phrase parsing,
+and local planner/API contracts. It cannot grant or bypass your Mac's
+Accessibility, Screen Recording, microphone or account permissions. Live
+messaging, calling and arbitrary app compatibility require user-present testing.

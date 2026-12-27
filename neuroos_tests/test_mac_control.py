@@ -28,7 +28,7 @@ class PlannerTests(unittest.TestCase):
     def test_untrusted_context_and_limits(self):
         for mutation in (lambda x:x["elements"].append(copy.deepcopy(x["elements"][0])),
                          lambda x:x["elements"][0].update(actions=["shell"]),
-                         lambda x:x.update(history=["x"]*13),
+                         lambda x:x.update(history=["x"]*25),
                          lambda x:x.update(goal="x"*6001),
                          lambda x:x["elements"][0].update(actions=[{}])):
             context=copy.deepcopy(CONTEXT)
@@ -80,3 +80,61 @@ class MacHTTPTests(unittest.TestCase):
         self.assertEqual(status,200)
         self.assertEqual(data,{"action":"press","element":2})
         plan.assert_called_once()
+
+
+class VisualPlannerTests(unittest.TestCase):
+    def context(self):
+        import base64, io
+        from PIL import Image
+        buffer=io.BytesIO()
+        Image.new("RGB",(128,96),"white").save(buffer,"JPEG")
+        context=copy.deepcopy(CONTEXT)
+        context["visual"]={"width":128,"height":96,"image":base64.b64encode(buffer.getvalue()).decode(),
+                           "ocr":[{"id":1,"text":"Send","x":500,"y":500}]}
+        context["keyboard"]=True
+        return context
+
+    def test_visual_limits_and_no_arbitrary_keyboard(self):
+        ctx=self.context()
+        self.assertEqual(validate_context(ctx),ctx)
+        self.assertEqual(validate_proposal({"action":"click_ocr","visual_id":1},ctx)["visual_id"],1)
+        self.assertEqual(validate_proposal({"action":"drag","x":10,"y":10,"to_x":999,"to_y":999},ctx,vision=True)["action"],"drag")
+        self.assertEqual(validate_proposal({"action":"key","key":"return"},ctx)["key"],"return")
+        for bad in [{"action":"click_point","x":12,"y":80},{"action":"click_ocr","visual_id":2},
+                    {"action":"key","key":"cmd+q"},{"action":"type_text","text":"hello\n"},
+                    {"action":"scroll_view","direction":"left"},{"action":"click_ocr","visual_id":True}]:
+            with self.subTest(bad=bad),self.assertRaises(ValueError):
+                validate_proposal(bad,ctx)
+        for bad in [{"action":"click_point","x":1000,"y":1},{"action":"click_point","x":True,"y":1}]:
+            with self.assertRaises(ValueError):
+                validate_proposal(bad,ctx,vision=True)
+        ctx["keyboard"]=False
+        with self.assertRaises(ValueError):
+            validate_proposal({"action":"key","key":"return"},ctx)
+
+    def test_invalid_image_and_context(self):
+        for mutation in (lambda c:c["visual"].update(image="invalid!"),
+                         lambda c:c["visual"].update(width=1601),
+                         lambda c:c["visual"].update(width=100),
+                         lambda c:c["visual"]["ocr"].append(copy.deepcopy(c["visual"]["ocr"][0])),
+                         lambda c:c["visual"]["ocr"][0].update(x=0)):
+            context=self.context()
+            mutation(context)
+            with self.assertRaises(ValueError):
+                validate_context(context)
+
+    @patch("neuroos.mac_control.ollama_status")
+    @patch("neuroos.mac_control.worker_status")
+    @patch("neuroos.mac_control.LocalModelPlanner")
+    def test_local_vision_only_and_ocr_fallback(self,planner,status,tags):
+        status.return_value={"state":"online","capabilities":{"default_model":"qwen2.5:3b-instruct","model_port":11434}}
+        tags.return_value={"available":True,"installed_models":["qwen2.5vl:3b"]}
+        planner.return_value.request.return_value={"message":{"content":'{"action":"click_point","x":500,"y":500}'}}
+        ctx=self.context()
+        self.assertEqual(plan_mac("unused",ctx)["action"],"click_point")
+        self.assertEqual(planner.return_value.request.call_args.args[0]["messages"][1]["images"],[ctx["visual"]["image"]])
+        tags.return_value={"available":True,"installed_models":["qwen2.5:3b-instruct"]}
+        planner.return_value.request.return_value={"message":{"content":'{"action":"click_ocr","visual_id":1}'}}
+        self.assertEqual(plan_mac("unused",ctx)["action"],"click_ocr")
+        self.assertNotIn("images",planner.return_value.request.call_args.args[0]["messages"][1])
+        self.assertNotIn(ctx["visual"]["image"],planner.return_value.request.call_args.args[0]["messages"][1]["content"])

@@ -49,6 +49,9 @@ if ! ready; then
   ready || { tail -15 "$temp/ollama.log" >&2; exit 1; }
 fi
 ollama show "$model" >/dev/null 2>&1 || ollama pull "$model"
+if [[ "${FLOKI_INSTALL_VISION:-0}" == 1 ]]; then
+  ollama show qwen2.5vl:3b >/dev/null 2>&1 || ollama pull qwen2.5vl:3b
+fi
 
 echo "3/5   Preparing isolated browser and terminal images"
 unset DOCKER_CONTEXT DOCKER_TLS_VERIFY DOCKER_CERT_PATH DOCKER_HOST

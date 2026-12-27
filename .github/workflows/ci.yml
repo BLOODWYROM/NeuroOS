@@ -246,6 +246,7 @@ jobs:
           bash deployment/macos/build-wake.sh
           "memory/Floki Wake.app/Contents/MacOS/FlokiWake" --window-check
           "memory/Floki Wake.app/Contents/MacOS/FlokiWake" --mac-launch-check
+          "memory/Floki Wake.app/Contents/MacOS/FlokiWake" --mac-ocr-check
       - name: Run Mac startup, streaming, recovery, publishing and artifact tests
         run: |
           python -m venv .venv

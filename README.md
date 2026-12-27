@@ -159,7 +159,12 @@ With the native voice installation, say “Floki, open Calculator” or
 Accessibility actions, with exact approval for general mutations. See the
 [native controller guide and acceptance test](docs/macos.md#native-floki-wake--my-mac-mode).
 App-specific support varies; macOS Accessibility permission is required for
-in-app automation.
+in-app automation. On macOS 14+, enable screen recording for visual OCR
+control, and optionally install the local image model via
+`FLOKI_INSTALL_VISION=1 bash deployment/macos/update-voice.sh`.
+Floki can discover newly installed apps, run explicitly named app sequences,
+and review supported actions through one-time spoken approval phrases. See
+[the visual and voice controller guide](docs/macos.md#native-visual-and-voice-app-control).
 
 ## Engineering workspace and optional sandbox
 

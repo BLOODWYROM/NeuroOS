@@ -345,7 +345,7 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_p
                 if self.headers.get("Content-Type","").split(";")[0]!="application/json":
                     raise ValueError("JSON required")
                 size=int(self.headers.get("Content-Length","0"))
-                if not 2<=size<=(1_100_000 if path=="/api/work/jobs" else 256_000 if path=="/api/work/mac-plan" else 720_000 if path.endswith("/computer") else 650_000 if path.endswith(("/revise","/revise-office","/writing")) else 65_536):
+                if not 2<=size<=(1_100_000 if path=="/api/work/jobs" else 1_000_000 if path=="/api/work/mac-plan" else 720_000 if path.endswith("/computer") else 650_000 if path.endswith(("/revise","/revise-office","/writing")) else 65_536):
                     raise ValueError("Request body size invalid")
                 data=json.loads(self.rfile.read(size))
                 if not isinstance(data,dict):raise ValueError("Expected a JSON object")
