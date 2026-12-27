@@ -89,3 +89,39 @@ class LoginTests(unittest.TestCase):
             login.configure(self.config)
         self.assertEqual(ctl.call_count, 1)
         self.assertFalse(login.PLIST.exists())
+
+    def test_docker_login_pins_worker_settings_and_rejects_policy_changes(self):
+        import hashlib
+        policy = login.PLIST.parent / "browser profile.json"
+        policy.parent.mkdir(parents=True)
+        policy.write_text('{"defaultAction":"SCMP_ACT_ERRNO","syscalls":[]}')
+        tools = dict(sandbox="sha256:"+"1"*64,browser="sha256:"+"2"*64,
+                     socket="/some path/docker.sock",policy=str(policy),
+                     digest=hashlib.sha256(policy.read_bytes()).hexdigest())
+        cfg = login.definition(login.ROOT, sys.executable, "/bin/ollama", "local", tools)
+        login.save(login.PLIST, cfg)
+        loaded = login.login_tools(login.current(login.PLIST))
+        self.assertEqual(loaded, tools)
+        args = login.commands(sys.executable, "/bin/ollama", "local", loaded)
+        self.assertEqual(args["worker"][-8:], ["--docker-socket",tools["socket"],
+            "--sandbox-image",tools["sandbox"],"--live-browser-image",tools["browser"],
+            "--browser-seccomp",str(policy)])
+        self.assertNotIn("--docker-socket",args["dashboard"])
+        with self.assertRaises(ValueError):
+            login.docker_options(dict(tools, browser="image:latest"))
+        policy.write_text('{"defaultAction":"SCMP_ACT_ERRNO","syscalls": []}')
+        with self.assertRaisesRegex(ValueError,"policy changed"):
+            login.docker_options(tools)
+
+    @patch.object(login,"dashboard_state",return_value="online")
+    @patch.object(login,"ollama_status",return_value={"available":True,"installed_models":["local"]})
+    @patch.object(login,"worker_status")
+    def test_docker_install_cannot_report_plain_worker_as_ready(self, worker, *_):
+        caps = dict(models=["local"],browser=True,sandbox=True,sandbox_image="python",
+                    browser_image="chromium",browser_policy="expected")
+        worker.return_value = {"state":"online","capabilities":caps}
+        tools = dict(sandbox="python", browser="chromium", digest="expected")
+        self.assertEqual(login.health("local",tools)["worker"],"online")
+        for key in ("browser","sandbox","browser_image","sandbox_image","browser_policy"):
+            with patch.dict(caps,{key:False}):
+                self.assertEqual(login.health("local",tools)["worker"],"different tools")

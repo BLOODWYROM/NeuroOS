@@ -49,7 +49,7 @@ tool execution or complete answer latency.
 
 ## Verification
 
-The local suite discovers 216 tests. Twelve integration cases require a
+The local suite discovers 218 tests. Twelve integration cases require a
 different runtime on this editing host, including a Unix socket and real
 graphical desktops. Check the **push** workflow for the
 commit being evaluated. The pull-request workflow omits live inference.
@@ -59,7 +59,7 @@ X11 desktop takeover, private test-site login persistence, VM boot and file isol
 The push workflow also tests one approved application launch with local
 vision. Check each workflow result before relying on that model. The real model scenario tests approval, a reopened
 queue and numeric group totals from a CSV. It does not measure broad agent
-intelligence. A separate macOS 15 job runs regression tests, Chromium against
+intelligence. Separate macOS jobs build the wake app, check phrase matching and run regression tests, Chromium against
 a local SmolLM2 135M model, and real launchd install, repeat install, status
 and removal checks. No microphone activation, macOS host control, third-party provider accounts or public
 deployments were exercised.

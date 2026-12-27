@@ -1,5 +1,6 @@
 """Per-user login service for the local Floki checkout. No microphone access."""
 import argparse
+import hashlib
 import http.client
 import json
 import os
@@ -21,10 +22,33 @@ ROOT = Path(__file__).resolve().parents[1]
 PLIST = Path.home() / "Library" / "LaunchAgents" / (LABEL + ".plist")
 DEFAULT_MODEL = "qwen2.5:3b-instruct"
 MODULE = "neuroos.macos_login"
+TOOL_ENV = "FLOKI_LOGIN_TOOLS"
+WAKE_APP = ROOT / "memory" / "Floki Wake.app"
 
 
-def definition(root, python, ollama, model):
-    return {
+def docker_options(tools, verify=False):
+    """Allow only explicit pinned images and a deny-default browser policy."""
+    from .sandbox import DockerConfig, DockerSandbox
+    if not isinstance(tools, dict) or set(tools) != {"sandbox", "browser", "socket", "policy", "digest"}:
+        raise ValueError("Invalid login tool settings")
+    sandbox = DockerConfig(tools["sandbox"], tools["socket"])
+    browser = DockerConfig(tools["browser"], tools["socket"], seccomp_profile=tools["policy"])
+    if hashlib.sha256(Path(browser.seccomp_profile).read_bytes()).hexdigest() != tools["digest"]:
+        raise ValueError("Browser policy changed. Run the Mac installer again.")
+    if verify:
+        DockerSandbox(sandbox).preflight()
+        DockerSandbox(browser).preflight()
+    return ["--docker-socket", sandbox.socket, "--sandbox-image", sandbox.image,
+            "--live-browser-image", browser.image, "--browser-seccomp", browser.seccomp_profile]
+
+
+def login_tools(config):
+    raw = config.get("EnvironmentVariables", {}).get(TOOL_ENV)
+    return json.loads(raw) if raw else None
+
+
+def definition(root, python, ollama, model, tools=None):
+    config = {
         "Label": LABEL,
         "ProgramArguments": [str(python), "-m", MODULE, "run", "--ollama", str(ollama),
                              "--model", model],
@@ -40,6 +64,12 @@ def definition(root, python, ollama, model):
         "Umask": 0o077,
         "StandardErrorPath": str(root / "memory" / "login.log"),
     }
+    if tools is not None:
+        docker_options(tools)
+        env = config["EnvironmentVariables"]
+        env["PATH"] = "/Applications/Docker.app/Contents/Resources/bin:" + env["PATH"]
+        env[TOOL_ENV] = json.dumps(tools, sort_keys=True)
+    return config
 
 
 def dashboard_state():
@@ -58,12 +88,19 @@ def dashboard_state():
     return "port 8765 busy"
 
 
-def health(model):
+def health(model, tools=None):
     local = ollama_status()
-    worker = worker_status(ROOT / "memory/work")
+    worker = worker_status(ROOT / "memory/work", operator=True)
     state = worker["state"]
     if state == "online" and model not in worker["capabilities"].get("models", []):
         state = "different model"
+    if tools and state == "online":
+        caps = worker["capabilities"]
+        if not (caps.get("browser") and caps.get("sandbox") and
+                caps.get("sandbox_image") == tools["sandbox"] and
+                caps.get("browser_image") == tools["browser"] and
+                caps.get("browser_policy") == tools["digest"]):
+            state = "different tools"
     return {
         "dashboard": dashboard_state(),
         "worker": state,
@@ -72,12 +109,12 @@ def health(model):
     }
 
 
-def commands(python, ollama, model):
+def commands(python, ollama, model, tools=None):
     return {
         "dashboard": [python, "-m", "neuroos", "dashboard", "--no-browser"],
         "Ollama": [ollama, "serve"],
         "worker": [python, "-m", "neuroos", "worker", "--model", model,
-                   "--research", "--concurrency", "2"],
+                   "--research", "--concurrency", "2"] + (docker_options(tools) if tools else []),
     }
 
 
@@ -111,7 +148,11 @@ def supervise(ollama, model):
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     signal.signal(signal.SIGINT, lambda *_: stop.set())
     children = {}
-    args = commands(sys.executable, ollama, model)
+    tools = json.loads(os.environ[TOOL_ENV]) if TOOL_ENV in os.environ else None
+    args = commands(sys.executable, ollama, model, tools)
+    if tools:
+        subprocess.run(["/usr/bin/open", "-gj", "-a", "Docker"], check=False)
+        subprocess.run(["/usr/bin/open", "-g", str(WAKE_APP)], check=False)
     retry = {}
     warmed = False
     bootstrap_deadline = time.monotonic() + 15
@@ -212,10 +253,10 @@ def configure(config):
         raise
 
 
-def report(model, timeout):
+def report(model, timeout, tools=None):
     deadline = time.monotonic() + timeout
     while True:
-        states = health(model)
+        states = health(model, tools)
         ready = all(state == "online" for state in states.values())
         if ready or time.monotonic() >= deadline:
             print(", ".join(f"{k} {v}" for k, v in states.items()))
@@ -228,7 +269,10 @@ def main():
     parser.add_argument("action", choices=("install", "status", "uninstall", "run"))
     parser.add_argument("--model", default=DEFAULT_MODEL)
     parser.add_argument("--ollama", type=Path)
+    parser.add_argument("--mac-tools", nargs=4, metavar=("SANDBOX", "BROWSER", "SOCKET", "POLICY"))
     args = parser.parse_args()
+    if args.mac_tools and args.action != "install":
+        parser.error("--mac-tools is only available during installation")
     if sys.platform != "darwin" or os.getuid() == 0:
         parser.error("Run as your regular macOS login user, without sudo.")
     if args.action == "run":
@@ -247,7 +291,7 @@ def main():
             return 1
         loaded = launchctl("print", f"gui/{os.getuid()}/{LABEL}", check=False)
         print("Login service loaded." if loaded else "Login service is not loaded.")
-        return 0 if report(config["ProgramArguments"][-1], 0) and loaded else 1
+        return 0 if report(config["ProgramArguments"][-1], 0, login_tools(config)) and loaded else 1
 
     if sys.prefix == sys.base_prefix or not (ROOT / "pyproject.toml").is_file():
         parser.error("Use .venv/bin/python from the Floki checkout.")
@@ -262,9 +306,17 @@ def main():
     if states["Ollama"].startswith("missing"):
         parser.error(f"Ollama needs {args.model}. Choose an installed model with --model.")
     (ROOT / "memory").mkdir(mode=0o700, exist_ok=True)
-    configure(definition(ROOT, sys.executable, ollama, args.model))
+    tools = None
+    if args.mac_tools:
+        sandbox, browser, socket, policy = args.mac_tools
+        if not (WAKE_APP / "Contents/MacOS/FlokiWake").is_file():
+            parser.error("Build the wake app before enabling Mac tools")
+        tools = dict(sandbox=sandbox, browser=browser, socket=socket, policy=policy,
+                     digest=hashlib.sha256(Path(policy).read_bytes()).hexdigest())
+        docker_options(tools, verify=True)
+    configure(definition(ROOT, sys.executable, ollama, args.model, tools))
     print("Floki login startup installed. Checking services…", flush=True)
-    if report(args.model, 45):
+    if report(args.model, 120 if tools else 45, tools):
         print("Ready at http://127.0.0.1:8765")
         return 0
     print("Startup installed but not ready. Check memory/login.log and Ollama's installed models.")

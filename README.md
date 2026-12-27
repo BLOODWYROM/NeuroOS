@@ -62,6 +62,39 @@ For repository work, operators can review an exact patch offline and authorize
 a [GitHub draft pull request](docs/sandbox-engineering.md#reviewed-github-drafts).
 The model has no publication credentials.
 
+## Mac setup with Docker and voice wake
+
+From this branch in a trusted checkout, finish active jobs and close any
+manually started Floki dashboard and worker first. Then run once as your
+normal Mac user.
+
+```bash
+bash deployment/macos/setup.sh
+```
+
+The installer can install Homebrew, Python 3.12, Ollama and Docker Desktop,
+download Qwen 2.5 3B and local browser images, and build a local menu-bar
+app using the Mac command line developer tools. Complete Docker's first-run
+prompts yourself. The installer checks a real isolated Python command and a
+Chromium session before activating the login worker. The worker reuses the
+same local workspace and can resume authorized schedules. Docker Desktop
+and the wake app are opened on login. This local evaluation uses the
+repository's browser test image and needs a functioning Docker Desktop
+Linux engine. Existing workers running outside the login service must
+be stopped separately. The Mac installer enables public browsing with
+per-job consent and approved commands inside offline containers only.
+
+Allow microphone and speech recognition for **Floki Wake**. It listens
+while enabled, requires on-device English (US) recognition and never
+saves audio or sends a prompt. A recognized “Floki” brings the matching
+Safari tab forward or opens it. Allow Safari automation to reuse the tab.
+If denied, it opens the dashboard in the default browser instead. Use
+the **Floki** menu-bar item to see the recognition state, pause persistently,
+or quit until next login. Recognition can miss a word or trigger by mistake.
+For unsupported speech configurations use the Vocal Shortcuts option below.
+The login uninstall command below stops future launches. Quit the menu app
+separately and close Docker Desktop when you no longer need them.
+
 ## Optional macOS startup
 
 From your working local checkout with the virtual environment and Ollama already
@@ -80,7 +113,7 @@ background, including after your next graphical login. It starts the dashboard
 without opening a browser, waits for the installed model before launching the
 worker, and uses the existing memory directory. This worker enables opt-in research
 and two concurrent jobs. Previously authorized scheduled work can run at login.
-Custom worker flags, Terminal secrets, Docker and VM settings are not imported.
+The basic install command omits Docker and voice wake. It replaces an existing Mac tools configuration. Terminal secrets and VM settings are not imported.
 
 To bring up Floki by voice, open `http://127.0.0.1:8765` in Safari, use
 **File → Add to Dock** and name it **Floki**. In Shortcuts create **Wake Floki**

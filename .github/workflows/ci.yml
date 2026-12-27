@@ -233,7 +233,7 @@ jobs:
           done
 
   macos-login:
-    runs-on: macos-15
+    runs-on: ${{ github.event_name == 'push' && 'macos-26' || 'macos-15' }}
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
@@ -241,7 +241,9 @@ jobs:
         with:
           python-version: "3.12"
       - name: Build and verify the local wake app without using a microphone
-        run: bash deployment/macos/build-wake.sh
+        run: |
+          bash -n deployment/macos/setup.sh
+          bash deployment/macos/build-wake.sh
       - name: Run Mac startup, streaming, recovery, publishing and artifact tests
         run: |
           python -m venv .venv
