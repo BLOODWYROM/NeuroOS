@@ -120,6 +120,7 @@ jobs:
           for i in $(seq 1 60); do curl -fsS http://127.0.0.1:11434/api/tags && break; sleep 1; done
           docker exec floki-vision ollama pull gemma3:4b
           NEUROOS_TEST_DESKTOP_VISION=gemma3:4b python -m unittest neuroos_tests.test_computer.LiveVisionTests -v
+          NEUROOS_TEST_MAC_VISION_MODEL=gemma3:4b python -m unittest neuroos_tests.test_mac_control.LiveMacVisionTests -v
 
   browser-ui:
     runs-on: ubuntu-latest

@@ -138,3 +138,55 @@ class VisualPlannerTests(unittest.TestCase):
         self.assertEqual(plan_mac("unused",ctx)["action"],"click_ocr")
         self.assertNotIn("images",planner.return_value.request.call_args.args[0]["messages"][1])
         self.assertNotIn(ctx["visual"]["image"],planner.return_value.request.call_args.args[0]["messages"][1]["content"])
+
+
+# Explicit opt-in because this requires a real installed local multimodal model.
+# CI reuses its existing vision container; no screenshot from a real user is used.
+import os
+
+@unittest.skipUnless(os.environ.get("NEUROOS_TEST_MAC_VISION_MODEL"), "Requires real local vision model")
+class LiveMacVisionTests(unittest.TestCase):
+    def test_real_image_only_observation(self):
+        import base64
+        import io
+        import subprocess
+        import sys
+        import tempfile
+        import time
+        from PIL import Image, ImageDraw, ImageFont
+        from neuroos.operations import worker_status
+        model = os.environ["NEUROOS_TEST_MAC_VISION_MODEL"]
+        with tempfile.TemporaryDirectory() as root:
+            worker = subprocess.Popen([sys.executable,"-m","neuroos","worker","--work-dir",root,"--model",model],
+                                      stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            try:
+                for _ in range(60):
+                    if worker_status(root)["state"] == "online":
+                        break
+                    self.assertIsNone(worker.poll(),"Real local worker exited")
+                    time.sleep(.5)
+                self.assertEqual(worker_status(root)["state"],"online")
+                image=Image.new("RGB",(640,320),"white")
+                draw=ImageDraw.Draw(image)
+                draw.rectangle((70,65,570,255),fill="#164fbd")
+                try:
+                    font=ImageFont.truetype("DejaVuSans-Bold.ttf",56)
+                except OSError:
+                    font=ImageFont.load_default(size=56)
+                draw.text((320,160),"FLOKI",font=font,fill="white",anchor="mm")
+                buf=io.BytesIO()
+                image.save(buf,"JPEG",quality=85)
+                context={"goal":"Read the large word in the blue rectangle in the image. Return action finish and that word as text.",
+                         "app":"Synthetic test window","window":"Untitled","elements":[],"history":[],
+                         "visual":{"width":640,"height":320,"image":base64.b64encode(buf.getvalue()).decode(),"ocr":[]},
+                         "keyboard":False}
+                proposal=plan_mac(root,context)
+                self.assertEqual(proposal["action"],"finish",proposal)
+                self.assertIn("floki",proposal["text"].lower(),proposal)
+                print("Real installed vision model read an image-only observation; no OCR text or app action supplied.")
+            finally:
+                worker.terminate()
+                try:
+                    worker.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    worker.kill(); worker.wait()

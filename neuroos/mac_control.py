@@ -20,6 +20,7 @@ ACTIONS = AX_ACTIONS + ("finish", "blocked", "click_ocr", "click_point", "double
 KEYS = ("return", "tab", "escape", "space", "backspace", "up", "down", "left", "right",
         "cmd+a", "cmd+f", "cmd+n", "cmd+s", "cmd+z", "cmd+w", "cmd+l", "shift+tab")
 VISION_MODEL = "qwen2.5vl:3b"
+VISION_MODELS = (VISION_MODEL, "gemma3:4b")
 MAX_ELEMENTS = 64
 MAX_IMAGE = 400_000
 _GATE = threading.BoundedSemaphore(1)
@@ -175,8 +176,11 @@ def plan_mac(root, data):
             raise RuntimeError("Install and start a local Floki model to plan Mac tasks.")
         # Image-capable model is opt-in by installing this trusted local model.
         visual = context.get("visual")
-        vision = bool(visual and VISION_MODEL in ollama_status(port)["installed_models"])
-        planner = LocalModelPlanner(VISION_MODEL if vision else model, vision=vision, port=port, timeout=55) if visual else LocalModelPlanner(model, port=port, timeout=55)
+        installed = ollama_status(port)["installed_models"] if visual else []
+        vision_model = next((name for name in VISION_MODELS if name in installed), None)
+        vision = vision_model is not None
+        selected_model = vision_model or model
+        planner = LocalModelPlanner(selected_model, vision=vision, port=port, timeout=55) if visual else LocalModelPlanner(model, port=port, timeout=55)
         compact = {k:v for k,v in context.items() if k != "visual"}
         if visual:
             compact["visual"] = {k:v for k,v in visual.items() if k != "image"}
@@ -185,7 +189,7 @@ def plan_mac(root, data):
         if vision:
             user["images"] = [visual["image"]]
         try:
-            reply = planner.request({"model": VISION_MODEL if vision else model, "stream": False, "format": "json",
+            reply = planner.request({"model": selected_model, "stream": False, "format": "json",
                 "messages": [{"role":"system","content":INSTRUCTIONS}, user],
                 "options": {"temperature": 0,"num_predict":850,"num_ctx":8192}})
             return validate_proposal(json.loads(reply["message"]["content"]), context, vision=vision)

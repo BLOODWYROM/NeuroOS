@@ -127,7 +127,7 @@ Recognition**. The first in-app task can request Screen Recording. The menu bar
 also has **Enable Mac visual permission…**. Floki captures only the selected
 foreground application's ordinary window through ScreenCaptureKit. The Apple
 Vision framework recognizes visible text locally. When installed, the local
-`qwen2.5vl:3b` model receives the bounded window image for pixel-level planning:
+`qwen2.5vl:3b` model receives the bounded window image for pixel-level planning (or the already-installed local Gemma 3 4B vision model if Qwen is absent):
 
 ```bash
 FLOKI_INSTALL_VISION=1 bash deployment/macos/update-voice.sh
@@ -199,6 +199,6 @@ fields, or silently initiate sensitive external actions.
 
 CI tests the actual native build, real Calculator launch, Apple Vision OCR on
 a rendered image, action validation, review freshness, voice phrase parsing,
-and local planner/API contracts. It cannot grant or bypass your Mac's
+and local planner/API contracts. The push workflow also exercises the real local Gemma 3 vision model with a synthetic image-only window, with no OCR answer supplied. It cannot grant or bypass your Mac's
 Accessibility, Screen Recording, microphone or account permissions. Live
 messaging, calling and arbitrary app compatibility require user-present testing.
