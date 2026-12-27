@@ -152,6 +152,15 @@ checkout or switching configurations, finish active work and run
 
 This leaves your data, separate manually launched services and macOS shortcuts intact.
 
+### Control Mac apps from the native Floki window
+
+With the native voice installation, say “Floki, open Calculator” or
+“Floki, open TextEdit and write a note.” **My Mac** mode runs scoped local
+Accessibility actions, with exact approval for general mutations. See the
+[native controller guide and acceptance test](docs/macos.md#native-floki-wake--my-mac-mode).
+App-specific support varies; macOS Accessibility permission is required for
+in-app automation.
+
 ## Engineering workspace and optional sandbox
 
 Start the dashboard with `--repo /absolute/path/to/repository`, then opt in to a

@@ -345,7 +345,7 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_p
                 if self.headers.get("Content-Type","").split(";")[0]!="application/json":
                     raise ValueError("JSON required")
                 size=int(self.headers.get("Content-Length","0"))
-                if not 2<=size<=(1_100_000 if path=="/api/work/jobs" else 720_000 if path.endswith("/computer") else 650_000 if path.endswith(("/revise","/revise-office","/writing")) else 65_536):
+                if not 2<=size<=(1_100_000 if path=="/api/work/jobs" else 256_000 if path=="/api/work/mac-plan" else 720_000 if path.endswith("/computer") else 650_000 if path.endswith(("/revise","/revise-office","/writing")) else 65_536):
                     raise ValueError("Request body size invalid")
                 data=json.loads(self.rfile.read(size))
                 if not isinstance(data,dict):raise ValueError("Expected a JSON object")
@@ -411,6 +411,9 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_p
                         return self.json_response({"ok":True})
                     if path=="/api/work/notifications/read" and set(data)=={"seq","through"}:
                         return self.json_response(work.read_notifications(data["seq"],through=data["through"]))
+                    if path == "/api/work/mac-plan" and not identity:
+                        from .mac_control import plan_mac
+                        return self.json_response(plan_mac(work.root, data))
                     if path == "/api/work/voice" and not identity and set(data) == {"goal","mode","parent_id"}:
                         from .native_voice import create_voice_job
                         job = create_voice_job(work, **data)

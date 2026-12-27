@@ -22,7 +22,7 @@ cat >"$bundle/Contents/Info.plist" <<'PLIST'
 </dict></plist>
 PLIST
 cp deployment/macos/FlokiWake.swift "$stage/main.swift"
-xcrun swiftc -swift-version 5 deployment/macos/VoiceCore.swift "$stage/main.swift" -o "$bundle/Contents/MacOS/FlokiWake"
+xcrun swiftc -swift-version 5 deployment/macos/VoiceCore.swift deployment/macos/MacControl.swift "$stage/main.swift" -o "$bundle/Contents/MacOS/FlokiWake"
 plutil -lint "$bundle/Contents/Info.plist"
 codesign --force --sign - "$bundle"
 codesign --verify --strict "$bundle"

@@ -51,3 +51,63 @@ Use `--vision` only if your local model supports images. Without a model, native
 | Native input dispatched | Verify in the app yourself; only the sandbox gives independently verified goal completion |
 
 Resetting the simulated desktop clears the virtual state, not the audit history. The audit database defaults to `memory/neuroos.sqlite3`. To use temporary memory, provide `--memory :memory:`. Delete the database manually only if you want to clear your own local history.
+
+## Native Floki Wake — My Mac mode
+
+The native **Floki** window includes **My Mac**, a separate local-app controller
+from the isolated browser and terminal worker. In Auto, say an exact installed
+application name: “Floki, open Calculator” or “Floki, open TextEdit and write a
+short note about my project.” Successful app launches are checked against the
+running app identity. Common launch aliases such as Chrome and VS Code are
+supported. Floki switches to My Mac for follow-up requests in the chosen app.
+Switch back to Auto or a different mode for ordinary chat, research or coding.
+New chat forgets the selected app. No dashboard opens for native tasks.
+
+* App launching works without Accessibility. On the first in-app task, grant
+  **Floki Wake** Accessibility in System Settings → Privacy & Security →
+  Accessibility, then repeat the request. Rebuilding an ad-hoc signed app may
+  require granting permission again. Do not grant Full Disk Access or disable
+  macOS security protections.
+* Floki observes the selected app's focused window and exposed menu controls
+  using Apple's Accessibility API. Direct unique “click LABEL” and “type TEXT”
+  commands bypass the model. General tasks use the configured local Ollama
+  model and a bounded sequential observe/plan/act loop. The planner receives
+  bounded labels and values from the selected app; close sensitive documents
+  and use a trusted local-only model server. The managed service disables
+  Ollama cloud features; do not substitute a remote or cloud-backed server.
+* Calculator arithmetic controls and writing into an empty TextEdit field
+  (with a writing instruction) can proceed without review. Other supported
+  presses, scroll actions and field replacements require a local exact-action
+  approval sheet. A changed app/window/control, denied permission, declined
+  approval, invalid plan or uncertain dispatch stops the task. Stop cancels
+  subsequent actions, not changes that already occurred.
+* Floki can launch protected apps on request but does not automate terminals,
+  script editors, security/settings apps, password managers or other restricted
+  targets. Secure controls and detected sensitive content are excluded.
+  There is no host shell executor, arbitrary keyboard injection, or remote
+  Mac-control endpoint. Existing sandbox terminal tools remain separate.
+* App compatibility depends on accessible controls. Custom-rendered canvases,
+  apps outside the standard Applications folders, modal dialogs without
+  accessible windows, complex editing and unsupported accessibility actions
+  may need manual input. The native controller verifies successful launches
+  and text replacement; other actions report acceptance and use the new app
+  observation to assess results. It cannot guarantee semantic task completion.
+  Maximum 12 actions per automatic task. App labels and documents are
+  untrusted. Approve only intended actions, especially in signed-in apps.
+  Mac tasks are foreground user-present sessions; they do not resume after quit.
+
+### User-present acceptance test
+
+1. Minimize Floki and say “Floki, open Calculator.” Verify Calculator opened.
+2. Say “Floki, click 7” (or its exact accessible label). Grant Accessibility if
+   prompted and repeat. Check the calculator changes.
+3. Say “Floki, open TextEdit”, create a blank document if needed, then
+   “Floki, type Hello from Floki.” Check the document contains that exact text.
+4. Select an existing field and request a replacement. Decline the review;
+   verify the original text remains. Repeat, approve, and verify the new text.
+5. Request a non-trivial task and stop Floki midway. Verify no later actions
+   execute. Use Auto to return to normal conversation.
+
+CI builds the signed-local native app, runs parser and policy self-tests, and
+opens the real Calculator on a disposable macOS runner. It does not edit TCC
+or claim to test microphone recognition or privileged AX input on your Mac.

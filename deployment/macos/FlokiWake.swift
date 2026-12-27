@@ -5,8 +5,10 @@ import CryptoKit
 
 if CommandLine.arguments.contains("--self-test") {
     coreTests()
+    macCoreTests()
     exit(0)
 }
+if CommandLine.arguments.contains("--mac-launch-check") { macLaunchTest() }
 if CommandLine.arguments.contains("--api-check") { nativeAPITest() }
 if CommandLine.arguments.contains("--quit-existing") {
     let expected = CommandLine.arguments.last!
@@ -65,6 +67,7 @@ final class Wake: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpeechSyn
     private let menuStatus = NSMenuItem()
     private let toggle = NSMenuItem(title:"Enable listening",action:#selector(change),keyEquivalent:"")
     private let api = LocalAPI()
+    private let mac = MacController()
     private var job: String?
     private var previous: String?
     private var speakJob: String?
@@ -95,6 +98,10 @@ final class Wake: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpeechSyn
     func applicationDidFinishLaunching(_ notification: Notification) {
         synthesizer.delegate = self
         buildWindow()
+        mac.progress = { [weak self] status, detail in
+            self?.setStatus(status); self?.activity.stringValue = detail
+        }
+        mac.completed = { [weak self] message, ok in self?.completeMac(message,ok:ok) }
         if CommandLine.arguments.contains("--window-check") {
             window.makeKeyAndOrderFront(nil)
             window.contentView?.layoutSubtreeIfNeeded()
@@ -147,8 +154,8 @@ final class Wake: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpeechSyn
         let promptScroll = editor(prompt, editable:true)
         promptScroll.heightAnchor.constraint(equalToConstant:78).isActive = true
         root.addArrangedSubview(promptScroll)
-        mode.addItems(withTitles:["Auto","Web research","Code & terminal"])
-        mode.toolTip = "Auto uses local tools and recognizes explicit web or coding requests."
+        mode.addItems(withTitles:["Auto","Web research","Code & terminal","My Mac"])
+        mode.toolTip = "Auto recognizes installed app launches. My Mac continues in your selected Mac application."
         configure(finish,#selector(finishCapture)); configure(run,#selector(runTyped))
         configure(stopButton,#selector(stopAction)); configure(newButton,#selector(newChat))
         configure(approveButton,#selector(reviewApproval)); configure(denyButton,#selector(decline))
@@ -382,6 +389,7 @@ final class Wake: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpeechSyn
     @objc private func newChat() {
         guard !busy && !submitting else { return }
         previous = nil; job = nil; snapshot = [:]; uncertain = false
+        mac.forget(); mode.selectItem(at:0)
         UserDefaults.standard.removeObject(forKey:"voiceJob")
         UserDefaults.standard.removeObject(forKey:"previousVoiceJob")
         prompt.string = ""; answer.string = ""; activity.stringValue = ""
@@ -390,6 +398,26 @@ final class Wake: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpeechSyn
     private func submit(_ text:String) {
         guard !busy, !submitting, !uncertain else { return }
         guard !text.isEmpty, text.count <= 6000 else { setStatus("Speak or type a shorter task"); return }
+        let selection = max(0,mode.indexOfSelectedItem)
+        let opening = text.range(of:#"^\s*(open|launch|start|switch to)\s+"#,options:[.regularExpression,.caseInsensitive]) != nil
+        let launch = (selection == 0 || selection == 3) && opening ? macLaunch(text,apps:installedMacApps()) : nil
+        if selection == 3 || launch != nil {
+            if opening && launch == nil {
+                answer.string = "Name an installed Mac application exactly, or switch to Auto for web and sandbox tasks."
+                resumeWake(); return
+            }
+            if launch == nil && !mac.hasTarget {
+                answer.string = "Start by saying “Floki, open Calculator” or name another installed application."
+                resumeWake(); return
+            }
+            stopAudio(); capturing = false; busy = true; job = nil; speakJob = nil
+            snapshot = [:]; approval = nil
+            mode.selectItem(at:3)
+            answer.string = ""; lastDisplay = ""; activity.stringValue = ""
+            updateControls(); resumeWake()
+            mac.start(text,launch:launch,window:window)
+            return
+        }
         stopAudio(); capturing = false; submitting = true; updateControls()
         answer.string = ""; activity.stringValue = ""; lastDisplay = ""
         setStatus("Sending task to Floki…")
@@ -412,6 +440,14 @@ final class Wake: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpeechSyn
                 self.setStatus("Working…"); self.updateControls(); self.resumeWake(); self.poll()
             }
         }
+    }
+    private func completeMac(_ message:String,ok:Bool) {
+        stopAudio(); busy = false; submitting = false; approval = nil
+        answer.string = message; lastDisplay = message; activity.stringValue = ""
+        setStatus(ok ? "Mac task returned" : "Mac task stopped"); updateControls()
+        if speak.state == .on && ok && !message.isEmpty {
+            synthesizer.speak(AVSpeechUtterance(string:String(message.prefix(1800))))
+        } else { resumeWake() }
     }
     private func poll() {
         guard let id = job,busy,!polling else { return }
@@ -484,6 +520,7 @@ final class Wake: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpeechSyn
     }
     @objc private func stopAction() {
         if synthesizer.isSpeaking { synthesizer.stopSpeaking(at:.immediate) }
+        if mac.active { mac.cancel(); return }
         if busy { mutate("cancel",body:[:]); return }
         stopAudio(); capturing = false; resumeWake()
     }
@@ -550,7 +587,7 @@ final class Wake: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpeechSyn
             }
         }
     }
-    func applicationWillTerminate(_ notification:Notification) { stopAudio(); synthesizer.stopSpeaking(at:.immediate) }
+    func applicationWillTerminate(_ notification:Notification) { mac.cancel(); stopAudio(); synthesizer.stopSpeaking(at:.immediate) }
 }
 
 let app = NSApplication.shared
