@@ -1,6 +1,6 @@
 # Floki capability and release matrix
 
-Branch `agentic-os-phase-1`, 26 December 2026. This matrix supersedes the
+Branch `agentic-os-phase-1`, 27 December 2026. This matrix supersedes the
 phase-specific status in the original [architecture audit](autonomous-roadmap.md).
 **Private evaluation only.** This repository has no access to a closed product's
 internal systems or benchmark results.
@@ -21,9 +21,34 @@ internal systems or benchmark results.
 | Providers | Vault, OAuth, scoped reads and selected consented writes, allowlisted MCP tools, optional remote models | Contract tests only for third-party OAuth, MCP and paid models. No real provider accounts, subscriptions or billing acceptance |
 | Infrastructure | Local and private TLS modes, separate account workers, quotas, backup and restore, system service and three cloud template validations | No provisioned fleet, distributed leases, live volume encryption guarantee or failover certification |
 
+## Response speed
+
+Automatic and Instant modes with format detection can stream short general questions
+or send standalone arithmetic to the existing bounded calculator. The calculator
+records a receipt and verification without inference. Invalid expressions block.
+This routing is a conservative English heuristic. Additional tools, context or file
+requirements retain the planner. Direct chat always excludes tool use.
+
+The worker receives a one-byte wakeup after queue commits and retains a periodic
+sweep for missed signals. SQLite remains authoritative. Streams read new journal
+entries by cursor and send the first safe text immediately. The UI updates the
+visible draft from those events, resynchronizes from the saved job and displays
+only committed answers as complete. The sidebar requests summaries.
+The Mac login service attempts one prompt-free preload of the default local
+Qwen model at worker startup. Direct local chat requests 15 minutes of model
+residency, which uses memory and can end early under resource pressure.
+
+The Chromium probe in `neuroos_tests/latency.py` measures submission to the
+first animation frame with nonempty answer text, then checks the final saved
+text against the DOM. It reports the first request and subsequent samples
+separately. Each test uses an isolated workspace, a real worker and a real
+local model. CI also checks three verified arithmetic results. These short
+samples do not bound cold start, long prompts, multiple users, inference time,
+tool execution or complete answer latency.
+
 ## Verification
 
-The local suite discovers 180 tests. Twelve integration cases require a
+The local suite discovers 195 tests. Twelve integration cases require a
 different runtime on this editing host, including a Unix socket and real
 graphical desktops. Check the **push** workflow for the
 commit being evaluated. The pull-request workflow omits live inference.

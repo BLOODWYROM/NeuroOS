@@ -1,6 +1,7 @@
 """Per-user login service for the local Floki checkout. No microphone access."""
 import argparse
 import http.client
+import json
 import os
 from pathlib import Path
 import plistlib
@@ -9,7 +10,7 @@ import signal
 import subprocess
 import sys
 import tempfile
-from threading import Event
+from threading import Event, Thread
 import time
 
 from .doctor import ollama_status
@@ -90,6 +91,21 @@ def needed(states):
         yield "worker"
 
 
+def preload(model):
+    """One bounded, prompt-free warmup of the local default model."""
+    conn = http.client.HTTPConnection("127.0.0.1", 11434, timeout=60)
+    try:
+        body = json.dumps({"model": model, "messages": [], "stream": False, "keep_alive": "15m"})
+        conn.request("POST", "/api/chat", body, {"Content-Type": "application/json"})
+        response = conn.getresponse()
+        data = json.loads(response.read(16384))
+        return response.status == 200 and isinstance(data, dict) and data.get("done") is True
+    except (OSError, ValueError, http.client.HTTPException):
+        return False
+    finally:
+        conn.close()
+
+
 def supervise(ollama, model):
     stop = Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
@@ -97,6 +113,7 @@ def supervise(ollama, model):
     children = {}
     args = commands(sys.executable, ollama, model)
     retry = {}
+    warmed = False
     try:
         while not stop.is_set():
             for name, proc in list(children.items()):
@@ -115,6 +132,9 @@ def supervise(ollama, model):
                         args[name], cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
                         stdout=subprocess.DEVNULL,
                         stderr=subprocess.DEVNULL if name == "Ollama" else None)
+                    if name == "worker" and not warmed and model == DEFAULT_MODEL:
+                        warmed = True
+                        Thread(target=preload, args=(model,), daemon=True).start()
                 except OSError as exc:
                     print(f"Cannot start {name}: {exc}", file=sys.stderr)
                     retry[name] = time.monotonic() + 60

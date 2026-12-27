@@ -37,7 +37,7 @@ def evaluate(expression: str) -> str:
             raise ValueError("Numeric result is out of range")
         return value
     value = solve(tree.body)
-    return f"{value:.10g}"
+    return str(int(value)) if value == int(value) else f"{value:.15g}"
 
 
 def _font(size: int, bold: bool = False):

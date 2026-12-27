@@ -183,5 +183,33 @@ def check_outputs(required, receipts, ids):
 def short_chat(goal):
     import re
 
+    prompt = goal.strip().casefold()
+    if len(prompt) <= 300 and re.match(
+            r"^(?:what (?:is|are|does)|why (?:is|are|does|do)|how (?:does|do|can|is|are)|"
+            r"explain|define|who (?:was|is)|tell me about)\s", prompt):
+        # Leave actions, arithmetic, current information and deliverables to the planner.
+        if not re.search(
+                r"[\d+*/=;\n]|https?:|\b(?:today|now|latest|current\w*|recent\w*|weather|price|"
+                r"news|live|time|search|research|cite|sources?|look up|check|browse|open|run|"
+                r"calculate|plus|minus|times|divided|make|build|generate|export|create|send|"
+                r"download|upload|write|save|edit|attach\w*|my|this|files?|reports?|charts?|"
+                r"spreadsheet|dashboard|pdf|docx|xlsx|pptx|csv|zip)\b", prompt):
+            return True
     return bool(re.fullmatch(r"(?:hi|hello|hey|thanks|thank you|good (?:morning|afternoon|evening)|how are you)"
                              r"(?: floki)?[.!? ]*", goal.casefold().strip()))
+
+
+def simple_calculation(goal):
+    """Recognize only a standalone arithmetic request, never a mixed objective."""
+    import re
+    match = re.fullmatch(
+        r"(?:(?:calculate|compute|what is|what's)\s+)?([0-9.()+*/ \-]{3,80})\??",
+        goal.strip(), flags=re.IGNORECASE)
+    if not match:
+        return None
+    expr = match[1].strip()
+    if not re.search(r"\d\s*[-+*/]", expr) or re.search(r"\*\*|//", expr):
+        return None
+    if re.fullmatch(r"\d+[-/]\d+[-/]\d+", expr):
+        return None
+    return expr

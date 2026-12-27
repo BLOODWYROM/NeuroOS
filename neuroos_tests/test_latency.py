@@ -1,0 +1,112 @@
+import json
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+
+from neuroos import macos_login
+from neuroos.queue_signal import listener, notify
+from neuroos.work_runtime import OllamaGateway, WorkRuntime
+from neuroos.work_store import WorkStore
+
+
+class LatencyTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.store = WorkStore(tmp.name)
+
+    def test_first_safe_chunk_is_durable_before_next_frame(self):
+        job = self.store.create("Hi", direct_chat=True)
+        def frames(payload):
+            self.assertEqual(payload["messages"][-1]["content"], "Hi")
+            yield {"message":{"content":"ßHi<t"}}
+            partial = self.store.get(job["id"])
+            self.assertEqual(partial["status"], "running")
+            self.assertEqual(partial["events"][-1]["delta"], "ßHi")
+            yield {"message":{"content":"HiNk>PRIVATE</TH"}}
+            yield {"message":{"content":"INK>!"}}
+            yield {"done":True}
+        with patch("neuroos.planners.LocalModelPlanner.request_stream", side_effect=frames):
+            WorkRuntime(self.store, OllamaGateway("local")).run(self.store.claim())
+        answer = self.store.get(job["id"])
+        self.assertEqual(answer["output"], "ßHi!")
+        self.assertNotIn("PRIVATE", json.dumps(answer))
+
+    def test_cursor_is_scoped_and_pages_through_terminal_events(self):
+        a = self.store.create("one")["id"]
+        b = self.store.create("two")["id"]
+        for i in range(71):
+            self.store.event(a, "answer_delta", {"delta":str(i)})
+        self.store.event(b, "answer_delta", {"delta":"another conversation"})
+        self.store.cancel(a)
+        with self.store.connect() as db:
+            state, first = self.store.event_page(db, a, 0)
+            self.assertEqual(state, "cancelled")
+            self.assertEqual(len(first), 64)
+            self.assertFalse(db.in_transaction)
+            _, rest = self.store.event_page(db, a, first[-1]["seq"])
+            self.assertEqual(first + rest, self.store.get(a)["events"])
+            self.assertEqual(self.store.event_page(db, a, rest[-1]["seq"])[1], [])
+
+    def test_arithmetic_has_a_real_receipt_and_no_model_round(self):
+        for goal, value in [("Compute 7 * (8 - 2)", "42"), ("What is 123456789012 + 1?", "123456789013")]:
+            j = self.store.create(goal, "auto", output_check="auto")
+            WorkRuntime(self.store, None).run(self.store.claim())
+            result = self.store.get(j["id"])
+            self.assertEqual((result["status"], result["rounds"]), ("delivered", 0))
+            self.assertTrue(result["output"].endswith(" = "+value))
+            receipt = next(e for e in result["events"] if e["kind"] == "receipt")
+            self.assertEqual(receipt["result"]["value"], value)
+            self.assertEqual(result["events"][-2]["receipt_ids"], [receipt["seq"]])
+
+    def test_invalid_arithmetic_cannot_report_success(self):
+        j = self.store.create("Calculate 1/0", "instant", output_check="auto")
+        WorkRuntime(self.store, None).run(self.store.claim())
+        result = self.store.get(j["id"])
+        self.assertEqual(result["status"], "blocked")
+        self.assertNotIn("verification", [e["kind"] for e in result["events"]])
+
+    def test_automatic_routing_is_conservative(self):
+        def route(goal, **opts):
+            return self.store.create(goal, "auto", output_check="auto", **opts)
+        self.assertTrue(route("Explain recursion")["direct_chat"])
+        self.assertTrue(route("What is the difference between a stack and a queue?")["direct_chat"])
+        for goal, options in [("Explain recursion", {"network_allowed":True}),
+                              ("What is the current time?", {}), ("Explain today's news", {}),
+                              ("Calculate 3+4 and write a report", {}),
+                              ("3+4", {"requested_model":"custom"}), ("2025-12-25", {}),
+                              ("Explain recursion", {"memory_enabled":True})]:
+            job = route(goal, **options)
+            self.assertFalse(job["direct_chat"])
+            self.assertNotIn("calculation", [e["kind"] for e in job["events"]])
+
+    def test_sidebar_excludes_history_bodies(self):
+        self.store.create("x"*1000)
+        self.assertEqual(set(self.store.summaries()[0]), {"goal","id","status"})
+        self.assertEqual(len(self.store.summaries()[0]["goal"]), 100)
+        self.assertEqual(len(self.store.list()[0]["goal"]), 1000)
+
+    def test_signal_ignores_other_file_types(self):
+        path = self.store.root / "queue.fifo"
+        other = self.store.root / "untouched"
+        other.write_text("unchanged")
+        path.symlink_to(other)
+        stop = threading.Event()
+        stop.set()
+        with listener(self.store.root, stop) as wait:
+            notify(self.store.root)
+            wait()
+        self.assertEqual(other.read_text(), "unchanged")
+
+    def test_warmup_never_sends_user_context(self):
+        with patch("neuroos.macos_login.http.client.HTTPConnection") as client:
+            conn = client.return_value
+            conn.getresponse.return_value.status = 200
+            conn.getresponse.return_value.read.return_value = b'{"done":true}'
+            self.assertTrue(macos_login.preload(macos_login.DEFAULT_MODEL))
+            self.assertEqual(json.loads(conn.request.call_args.args[2]),
+                             {"model":macos_login.DEFAULT_MODEL,"messages":[],"stream":False,"keep_alive":"15m"})
+            conn.request.side_effect = TimeoutError
+            self.assertFalse(macos_login.preload(macos_login.DEFAULT_MODEL))
+            self.assertEqual(conn.close.call_count, 2)

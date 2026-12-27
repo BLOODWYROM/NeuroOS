@@ -10,6 +10,7 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 from .memory import now
+from .queue_signal import notify
 
 EFFORTS = {"instant": 4, "medium": 8, "high": 16, "extra_high": 24}
 TERMINAL = {"answered", "delivered", "reported_done", "failed", "blocked", "cancelled", "interrupted"}
@@ -145,7 +146,7 @@ class WorkStore:
     def create(self, goal: str, effort: str = "medium", approve_writes: bool = False, *, repo_path: Path | None = None, new_project: bool = False, network_allowed: bool = False, memory_enabled: bool = False, parent_id: str | None = None, agent_id: str | None = None, requested_model: str | None = None, connector_allowed: bool = False, attachments=None, skill_id=None, connected_provider=None, direct_chat=False, project_id=None, external_model_allowed=False, mcp_allowed=False, connected_write_allowed=False, deep_research=False, continue_source=False, reuse_files=None, output_check=None, computer_mode=None) -> dict:
         if not isinstance(goal, str) or not goal.strip() or len(goal) > 6000:
             raise ValueError("Goal must contain 1–6000 characters")
-        from .workflow import select_outputs, short_chat
+        from .workflow import select_outputs, short_chat, simple_calculation
         required = select_outputs(goal, output_check)
         if computer_mode not in (None,"manual","agent"):
             raise ValueError("Invalid computer mode")
@@ -154,10 +155,14 @@ class WorkStore:
             raise ValueError("Desktop requires offline tool mode and automatic local model selection")
         if required and direct_chat:
             raise ValueError("Use tool mode to generate an output file")
-        if (output_check=="auto" and effort=="auto" and direct_chat is False and short_chat(goal)
-                and not any((computer_mode, parent_id, attachments, agent_id, skill_id, memory_enabled, repo_path, new_project,
-                             network_allowed, connected_provider, connector_allowed, mcp_allowed, requested_model))):
-            direct_chat = True
+        calculation = None
+        if (output_check == "auto" and effort in ("auto", "instant") and direct_chat is False
+                and not required and not any((computer_mode, parent_id, attachments, agent_id, skill_id,
+                    memory_enabled, repo_path, new_project, network_allowed, connected_provider,
+                    connector_allowed, mcp_allowed, requested_model, continue_source, reuse_files))):
+            calculation = simple_calculation(goal)
+            if not calculation and short_chat(goal):
+                direct_chat = True
         if type(continue_source) is not bool or (continue_source and (new_project or repo_path is not None or direct_chat)):
             raise ValueError("Choose one source workspace and use tool mode")
         if continue_source or reuse_files is not None:
@@ -293,6 +298,8 @@ class WorkStore:
                     self._event(db,job_id,"paused",{"message":"Take control to start a private desktop"})
                 else:
                     self._event(db, job_id, "queued", {"message": "Objective queued for the work service"})
+                if calculation:
+                    self._event(db, job_id, "calculation", {"message":"Local arithmetic", "expression":calculation})
                 if required:
                     self._event(db, job_id, "requirements", {"message":"Check output files: "+", ".join(required),
                                                             "formats":required})
@@ -302,6 +309,8 @@ class WorkStore:
             if repo_info:
                 shutil.rmtree(repo_dir)
             raise
+        if computer_mode != "manual":
+            notify(self.root)
         return self.get(job_id)
 
     def get(self, job_id: str, *, events: bool = True) -> dict:
@@ -318,6 +327,23 @@ class WorkStore:
                     for r in db.execute("SELECT * FROM work_events WHERE job_id=? ORDER BY seq", (job_id,))
                 ]
             return job
+
+    def event_page(self, db, job_id, since, limit=64):
+        """Read a consistent status and only unseen events. Never hold a lock across I/O."""
+        with db:
+            db.execute("BEGIN")
+            row = db.execute("SELECT status FROM jobs WHERE id=?", (job_id,)).fetchone()
+            if row is None:
+                return "cancelled", []
+            rows = db.execute("""SELECT seq,at,kind,data FROM work_events
+                WHERE job_id=? AND seq>? ORDER BY seq LIMIT ?""", (job_id, since, limit)).fetchall()
+        return row["status"], [{"seq": r["seq"], "at": r["at"], "kind": r["kind"],
+                                **json.loads(r["data"])} for r in rows]
+
+    def summaries(self):
+        with self.connect() as db:
+            return [dict(r) for r in db.execute(
+                "SELECT id,substr(goal,1,100) AS goal,status FROM jobs ORDER BY created DESC LIMIT 50")]
 
     def list(self) -> list[dict]:
         with self.connect() as db:
@@ -366,7 +392,9 @@ class WorkStore:
                 for kind, payload in final_events:
                     self._event(db, job_id, kind, payload)
                 self._event(db, job_id, status, {"message": message})
-            return bool(changed)
+        if changed and status == "queued":
+            notify(self.root)
+        return bool(changed)
 
     def round(self, job_id: str, model: str) -> bool:
         with self.connect() as db:
@@ -395,6 +423,8 @@ class WorkStore:
             db.execute("UPDATE jobs SET status=?,updated=?,pending=? WHERE id=?",
                        (state, now(), json.dumps(pending) if pending else None, job_id))
             self._event(db, job_id, state, {"message": "Operation approved" if allowed else "Approval declined"})
+        if allowed:
+            notify(self.root)
         return self.get(job_id)
 
     def cancel(self, job_id: str) -> dict:

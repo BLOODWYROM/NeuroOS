@@ -219,9 +219,9 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_p
                     stream=re.fullmatch(r"/api/work/jobs/([0-9a-f]{32})/events",path)
                     if stream:
                         job_id=stream[1]
-                        work.get(job_id,events=False)
+                        direct = work.get(job_id,events=False)["direct_chat"]
                         since=int(parse_qs(urlsplit(self.path).query).get("since",["0"])[0])
-                        if since<0:
+                        if not 0 <= since < 2**63:
                             raise ValueError("Invalid event cursor")
                         if not stream_slots.acquire(blocking=False):
                             return self.json_response({"error":"Stream limit reached"},429)
@@ -235,18 +235,25 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_p
                             self.close_connection=True
                             self.connection.settimeout(5)
                             until=time.monotonic()+20
-                            while time.monotonic()<until:
-                                if identity and not identity.resolve(self.cookie()):break
-                                job=work.get(job_id)
-                                for ev in job["events"]:
-                                    if ev["seq"]>since:
-                                        # No private model reasoning or credentials are streamed.
-                                        self.wfile.write(("id: "+str(ev["seq"])+"\ndata: "+json.dumps(ev,ensure_ascii=True)+"\n\n").encode())
-                                        since=ev["seq"]
-                                self.wfile.flush()
-                                if job["status"] in TERMINAL:
-                                    break
-                                time.sleep(.5)
+                            with work.connect() as db:
+                                delay = .015
+                                while time.monotonic() < until:
+                                    status, events = work.event_page(db, job_id, since)
+                                    if events:
+                                        if identity and not identity.resolve(self.cookie()):
+                                            break
+                                        for ev in events:
+                                            data = json.dumps(ev, ensure_ascii=True)
+                                            self.wfile.write(f"id: {ev['seq']}\ndata: {data}\n\n".encode())
+                                            since = ev["seq"]
+                                        self.wfile.flush()
+                                        delay = .015
+                                        if len(events) == 64:
+                                            continue
+                                    if status in TERMINAL:
+                                        break
+                                    time.sleep(delay)
+                                    delay = min(.04 if direct and status == "running" else .2, delay * 1.5)
                         except OSError:
                             pass
                         finally:
@@ -255,7 +262,8 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_p
                     if path == "/api/work/jobs":
                         from .operations import worker_status
                         worker=worker_status(work.root)
-                        return self.json_response({"private_sites":list(profiles),"jobs":work.list(),"notifications":work.notifications(),"worker_online":worker["state"]=="online",
+                        jobs = work.summaries() if urlsplit(self.path).query == "summary=1" else work.list()
+                        return self.json_response({"private_sites":list(profiles),"jobs":jobs,"notifications":work.notifications(),"worker_online":worker["state"]=="online",
                                                    "worker_state":worker["state"],"capabilities":worker["capabilities"],"repository_available":repository is not None,
                                                    "repository_name":repository.name if repository else None})
                     report=re.fullmatch(r"/api/work/jobs/([0-9a-f]{32})/report",path)

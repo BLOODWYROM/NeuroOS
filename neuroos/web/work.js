@@ -112,7 +112,9 @@
     }
     summarizeOptions();$("objective").focus();
   }
+  let draft = null, refreshPending = false;
   function select(id) {
+    draft = null;
     computer.reset();
     resetAccess();
     $("writing-editor").hidden=true;$("writing-editor").reset();
@@ -132,7 +134,7 @@
       $("job-detail").replaceChildren(node("p","Loading objective…"));
     }
     renderList();
-    refresh();if(id)watch(id);
+    requestRefresh();if(id)watch(id);
   }
   function renderList() {
     const mode=$("history-filter").value;
@@ -280,6 +282,32 @@
     if(data.truncated)container.append(node("p","Only the bounded editable fields shown are supported.","muted"));
     container.append(group,items,footer,save);render();
   }
+  function requestRefresh(){
+    if(refreshing)refreshPending=true;
+    else refresh();
+  }
+
+  // Events and snapshots can arrive in either order. Only one generation owns the draft.
+  function acceptText(event){
+    if(draft && event.seq<=draft.seq)return false;
+    if(event.kind==="stream_start"){
+      draft={generation:event.generation,seq:event.seq,text:""};
+    }else if(event.kind==="answer_delta" && draft && event.generation===draft.generation){
+      draft.seq=event.seq;draft.text+=event.delta;
+    }else return false;
+    return true;
+  }
+  function paintDraft(){
+    if(!draft?.text)return;
+    const detail=$("job-detail");
+    if(detail.querySelector(".response:not(.live-answer)"))return;
+    let answer=detail.querySelector(".live-answer");
+    if(!answer){
+      answer=node("div","","response live-answer");
+      detail.append(node("p","Streaming draft · not tool-verified","muted"),answer);
+    }
+    answer.textContent=draft.text;
+  }
   async function watch(id){
     const controller=new AbortController();stream=controller;
     let cursor=0;
@@ -290,7 +318,21 @@
         const reader=r.body.getReader(),decoder=new TextDecoder();let buffer="";
         while(true){
           const {value,done}=await reader.read();if(done)break;buffer+=decoder.decode(value,{stream:true});
-          let split;while((split=buffer.indexOf("\n\n"))>=0){const event=buffer.slice(0,split);buffer=buffer.slice(split+2);const match=event.match(/^id: (\d+)/);if(match){cursor=Number(match[1]);refresh();}}
+          if(controller.signal.aborted || selected!==id)return;
+          let split, paint=false, changed=false;
+          while((split=buffer.indexOf("\n\n"))>=0){
+            const packet=buffer.slice(0,split);buffer=buffer.slice(split+2);
+            const line=packet.split("\n").find(s=>s.startsWith("data: "));
+            if(!line)continue;
+            const event=JSON.parse(line.slice(6));
+            if(!Number.isSafeInteger(event.seq)||event.seq<=cursor)continue;
+            cursor=event.seq;
+            if(event.kind==="stream_start" || event.kind==="answer_delta"){
+              if(acceptText(event))paint=true;
+            }else if(event.kind!=="usage")changed=true;
+          }
+          if(paint)paintDraft();
+          if(changed)requestRefresh();
         }
         if(!jobs.some(j=>j.id===id&&active.has(j.status)))return;
         await new Promise(resolve=>setTimeout(resolve,500));
@@ -304,6 +346,10 @@
     window.renderFlokiComponents($("structured-response"),entry?.components||[]);
   }
   function renderJob(j) {
+    if(!active.has(j.status)){
+      if(stream){stream.abort();stream=null;}
+      draft=null;
+    }
     computer.update(j,capabilities);
     const detail = $("job-detail");
     detail.replaceChildren(node("h2",j.goal),node("p",labels[j.status] || j.status,"job-status"),
@@ -336,9 +382,9 @@
     if(j.output){
       detail.append(node("div",j.output,"response"));
       const speak=node("button","Read answer");speak.hidden=!(window.flokiSpeakAvailable?.());speak.addEventListener("click",()=>window.flokiSpeak?.(j.output));detail.append(speak);
-    }else if(j.direct_chat){
-      const start=[...j.events].reverse().find(e=>e.kind==="stream_start");
-      if(start){const text=j.events.filter(e=>e.kind==="answer_delta"&&e.generation===start.generation).map(e=>e.delta).join("");if(text)detail.append(node("p","Streaming draft · not tool-verified","muted"),node("div",text,"response"));}
+    }else if(j.direct_chat && active.has(j.status)){
+      j.events.forEach(acceptText);
+      paintDraft();
     }
     const citations=[...j.events].reverse().find(e=>e.kind==="citations");
     $("source-panel").hidden=!citations;
@@ -438,7 +484,7 @@
       row.append(controls);return row;
     }));
     if(!j.artifacts.length)$("work-artifacts").append(node("p","No artifacts yet.","muted"));
-    $("work-events").replaceChildren(...[...j.events].reverse().map(e=>{
+    $("work-events").replaceChildren(...j.events.filter(e=>e.kind!=="answer_delta").reverse().map(e=>{
       const row=node("div",undefined,"activity-row");
       row.append(node("strong",e.kind==="receipt"?e.tool+(e.ok?" · verified output":" · failed"):e.message || e.kind),node("small",new Date(e.at).toLocaleTimeString()));
       if(e.kind==="receipt"&&!e.ok)row.append(node("small",e.error));
@@ -471,7 +517,7 @@
     if(refreshing || $("work-view").hidden)return;
     refreshing=true;const epoch=revision, id=selected;
     try{
-      const state=await request("jobs");
+      const state=await request("jobs?summary=1");
       const sites=state.private_sites||[];
       if(JSON.stringify(sites)!==JSON.stringify([...$("private-origin").options].map(o=>o.value))){
         discardPrivate();
@@ -501,7 +547,10 @@
         if(epoch===revision && id===selected && signature!==rendered){renderJob(job);rendered=signature;}
       }
     }catch(e){computer.reset();rendered="";$("worker-status").textContent=e.message;$("worker-status").classList.add("offline");}
-    finally{refreshing=false;}
+    finally{
+      refreshing=false;
+      if(refreshPending){refreshPending=false;refresh();}
+    }
   }
   $("writing-close").onclick=()=>{$("writing-editor").hidden=true;$("writing-editor").reset();};
   $("writing-editor").onsubmit=async e=>{
