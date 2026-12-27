@@ -11,16 +11,9 @@ for unit in deployment/systemd/*worker@.service; do
     setting="${setting//\/srv\/floki/$root}"
     properties+=("--property=${setting//%i/one}")
   done < <(grep -E '^(ProtectSystem|NoNewPrivileges|TemporaryFileSystem|BindPaths|ReadWritePaths)=' "$unit")
-  sudo systemd-run --quiet --collect --wait --pipe --uid="$(id -u)" "${properties[@]}" \
-    /bin/bash -eu -c '
-      test "$(id -u)" != 0
-      test -r "$1/identity.sqlite3"
-      test ! -w "$1/identity.sqlite3"
-      test ! -e "$1/tenants/two"
-      exec 9<>"$1/.maintenance.lock"
-      flock -sn 9
-      echo verified > "$1/tenants/one/work/receipt"
-    ' probe "$root"
+  echo "Checking $unit with ${properties[*]}"
+  sudo systemd-run --collect --wait --pipe --uid="$(id -u)" "${properties[@]}" \
+    /usr/bin/python3 -I -B "$PWD/neuroos_tests/mount_probe.py" "$root"
   grep -qx verified "$root/tenants/one/work/receipt"
   test -f "$root/tenants/two/work/hidden"
   rm "$root/tenants/one/work/receipt"
