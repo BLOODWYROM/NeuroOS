@@ -9,7 +9,6 @@ import io
 import math
 import re
 import textwrap
-from xml.sax.saxutils import escape
 
 NAVY="143D50"
 
@@ -65,40 +64,8 @@ def make_report(ext,title,blocks):
         tables=[[[c.text for c in r.cells] for r in t.rows] for t in reopened.tables]
         if tables!=[[b["columns"],*b["rows"]] for b in blocks if b["type"]=="table"]:raise ValueError("DOCX report table verification failed")
     elif ext==".pdf":
-        from reportlab.lib import colors
-        from reportlab.lib.styles import getSampleStyleSheet
-        from reportlab.platypus import SimpleDocTemplate,Paragraph,Spacer,Table,TableStyle
-        from pypdf import PdfReader
-        # Built-in fonts predictably render ASCII; never silently drop glyphs.
-        def p(v,style):
-            if not v.isascii():raise ValueError("PDF report supports ASCII; use DOCX for Unicode")
-            return Paragraph(escape(v).replace("\n","<br/>"),style)
-        styles=getSampleStyleSheet()
-        story=[p(title,styles["Title"])]
-        for b in blocks:
-            story.append(p(b["heading"],styles["Heading2"]))
-            if b["type"]=="paragraph":story.append(p(b["text"],styles["BodyText"]))
-            else:
-                rows=[b["columns"],*b["rows"]]
-                table=Table([[p(v,styles["BodyText"]) for v in row] for row in rows],
-                            colWidths=[450/len(b["columns"])]*len(b["columns"]),repeatRows=1)
-                table.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),colors.HexColor("#dcefeb")),
-                    ("ROWBACKGROUNDS",(0,1),(-1,-1),[colors.white,colors.HexColor("#f2f7f8")]),
-                    ("GRID",(0,0),(-1,-1),.35,colors.HexColor("#aac2c7")),("VALIGN",(0,0),(-1,-1),"TOP")]))
-                story.append(table)
-            story.append(Spacer(1,12))
-        SimpleDocTemplate(buf,title=title).build(story)
-        reader=PdfReader(io.BytesIO(buf.getvalue()),strict=True)
-        text=" ".join(" ".join((p.extract_text() or "").split()) for p in reader.pages)
-        # Verify every heading and all nonempty cell/paragraph words survived.
-        # PDF line breaks are layout-dependent, so compare normalized whitespace.
-        norm=lambda s:" ".join(s.split())
-        expected=[title]+[b["heading"] for b in blocks]
-        for b in blocks:
-            if b["type"]=="paragraph":expected.append(b["text"])
-            else:expected.extend(v for r in [b["columns"],*b["rows"]] for v in r)
-        if not reader.pages or any(norm(v) and norm(v) not in text for v in expected):
-            raise ValueError("PDF report text verification failed; reduce long cells or words")
+        from .pdf_layout import render_pdf
+        return render_pdf(title,blocks)
     elif ext==".pptx":
         from pptx import Presentation
         from pptx.util import Inches,Pt

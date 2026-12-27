@@ -364,12 +364,17 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_p
                         return self.json_response(profiles[origin].request(data))
                     if path=="/api/work/history" and set(data)=={"query","project_id"}:
                         return self.json_response({"jobs":work.history(**data)})
-                    if path in ("/api/work/connectors/begin","/api/work/connectors/disconnect") and set(data)=={"provider"}:
+                    if path == "/api/work/connectors/begin" and set(data)=={"provider"}:
                         service=self.oauth(work)
                         if not service:return self.json_response({"error":"OAuth not configured"},503)
-                        if path.endswith("/begin"):return self.json_response({"url":service.begin(data["provider"],token)})
-                        service.disconnect(data["provider"])
-                        return self.json_response({"ok":True})
+                        return self.json_response({"url":service.begin(data["provider"],token)})
+                    if path in ("/api/work/connectors/disconnect","/api/work/connectors/revoke"):
+                        service=self.oauth(work)
+                        if not service:return self.json_response({"error":"OAuth not configured"},503)
+                        if set(data)!={"provider","connection_id"} or not isinstance(data["connection_id"], str):
+                            raise ValueError("Refresh the connector panel before disconnecting")
+                        return self.json_response(service.disconnect(data["provider"],
+                            expected_id=data["connection_id"],revoke=path.endswith("/revoke")))
                     if path=="/api/work/projects" and set(data)=={"name"}:return self.json_response(personal.create_project(data["name"]),201)
                     if identity and path=="/api/work/triggers" and set(data)<={"agent_id","goal","effort","network_allowed","memory_enabled"} and {"agent_id","goal","effort"}<=set(data):
                         trigger=personal.create_trigger(**data)
@@ -403,6 +408,7 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_p
                     if path=="/api/work/notifications/read" and set(data)=={"seq","through"}:
                         return self.json_response(work.read_notifications(data["seq"],through=data["through"]))
                     if path == "/api/work/jobs":
+                        connection_id = data.pop("connection_id", None)
                         include_repo = data.pop("include_repository", False)
                         new_project = data.pop("new_project", False)
                         network_allowed = data.pop("network_allowed", False)
@@ -417,6 +423,9 @@ def make_server(port: int, memory_path: str, work_dir: str | None = None, repo_p
                         if extras.get("connected_provider"):
                             service=self.oauth(work)
                             if not service or not any(x["provider"]==extras["connected_provider"] and x["connected"] for x in service.status()):raise ValueError("Connect provider first")
+                            if connection_id != service.connection_id(extras["connected_provider"]):
+                                raise ValueError("Account connection changed. Refresh the workspace.")
+                            extras["connection_id"] = connection_id
                             if extras.get("connected_write_allowed") and not service.write_allowed(extras["connected_provider"]):raise ValueError("Provider write scope not granted; reconnect first")
                         if include_repo and repository is None:
                             raise ValueError("No repository was authorized at dashboard startup")

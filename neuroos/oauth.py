@@ -8,6 +8,7 @@ creation are exact-approval operations. No arbitrary HTTP, sends or deletions.
 from __future__ import annotations
 import base64
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -81,7 +82,7 @@ class OAuthConfig:
 class ProviderTransport:
     """Fixed provider HTTPS origins, pinned DNS and capped responses. No redirects."""
     HOSTS={"accounts.google.com","oauth2.googleapis.com","gmail.googleapis.com","www.googleapis.com","login.microsoftonline.com","graph.microsoft.com","slack.com","api.notion.com"}
-    def request(self,method,url,headers=None,body=None,*,text=False,binary=False):
+    def request(self,method,url,headers=None,body=None,*,text=False,binary=False,revocation=False):
         parts=urlsplit(url)
         if (method not in ("GET","POST") or parts.scheme!="https" or parts.hostname not in self.HOSTS or
             parts.netloc!=parts.hostname or parts.fragment or not parts.path.startswith("/") or not url.isascii()):
@@ -96,6 +97,10 @@ class ProviderTransport:
             limit=2_000_000 if binary else 1_000_000
             raw=response.read(limit+1)
             if len(raw)>limit:raise RuntimeError("Provider response exceeds limit")
+            if revocation:
+                if response.status != 200:
+                    raise RuntimeError("Revocation unconfirmed")
+                return {"confirmed":True}
             if binary:return raw
             media=response.getheader("Content-Type","").split(";")[0].strip().lower()
             if text:
@@ -119,10 +124,37 @@ class OAuthService:
         if name not in self.config.write_providers:return False
         record=self.vault.read("provider-"+name)
         return bool(record and record.get("write_granted") is True)
+    def _record(self, name):
+        if not isinstance(name, str) or name not in self.config.apps:
+            raise ValueError("Provider not configured")
+        key = "provider-" + name
+        record = self.vault.read(key)
+        if record and not record.get("connection_id"):
+            # Assign a non-secret identifier to pre-migration grants once.
+            upgraded = dict(record, connection_id=secrets.token_hex(16))
+            if not self.vault.replace_if_current(key, record, upgraded):
+                raise ValueError("Connection changed. Refresh and try again.")
+            record = upgraded
+        return record
+
+    def connection_id(self, name):
+        record = self._record(name)
+        if not record:
+            raise ValueError("Connect the account first")
+        return record["connection_id"]
+
     def status(self):
-        return [{"provider":name,"connected":self.vault.read("provider-"+name) is not None,
-                 "operations":sorted(OPERATIONS[name]),"write_operations":sorted(WRITE_OPERATIONS[name]) if self.write_allowed(name) else [],
-                 "write_configured":name in self.config.write_providers} for name in self.config.apps]
+        result = []
+        for name in self.config.apps:
+            record = self._record(name)
+            write = name in self.config.write_providers and record and record.get("write_granted")
+            result.append({"provider":name, "connected":bool(record),
+                "connection_id":record["connection_id"] if record else None,
+                "revocable":PROVIDERS[name].family in ("google","notion","slack"),
+                "operations":sorted(OPERATIONS[name]),
+                "write_operations":sorted(WRITE_OPERATIONS[name]) if write else [],
+                "write_configured":name in self.config.write_providers})
+        return result
     def begin(self,name,session):
         if not isinstance(name,str) or name not in self.config.apps:raise ValueError("Provider not configured")
         # Keep incomplete authorizations bounded; clear expired state.
@@ -133,7 +165,7 @@ class OAuthService:
         if len([x for x in self.vault.names() if x.startswith("state-")])>=12:raise ValueError("Too many pending connections")
         p=PROVIDERS[name];app=self.config.apps[name]
         state=secrets.token_urlsafe(32);verifier=secrets.token_urlsafe(48)
-        self.vault.save(self._state_key(state),{"provider":name,"session":hashlib.sha256(session.encode()).hexdigest(),"verifier":verifier,"expires":time.time()+600})
+        self.vault.save(self._state_key(state),{"provider":name,"epoch":self.vault.consent_epoch("provider-"+name),"session":hashlib.sha256(session.encode()).hexdigest(),"verifier":verifier,"expires":time.time()+600})
         args={"client_id":app["client_id"],"redirect_uri":self.config.callback,"response_type":"code","state":state}
         if p.family=="slack":
             args["user_scope"]=",".join(p.scopes)
@@ -188,20 +220,62 @@ class OAuthService:
         name=pending["provider"];p=PROVIDERS[name]
         params={"grant_type":"authorization_code","code":code,"redirect_uri":self.config.callback}
         if p.pkce:params["code_verifier"]=pending["verifier"]
+        if pending.get("epoch") != self.vault.consent_epoch("provider-"+name):
+            raise ValueError("Authorization expired after a connection change")
         value=self._exchange(name,params)
-        self.vault.save("provider-"+name,value)
+        value["connection_id"] = secrets.token_hex(16)
+        self.vault.change_consent("provider-"+name, expected_epoch=pending["epoch"], value=value)
         return name
-    def disconnect(self,name):
-        if not isinstance(name,str) or name not in self.config.apps:raise ValueError("Provider not configured")
-        self.vault.delete("provider-"+name)
-    def token(self,name):
-        if not isinstance(name,str) or name not in self.config.apps:raise ValueError("Provider not configured")
-        key="provider-"+name;record=self.vault.read(key)
+    def disconnect(self, name, *, expected_id=None, revoke=False):
+        if not isinstance(name,str) or name not in self.config.apps:
+            raise ValueError("Provider not configured")
+        family = PROVIDERS[name].family
+        if revoke and family not in ("google","slack","notion"):
+            raise ValueError("Remove consent through this provider's settings")
+        # Remove local access even if the provider is offline. Never retry an
+        # ambiguous revocation against a subsequently reconnected account.
+        record = self.vault.change_consent("provider-"+name, expected_id=expected_id)
+        outcome = {"disconnected":True, "revocation":"not_requested"}
+        if not revoke or not record:
+            return outcome
+        outcome["revocation"] = "unconfirmed"
+        try:
+            token = record["access_token"]
+            if family == "slack":
+                result = self.transport.request("GET","https://slack.com/api/auth.revoke",
+                    {"Authorization":"Bearer "+token})
+                confirmed = result.get("ok") is True and result.get("revoked") is True
+            else:
+                if family == "google":
+                    url = "https://oauth2.googleapis.com/revoke"
+                    body = urlencode({"token":record.get("refresh_token") or token}).encode()
+                    headers = {"Content-Type":"application/x-www-form-urlencoded"}
+                else:
+                    app = self.config.apps[name]
+                    url = "https://api.notion.com/v1/oauth/revoke"
+                    body = json.dumps({"token":token}).encode()
+                    basic = base64.b64encode((app["client_id"]+":"+app["client_secret"]).encode()).decode()
+                    headers = {"Authorization":"Basic "+basic, "Content-Type":"application/json",
+                               "Notion-Version":"2022-06-28"}
+                result = self.transport.request("POST",url,headers,body,revocation=True)
+                confirmed = result.get("confirmed") is True
+            if confirmed:
+                outcome["revocation"] = "accepted"
+        except (ValueError, RuntimeError, OSError, KeyError, TypeError, AttributeError, http.client.HTTPException):
+            pass
+        return outcome
+
+    def token(self,name,connection_id=None):
+        record = self._record(name)
+        key="provider-"+name
         if not record:raise RuntimeError("Connect this provider in the workspace first")
+        if connection_id is not None and record["connection_id"] != connection_id:
+            raise ValueError("Account connection changed. Start a new objective.")
         if record["expires"] and record["expires"]<time.time()+60:
             if not record.get("refresh_token") or PROVIDERS[name].family not in ("google","microsoft","notion"):
                 raise RuntimeError("Connection expired; reconnect provider")
             new=self._exchange(name,{"grant_type":"refresh_token","refresh_token":record["refresh_token"]},record.get("write_granted",False))
+            new["connection_id"] = record["connection_id"]
             if not new["refresh_token"]:new["refresh_token"]=record["refresh_token"]
             if not self.vault.replace_if_current(key,record,new):raise RuntimeError("Connection changed during refresh")
             record=new
@@ -216,13 +290,14 @@ class OAuthService:
 class ConnectedReader:
     """One provider per objective. Operation input is never a URL or token."""
     def __init__(self,service,name,cancelled=None):
+        self.connection_id = service.connection_id(name)
         self.service=service;self.name=name;self.cancelled=cancelled or (lambda:False);self.remaining=40;self.lock=threading.Lock()
     def read(self,operation,resource):
         if operation not in OPERATIONS[self.name] or not isinstance(resource,str) or len(resource)>200:raise ValueError("Unsupported connector operation")
         with self.lock:
             if self.cancelled() or self.remaining<=0:raise RuntimeError("Connector budget exhausted or cancelled")
             self.remaining-=1
-            token=self.service.token(self.name)
+            token=self.service.token(self.name, self.connection_id)
         if resource and not re.fullmatch(r"[A-Za-z0-9_.@ +=-]{1,200}",resource):raise ValueError("Invalid resource identifier")
         if operation.startswith("read_") and not resource:raise ValueError("Observed resource ID required")
         headers={"Authorization":"Bearer "+token}
@@ -265,6 +340,7 @@ class ConnectedReader:
 class ConnectedWriter:
     """Fixed create-only operations, no send, sharing, invitation, delete or update."""
     def __init__(self,service,name,job_id,cancelled=None):
+        self.connection_id = service.connection_id(name)
         self.service=service;self.name=name;self.job_id=job_id;self.cancelled=cancelled or (lambda:False)
     def create(self,operation,arguments_json):
         if self.name not in ("gmail","calendar") or operation not in WRITE_OPERATIONS.get(self.name,()) or not isinstance(arguments_json,str) or len(arguments_json)>16000:
@@ -273,7 +349,7 @@ class ConnectedWriter:
         if not isinstance(args,dict) or not self.service.write_allowed(self.name):
             raise ValueError("Write access unavailable; reconnect and explicitly authorize")
         if self.cancelled():raise RuntimeError("Operation cancelled before provider dispatch")
-        token=self.service.token(self.name)
+        token=self.service.token(self.name, self.connection_id)
         if not self.service.write_allowed(self.name):raise RuntimeError("Provider write permission changed")
         headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"}
         if operation=="create_draft":
@@ -298,6 +374,8 @@ class ConnectedWriter:
             endpoint="https://www.googleapis.com/calendar/v3/calendars/primary/events"
             payload={"id":event_id,"summary":args["title"],"description":args["description"],"start":{"dateTime":start.isoformat()},"end":{"dateTime":end.isoformat()}}
         if self.cancelled():raise RuntimeError("Operation cancelled before provider dispatch")
+        if self.service.connection_id(self.name) != self.connection_id:
+            raise RuntimeError("Connection changed before dispatch")
         result=self.service.transport.request("POST",endpoint+("?sendUpdates=none" if operation=="create_personal_event" else ""),headers,json.dumps(payload).encode())
         identifier=result.get("id")
         if not isinstance(identifier,str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,200}",identifier):
@@ -353,7 +431,7 @@ class ConnectedWriter:
                 or hashlib.sha256(data).hexdigest()!=expected_sha):
             raise ValueError("Only bounded approved document/data artifacts with exact SHA-256 are uploadable")
         if self.cancelled() or not self.service.write_allowed("drive"):raise ValueError("Drive upload permission unavailable")
-        token=self.service.token("drive")
+        token=self.service.token("drive", self.connection_id)
         if not self.service.write_allowed("drive"):raise RuntimeError("Drive permission changed")
         headers={"Authorization":"Bearer "+token}
         endpoint="https://www.googleapis.com/drive/v3/files"
@@ -369,6 +447,8 @@ class ConnectedWriter:
         metadata=json.dumps({"id":identifier,"name":name,"mimeType":mime},ensure_ascii=True).encode()
         body=b"--"+delim+b"\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n"+metadata+b"\r\n--"+delim+b"\r\nContent-Type: "+mime.encode()+b"\r\n\r\n"+data+b"\r\n--"+delim+b"--\r\n"
         if self.cancelled() or not self.service.write_allowed("drive"):raise RuntimeError("Drive upload cancelled or permission changed")
+        if self.service.connection_id(self.name) != self.connection_id:
+            raise RuntimeError("Connection changed before upload")
         # After dispatch an uncertain response is NOT automatically retried.
         fields="id,name,mimeType,size,trashed,ownedByMe"
         try:

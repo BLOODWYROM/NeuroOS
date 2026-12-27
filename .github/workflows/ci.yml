@@ -211,6 +211,8 @@ jobs:
             sed "s|/opt/floki/venv/bin/neuroos|$(command -v neuroos)|" "$f" > "$temp/$(basename "$f")"
           done
           systemd-analyze verify --man=no "$temp/floki-hosted.service" "$temp/floki-worker@.service" "$temp/floki-vm-worker@.service"
+      - name: Exercise worker filesystem restrictions as an unprivileged user
+        run: bash neuroos_tests/worker_mounts.sh
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: "1.10.5"
@@ -238,13 +240,18 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Run Mac startup, streaming, recovery, publishing and artifact tests
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install -e '.[documents]'
+          .venv/bin/python -m unittest -v neuroos_tests.test_macos_login neuroos_tests.test_latency \
+            neuroos_tests.test_backup neuroos_tests.test_connector_writes neuroos_tests.test_oauth \
+            neuroos_tests.test_github_delivery neuroos_tests.test_document_artifacts
       - name: Prepare local model on the disposable Mac
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"
           OLLAMA_NO_CLOUD: "1"
         run: |
-          python -m venv .venv
-          .venv/bin/python -m pip install -e '.[documents]'
           brew install ollama
           ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 &
           server=$!

@@ -76,7 +76,7 @@ class WorkStore:
             # In-place migration for existing Phase 1/2 local databases.
             db.execute("BEGIN IMMEDIATE")
             columns={row[1] for row in db.execute("PRAGMA table_info(jobs)")}
-            migrations={"computer_mode":"TEXT","network_allowed":"INTEGER NOT NULL DEFAULT 0","memory_enabled":"INTEGER NOT NULL DEFAULT 0",
+            migrations={"connection_id":"TEXT","computer_mode":"TEXT","network_allowed":"INTEGER NOT NULL DEFAULT 0","memory_enabled":"INTEGER NOT NULL DEFAULT 0",
                         "parent_id":"TEXT","agent_id":"TEXT","agent_instructions":"TEXT","schedule_id":"TEXT","requested_model":"TEXT","connector_allowed":"INTEGER NOT NULL DEFAULT 0","skill_id":"TEXT","skill_instructions":"TEXT","connected_provider":"TEXT","direct_chat":"INTEGER NOT NULL DEFAULT 0","project_id":"TEXT","trigger_id":"TEXT","external_model_allowed":"INTEGER NOT NULL DEFAULT 0","mcp_allowed":"INTEGER NOT NULL DEFAULT 0","connected_write_allowed":"INTEGER NOT NULL DEFAULT 0",
                         "deep_research":"INTEGER NOT NULL DEFAULT 0"}
             for name,definition in migrations.items():
@@ -143,7 +143,7 @@ class WorkStore:
         job["pending"] = json.loads(job["pending"]) if job["pending"] else None
         return job
 
-    def create(self, goal: str, effort: str = "medium", approve_writes: bool = False, *, repo_path: Path | None = None, new_project: bool = False, network_allowed: bool = False, memory_enabled: bool = False, parent_id: str | None = None, agent_id: str | None = None, requested_model: str | None = None, connector_allowed: bool = False, attachments=None, skill_id=None, connected_provider=None, direct_chat=False, project_id=None, external_model_allowed=False, mcp_allowed=False, connected_write_allowed=False, deep_research=False, continue_source=False, reuse_files=None, output_check=None, computer_mode=None) -> dict:
+    def create(self, goal: str, effort: str = "medium", approve_writes: bool = False, *, repo_path: Path | None = None, new_project: bool = False, network_allowed: bool = False, memory_enabled: bool = False, parent_id: str | None = None, agent_id: str | None = None, requested_model: str | None = None, connector_allowed: bool = False, attachments=None, skill_id=None, connected_provider=None, direct_chat=False, project_id=None, external_model_allowed=False, mcp_allowed=False, connected_write_allowed=False, connection_id=None, deep_research=False, continue_source=False, reuse_files=None, output_check=None, computer_mode=None) -> dict:
         if not isinstance(goal, str) or not goal.strip() or len(goal) > 6000:
             raise ValueError("Goal must contain 1–6000 characters")
         from .workflow import select_outputs, short_chat, simple_calculation
@@ -206,6 +206,9 @@ class WorkStore:
             raise ValueError("Direct chat does not execute tools or access external providers")
         from .inputs import validate_inputs
         input_records=validate_inputs([] if attachments is None else attachments)
+        if connection_id is not None and (not connected_provider or not isinstance(connection_id,str)
+                or not re.fullmatch(r"[0-9a-f]{32}", connection_id)):
+            raise ValueError("Invalid connection reference")
         if connected_provider is not None:
             from .oauth import PROVIDERS
             if not isinstance(connected_provider,str) or connected_provider not in PROVIDERS or network_allowed or connector_allowed:
@@ -229,6 +232,9 @@ class WorkStore:
                 ancestor=parent
             # Do not send prior connector-derived conversation content to public web tools.
             while (network_allowed or connector_allowed or connected_provider or mcp_allowed) and ancestor:
+                if connected_provider and ancestor["connected_provider"] and (
+                        not connection_id or connection_id != ancestor["connection_id"]):
+                    raise ValueError("Start a new conversation after changing accounts")
                 if ancestor["computer_mode"] or (ancestor["connector_allowed"] and (network_allowed or connected_provider or mcp_allowed)) or (ancestor["connected_provider"] and ancestor["connected_provider"]!=connected_provider) or (ancestor["mcp_allowed"] and not mcp_allowed) or (mcp_allowed and (ancestor["memory_enabled"] or self.repository_dir(ancestor["id"]))) or self.inputs(ancestor["id"]):
                     raise ValueError("Start a new conversation before enabling network access after private inputs or GitHub access")
                 ancestor=self.get(ancestor["parent_id"],events=False) if ancestor["parent_id"] else None
@@ -288,6 +294,8 @@ class WorkStore:
                 db.execute("""INSERT INTO jobs(id,goal,effort,status,created,updated,approve_writes,network_allowed,memory_enabled,parent_id,agent_id,agent_instructions,requested_model,connector_allowed,skill_id,skill_instructions,connected_provider,direct_chat,project_id,external_model_allowed,mcp_allowed,connected_write_allowed)
                               VALUES(?,?,?,'queued',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                            (job_id, goal.strip(), effort, timestamp, timestamp, approve_writes, network_allowed,memory_enabled,parent_id,agent_id,instructions,requested_model,connector_allowed,skill_id,skill_instructions,connected_provider,direct_chat,project_id,external_model_allowed,mcp_allowed,connected_write_allowed))
+                if connection_id:
+                    db.execute("UPDATE jobs SET connection_id=? WHERE id=?", (connection_id, job_id))
                 if deep_research:
                     db.execute("UPDATE jobs SET deep_research=1 WHERE id=?", (job_id,))
                 for name,kind,content,sha in input_records:
@@ -363,6 +371,13 @@ class WorkStore:
                 if needle in row["goal"].casefold() or needle in (row["output"] or "").casefold():
                     results.append({k:row[k] for k in ("id","project_id","status","goal")})
         return results
+
+    def bind_connection(self, job_id, connection_id):
+        """Bind trusted local callers on first claim. Never adopt a legacy approval."""
+        with self.connect() as db:
+            return db.execute("""UPDATE jobs SET connection_id=? WHERE id=? AND status='running'
+                AND connected_provider IS NOT NULL AND connection_id IS NULL AND pending IS NULL
+                AND rounds=0""", (connection_id,job_id)).rowcount == 1
 
     def claim(self) -> dict | None:
         with self.connect() as db:
@@ -601,9 +616,26 @@ class WorkStore:
             self._event(db,job_id,"artifact_revision",{"message":"User saved verified Office revision","parent":name,"parent_sha256":expected_sha,"artifact":result})
             return result
 
+    @contextmanager
+    def repository_guard(self, job_id):
+        """Keep the audit trail available during a publication, without locking SQLite."""
+        directory = self.repository_dir(job_id)
+        if directory is None:
+            yield
+            return
+        import fcntl
+        fd = os.open(directory / "manifest.json", os.O_RDONLY | os.O_NOFOLLOW)
+        try:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise ValueError("Repository publication or deletion is in progress") from exc
+            yield
+        finally:
+            os.close(fd)
+
     def delete_job(self,job_id):
-        self.get(job_id,events=False)
-        with self.connect() as db:
+        with self.repository_guard(job_id), self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             row=db.execute("SELECT status FROM jobs WHERE id=?",(job_id,)).fetchone()
             if not row or row["status"] not in TERMINAL:

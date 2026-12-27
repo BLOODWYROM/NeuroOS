@@ -37,7 +37,7 @@ def worker_status(root,*,operator=False):
             return {"state":"unresponsive","capabilities":{}}
         allowed=("computer","computer_runtime","browser","research","sandbox","vision","models","concurrency","direct_stream","mcp","heartbeat")
         if operator:
-            allowed+=("computer_image","vision_model")
+            allowed+=("computer_image","vision_model","default_model","model_port","sandbox_image","browser_image","browser_policy")
         return {"state":"online","capabilities":{k:data[k] for k in allowed if k in data}}
     except (OSError,ValueError,AttributeError):
         return {"state":"starting","capabilities":{}}

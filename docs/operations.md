@@ -93,3 +93,22 @@ successful chat completion or verified tool delivery. A partial stream can count
 toward first text even if the job later fails. Delivery time includes any wait
 for approvals or resumption. The timings omit network and browser rendering time.
 The separate Chromium test measures submission to the first answer frame.
+
+## Rehearse recovery
+
+Run a drill on a completed archive in a private, encrypted scratch directory
+owned by the current user with mode 0700. Allow room for both decrypted
+archive and restored data. Use a separate volume from the running service.
+
+```sh
+neuroos restore-drill --input /private/backup.floki --key /private/floki-backup.key --scratch /private/drills
+```
+
+The drill performs the real restoration in a temporary directory, checks
+database integrity, account and workspace correspondence, input attachment
+hashes, inactive schedules and triggers, and removal of sessions, pending
+approvals and OAuth callbacks. It reports counts and elapsed time. It starts
+no services and discards the copy on exit. Inspect the scratch area after a
+crash. Test restoring provider keys and permissions separately in staging.
+Encrypted provider grants can survive an old backup. Review those grants
+and check revocation at the provider before reactivating a restored service.

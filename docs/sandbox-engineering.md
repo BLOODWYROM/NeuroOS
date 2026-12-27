@@ -141,3 +141,29 @@ cancellation checks every 250 ms. No command is launched if creation fails,
 times out or is cancelled. The approved command timeout starts at dispatch.
 The user-visible duration includes creation. The named cleanup and recovery
 policy applies on all paths. The workflow never replays an uncertain start.
+
+## Reviewed GitHub drafts
+
+A delivered repository job must cite a successful patch export matching
+the current workspace. Review the full patch and target offline first.
+
+```sh
+neuroos draft-pr --work-dir memory/work --job JOB_ID --repo OWNER/REPO --base main --title "Update report"
+```
+
+To authorize, repeat the exact command with `--approve DIGEST` from that
+review. Supply a dedicated repository-scoped `FLOKI_GITHUB_PUBLISH_TOKEN`
+to that operator process only. Keep it out of worker and model environments.
+Review target automation before authorizing. A push or draft can trigger CI.
+
+Floki checks the pinned base commit and file hashes, creates a single commit
+on a new `floki/JOB_ID` branch, and reads back the tree, commit, branch and
+draft. It never force-pushes or merges. A timeout can leave a branch or draft
+on GitHub. Inspect GitHub and the job log manually after an uncertain outcome.
+A durable dispatch event prevents automatic replay for that job.
+
+This path accepts up to 50 added or modified UTF-8 files totaling 500 KB.
+It excludes GitHub workflow directories, root Git control files, deletions,
+and incomplete or oversized tree responses. The operator must review code
+and secrets. Tests exercise real local Git and a GitHub API contract fixture.
+Live publication in a designated test repository remains a release gate.

@@ -64,3 +64,66 @@ class OAuthTests(unittest.TestCase):
         with self.assertRaises(ValueError):store.create("leak",parent_id=job["id"],network_allowed=True)
         with self.assertRaises(ValueError):store.create("other",parent_id=job["id"],connected_provider="drive")
         self.assertNotIn("private_access",json.dumps(store.get(job["id"])))
+
+    def test_reconnect_and_disconnect_invalidate_stale_callbacks_and_readers(self):
+        self.connect("gmail")
+        old=self.service.connection_id("gmail")
+        reader=self.service.reader("gmail")
+        state=parse_qs(urlsplit(self.service.begin("gmail","csrf")).query)["state"][0]
+        self.service.disconnect("gmail",expected_id=old)
+        with self.assertRaises(ValueError):
+            self.service.finish(state,"old-code","csrf")
+        self.connect("gmail")
+        self.assertNotEqual(old,self.service.connection_id("gmail"))
+        with self.assertRaises(ValueError):
+            reader.read("list_messages","")
+        with self.assertRaises(ValueError):
+            self.service.disconnect("gmail",expected_id=old,revoke=True)
+        self.assertEqual(self.service.token("gmail"),"private_access")
+
+    def test_disconnect_during_exchange_cannot_restore_removed_consent(self):
+        from unittest.mock import patch
+        self.connect("drive")
+        state=parse_qs(urlsplit(self.service.begin("drive","csrf")).query)["state"][0]
+        exchange=self.service._exchange
+        def concurrent_exchange(*args):
+            value=exchange(*args)
+            self.service.disconnect("drive")
+            return value
+        with patch.object(self.service,"_exchange",side_effect=concurrent_exchange):
+            with self.assertRaises(ValueError):
+                self.service.finish(state,"code","csrf")
+        with self.assertRaises(RuntimeError):
+            self.service.token("drive")
+
+    def test_provider_revocation_and_failure_are_distinct(self):
+        from unittest.mock import patch
+        for name, url in [("gmail","https://oauth2.googleapis.com/revoke"),
+                          ("calendar","https://oauth2.googleapis.com/revoke"),
+                          ("drive","https://oauth2.googleapis.com/revoke"),
+                          ("notion","https://api.notion.com/v1/oauth/revoke"),
+                          ("slack","https://slack.com/api/auth.revoke")]:
+            self.connect(name)
+            current=self.service.connection_id(name)
+            reply={"ok":True,"revoked":True} if name=="slack" else {"confirmed":True}
+            with patch.object(self.transport,"request",return_value=reply) as post:
+                result=self.service.disconnect(name,expected_id=current,revoke=True)
+                self.assertEqual(result["revocation"],"accepted")
+                self.assertEqual(post.call_args.args[1],url)
+                self.assertNotIn("private",json.dumps(result))
+                if name=="gmail":self.assertEqual(post.call_args.args[3],b"token=private_refresh")
+                if name=="notion":self.assertEqual(json.loads(post.call_args.args[3]),{"token":"private_access"})
+                if name=="slack":self.assertEqual(post.call_args.args[2]["Authorization"],"Bearer slack_secret")
+            with self.assertRaises(RuntimeError):
+                self.service.token(name)
+        self.connect("slack")
+        with patch.object(self.transport,"request",return_value={"ok":True,"revoked":False}):
+            self.assertEqual(self.service.disconnect("slack",revoke=True)["revocation"],"unconfirmed")
+        self.connect("gmail")
+        with patch.object(self.transport,"request",side_effect=TimeoutError):
+            self.assertEqual(self.service.disconnect("gmail",revoke=True)["revocation"],"unconfirmed")
+        self.assertIsNone(self.vault.read("provider-gmail"))
+        self.connect("microsoft")
+        with self.assertRaises(ValueError):
+            self.service.disconnect("microsoft",revoke=True)
+        self.assertEqual(self.service.disconnect("microsoft")["revocation"],"not_requested")

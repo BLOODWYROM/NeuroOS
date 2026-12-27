@@ -79,3 +79,20 @@ class DocumentArtifactTests(unittest.TestCase):
             self.assertEqual(len(ws.list()),4)
             with self.assertRaises(ValueError):
                 store.save_writing(j["id"],"Draft","New content","html")
+
+    def test_unicode_pdf_and_table_readback(self):
+        from neuroos.layout_artifacts import make_report
+        from pypdf import PdfReader
+        title="Rapport — Résumé"
+        line="Café • €42 — “Été” & <literal>"
+        raw=make_document(".pdf",title,[{"heading":"Köln","text":line}])
+        table=make_report(".pdf",title,[{"type":"table","heading":"Köln",
+                        "columns":["Ville","Coût"],"rows":[["Zürich","€42"]]}])
+        for data, expected in [(raw,line),(table,"Zürich")]:
+            reader=PdfReader(io.BytesIO(data))
+            content=reader.pages[0].extract_text()
+            self.assertIn(expected,content)
+            self.assertIn(title,content)
+            self.assertIn(b"/FontFile2",data)
+        with self.assertRaisesRegex(ValueError,"DOCX"):
+            make_document(".pdf","Plan",[{"heading":"A","text":"Missing glyph 🛸"}])

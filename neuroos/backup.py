@@ -235,9 +235,9 @@ def backup(root, output, key_path):
 
 
 @contextmanager
-def _decrypt(source, key):
+def _decrypt(source, key, directory=None):
     fd = os.open(Path(source), os.O_RDONLY | os.O_NOFOLLOW)
-    with os.fdopen(fd, "rb") as file, tempfile.TemporaryFile() as plain:
+    with os.fdopen(fd, "rb") as file, tempfile.TemporaryFile(dir=directory) as plain:
         info = os.fstat(file.fileno())
         header = file.read(len(MAGIC) + 12)
         length = info.st_size - len(header) - 16
@@ -341,6 +341,7 @@ def _disable_replay(root, kind):
             db.execute("BEGIN IMMEDIATE")
             db.execute("UPDATE schedules SET enabled=0")
             db.execute("UPDATE triggers SET enabled=0")
+            db.execute("UPDATE jobs SET pending=NULL WHERE pending IS NOT NULL")
             for row in db.execute("SELECT id,status FROM jobs").fetchall():
                 if row["status"] not in TERMINAL:
                     db.execute("UPDATE jobs SET status='interrupted',pending=NULL,updated=? WHERE id=?", (now(), row["id"]))
@@ -356,7 +357,7 @@ def restore(source, target, key_path):
     target = Path(target).expanduser().absolute()
     if target.exists() or target.is_symlink():
         raise ValueError("Restore requires a new, nonexistent target directory")
-    with _decrypt(source, _key(key_path)) as plain, tempfile.TemporaryDirectory(prefix=".floki-restore-", dir=target.parent) as tmp:
+    with _decrypt(source, _key(key_path), target.parent) as plain, tempfile.TemporaryDirectory(prefix=".floki-restore-", dir=target.parent) as tmp:
         stage = Path(tmp) / "data"
         stage.mkdir(mode=0o700)
         result = _extract(plain, stage)
@@ -376,3 +377,72 @@ def restore(source, target, key_path):
             raise
         _sync_dir(target.parent)
         return result
+
+
+def _check_recovery(root, kind):
+    """Check replay fences and tenant coverage without starting any services."""
+    import hashlib
+    from .work_store import TERMINAL
+
+    @contextmanager
+    def inspect(path):
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+            db.execute("PRAGMA query_only=ON")
+            if db.execute("PRAGMA integrity_check(1)").fetchone() != ("ok",):
+                raise ValueError("Recovery integrity check failed")
+            if db.execute("PRAGMA foreign_key_check").fetchone():
+                raise ValueError("Invalid references in recovered data")
+            yield db
+
+    paths = [root]
+    if kind == "hosted":
+        with inspect(root / "identity.sqlite3") as db:
+            if db.execute("SELECT 1 FROM sessions LIMIT 1").fetchone():
+                raise ValueError("A session survived restoration")
+            accounts = dict(db.execute("SELECT id,enabled FROM users"))
+        paths = [p.parent for p in root.glob("tenants/*/work/work.sqlite3")]
+        if {p.parent.name for p in paths} != set(accounts):
+            raise ValueError("Backup does not contain one workspace per account")
+    jobs = attachments = suspended = 0
+    for path in paths:
+        with inspect(path / "work.sqlite3") as db:
+            if kind == "hosted" and db.execute(
+                    "SELECT enabled FROM workspace_gate WHERE id=1").fetchone() != (accounts[path.parent.name],):
+                raise ValueError("Account and workspace permissions differ")
+            for table in ("schedules", "triggers"):
+                if db.execute(f"SELECT 1 FROM {table} WHERE enabled!=0 LIMIT 1").fetchone():
+                    raise ValueError("Recovery left active automation")
+            for state, pending in db.execute("SELECT status,pending FROM jobs"):
+                if state not in TERMINAL or pending is not None:
+                    raise ValueError("Recovery left executable work or a pending approval")
+                jobs += 1
+                suspended += state == "interrupted"
+            for content, expected in db.execute("SELECT content,sha256 FROM work_inputs"):
+                if hashlib.sha256(content).hexdigest() != expected:
+                    raise ValueError("A recovered attachment differs from its stored digest")
+                attachments += 1
+        if (path / "vault.sqlite3").is_file():
+            with inspect(path / "vault.sqlite3") as db:
+                if db.execute("SELECT 1 FROM secrets WHERE name LIKE 'state-%' LIMIT 1").fetchone():
+                    raise ValueError("A pending authorization survived restoration")
+    return {"workspaces": len(paths), "jobs": jobs, "interrupted": suspended,
+            "verified_attachments": attachments}
+
+
+def restore_drill(source, directory, key_path):
+    """Use the real restore path under private scratch and discard the isolated copy."""
+    import time
+    directory = Path(directory).expanduser().absolute()
+    info = directory.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_mode & 0o077 or info.st_uid != os.getuid():
+        raise ValueError("Recovery drill needs a private directory owned by the current user")
+    started = time.monotonic()
+    try:
+        with tempfile.TemporaryDirectory(dir=directory, prefix=".floki-drill-") as tmp:
+            target = Path(tmp) / "restored"
+            report = restore(source, target, key_path)
+            counts = _check_recovery(target, report["kind"])
+    except (sqlite3.Error, tarfile.TarError) as exc:
+        raise ValueError("Recovery drill could not validate the archive or its databases") from exc
+    return {**report, **counts, "recovery_verified": True,
+            "elapsed_ms": round((time.monotonic()-started)*1000)}

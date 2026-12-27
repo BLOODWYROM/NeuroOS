@@ -74,10 +74,28 @@
  async function connectors(){
    const state=await api("connectors");$("connector-panel").hidden=!state.providers.length;$("connected-option").hidden=!state.providers.some(p=>p.connected);
    options("connected-select",[["","None"],...state.providers.filter(p=>p.connected).map(p=>[p.provider,p.provider])]);
-   for(const option of $("connected-select").options){const p=state.providers.find(x=>x.provider===option.value);option.dataset.write=p?.write_operations?.length?"yes":"no";}
+   for(const option of $("connected-select").options){const p=state.providers.find(x=>x.provider===option.value);option.dataset.connection=p?.connection_id||"";option.dataset.write=p?.write_operations?.length?"yes":"no";}
    writeOption();
    $("connector-records").replaceChildren(...state.providers.map(p=>{const row=node("div");row.append(node("strong",p.provider),node("p",p.connected?(p.write_operations?.length?"Connected · reads and approved creates":"Connected · read-only"):"Not connected"));
-       row.append(button(p.connected?"Disconnect":"Connect",async()=>{try{if(p.connected){await api("connectors/disconnect",{provider:p.provider});await connectors();}else{const out=await api("connectors/begin",{provider:p.provider});location.assign(out.url);}}catch(e){$("connector-error").textContent=e.message;}}));return row;}));
+       const remove=async remote=>{
+         const warning=["gmail","drive","calendar"].includes(p.provider)
+           ?"Google may also revoke other services authorized through the same project. ":"";
+         if(remote&&!confirm(warning+"Remove local access and ask "+p.provider+" to revoke this grant?"))return;
+         const result=await api("connectors/"+(remote?"revoke":"disconnect"),
+             {provider:p.provider,connection_id:p.connection_id});
+         await connectors();
+         $("connector-error").textContent=result.revocation==="unconfirmed"
+           ?"Local access removed. Provider revocation unconfirmed. Review your provider settings."
+           :remote?"Local access removed. Provider accepted revocation.":"Local access removed. Provider consent is unchanged.";
+       };
+       if(p.connected){
+         row.append(button("Disconnect locally",()=>remove(false)));
+         if(p.revocable)row.append(button("Revoke at provider",()=>remove(true)));
+         else row.append(node("small","Manage consent separately in your provider account."));
+       }else row.append(button("Connect",async()=>{
+         const out=await api("connectors/begin",{provider:p.provider});location.assign(out.url);
+       }));
+       return row;}));
  }
  run(refresh);run(connectors);
 })();

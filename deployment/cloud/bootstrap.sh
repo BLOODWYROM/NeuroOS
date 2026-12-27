@@ -8,4 +8,8 @@ if ! id floki >/dev/null 2>&1; then
 fi
 install -d -m 0755 -o root -g root /opt/floki
 install -d -m 0700 -o floki -g floki /srv/floki
+# Share only this lock file with workers for offline backup exclusion.
+if [ ! -e /srv/floki/.maintenance.lock ]; then
+    install -m 0600 -o floki -g floki /dev/null /srv/floki/.maintenance.lock
+fi
 install -d -m 0750 -o root -g floki /etc/floki /etc/floki/tls /etc/floki/workers

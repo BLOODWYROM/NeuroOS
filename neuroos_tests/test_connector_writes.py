@@ -74,6 +74,39 @@ class ConnectorWriteTests(unittest.TestCase):
         WorkRuntime(store,ScriptedModel(inspect_tools),oauth_service=self.service).run(store.claim())
         self.assertEqual(store.get(read_only["id"])["status"],"answered")
 
+    def test_approved_write_cannot_follow_account_switch(self):
+        self.connect("gmail")
+        store=WorkStore(self.root/"work")
+        connection=self.service.connection_id("gmail")
+        job=store.create("draft",connected_provider="gmail",connected_write_allowed=True,connection_id=connection)
+        args=json.dumps({"to":"person@example.com","subject":"Test","body":"draft"})
+        command=tool("connected_create",operation="create_draft",arguments_json=args)
+        runtime=WorkRuntime(store,ScriptedModel(calls(command),finish),oauth_service=self.service)
+        runtime.run(store.claim())
+        pending=store.get(job["id"])["pending"]
+        store.decide(job["id"],True,pending["id"])
+        self.service.disconnect("gmail")
+        self.connect("gmail")
+        runtime.run(store.claim())
+        result=store.get(job["id"])
+        self.assertEqual(result["status"],"blocked")
+        self.assertIsNone(self.transport.draft)
+        self.assertIsNone(result["pending"])
+        with self.assertRaises(ValueError):
+            store.create("continue",connected_provider="gmail",parent_id=job["id"],
+                         connection_id=self.service.connection_id("gmail"))
+
+    def test_refresh_preserves_connection_and_approved_account(self):
+        self.connect("gmail")
+        original=self.service.connection_id("gmail")
+        writer=self.service.writer("gmail","job")
+        old=self.vault.read("provider-gmail")
+        old["expires"]=1
+        self.vault.save("provider-gmail",old)
+        args=json.dumps({"to":"person@example.com","subject":"Test","body":"draft"})
+        self.assertTrue(writer.create("create_draft",args)["confirmed"])
+        self.assertEqual(self.service.connection_id("gmail"),original)
+
     def test_calendar_creates_no_guests_and_verifies_readback(self):
         self.connect("calendar")
         writer=self.service.writer("calendar","job")

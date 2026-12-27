@@ -3,7 +3,6 @@ from __future__ import annotations
 import io
 import math
 import textwrap
-from xml.sax.saxutils import escape
 
 
 def make_document(ext, title, sections):
@@ -30,22 +29,8 @@ def make_document(ext, title, sections):
             if reopened.paragraphs[0].text != title:
                 raise ValueError("DOCX verification failed")
         elif ext == ".pdf":
-            from reportlab.lib.styles import getSampleStyleSheet
-            from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer
-            from pypdf import PdfReader
-            # Built-in fonts do not reliably support all Unicode scripts.
-            if any(not c.isascii() for c in title + "".join(p["heading"] + p["text"] for p in sections)):
-                raise ValueError("PDF currently supports ASCII text; use DOCX for other scripts")
-            styles = getSampleStyleSheet()
-            story = [Paragraph(escape(title), styles["Title"])]
-            for part in sections:
-                story.append(Paragraph(escape(part["heading"]), styles["Heading2"]))
-                for line in part["text"].splitlines():
-                    story.append(Paragraph(escape(line), styles["BodyText"]))
-                story.append(Spacer(1, 10))
-            SimpleDocTemplate(buf).build(story)
-            if not PdfReader(io.BytesIO(buf.getvalue())).pages:
-                raise ValueError("PDF verification failed")
+            from .pdf_layout import render_pdf
+            return render_pdf(title, [{"type":"paragraph", **part} for part in sections])
         else:
             from pptx import Presentation
             from pptx.util import Pt

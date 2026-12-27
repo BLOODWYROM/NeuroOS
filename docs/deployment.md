@@ -184,3 +184,19 @@ the supplied machine image. Check the startup logs and run vm-check before
 directing any work to it. Startup script failure alone may leave a billable
 instance running. Review costs, network, plan and provider policy separately.
 No provider commands that create, resize or delete machines are run in CI.
+
+## Worker validation
+
+With `--require-workers`, preflight compares each enabled workspace's
+heartbeat against the requested model and loopback port, configured sandbox
+and browser images, browser policy digest and optional desktop and vision
+settings. Restart old workers before relying on this check. A matching
+heartbeat reports configuration. Exercise actual tasks on the staging host.
+
+The worker units mount an empty read-only tenant directory and bind only
+the selected workspace writable. Bootstrap also creates a shared maintenance
+lock file. Preserve its inode across upgrades. The identity database remains
+readable for account checks. The CI mount probe uses two disposable workspaces
+and an unprivileged process. Shared service identity, access to runtime
+sockets and shared host resources still require a trusted host. Validate
+the complete service and private storage on each deployment before rollout.

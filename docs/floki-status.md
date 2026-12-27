@@ -14,12 +14,12 @@ internal systems or benchmark results.
 | Browser and terminal | Docker command snapshots, public Chromium DOM and screenshot interaction, pause and resume, bounded downloads | Public browsing remains separate from sign-in. No arbitrary site uploads or purchase flow |
 | [Personal browser](private-browser.md) | Local, per-site Chromium profiles, user sign-in, editable selection review, opt-in job attachment and profile deletion | Single-site local evaluation. No agent-driven account control, shared cookies or hosted profile storage. Real provider compatibility unverified |
 | [Isolated computer](computer.md) | Per-job Linux GUI, live frames, full-screen takeover, mouse and keyboard, editor, terminal, calculator, file transfer, approved text export and local vision actions | Offline 15-minute guest, sampled frames, printable ASCII input, 500 KB transfers. Docker shares the kernel by default. Optional per-job QEMU VM with separate kernel. KVM and Kata require validation on the target host |
-| Data and artifacts | Editable answers saved as Word, PDF, Markdown or text, immutable Office revisions, spreadsheets and slides, ZIP, PNG charts, CSV statistics and portable dashboards | ASCII PDF, limited binary editing, no arbitrary live application hosting or general-purpose image synthesis |
+| Data and artifacts | Editable answers saved as Word, PDF, Markdown or text, immutable Office revisions, spreadsheets and slides, ZIP, PNG charts, CSV statistics and portable dashboards | PDF limited to supported glyphs and left-to-right layout, limited binary editing, no arbitrary live application hosting or general-purpose image synthesis |
 | Interactive UI | Filterable tables, forms, calculators, charts, selectable projected coordinates, GeoJSON export and an offline HTML renderer | Maps plot supplied coordinates without basemap tiles, routes or geocoding. Form data stays in the browser |
-| Coding | Snapshot inspection, targeted edits, isolated test execution, patch and ZIP export, independent branch and commit in an approved Git bundle | No upstream history in bundles. Remote Git writes, PR publication, dependency egress and deployment require further integration |
+| Coding | Snapshot inspection, targeted edits, isolated test execution, patch and ZIP export, approved Git bundle, operator-reviewed GitHub draft publication | No upstream history in bundles. Draft delivery is contract-tested only. No merge, dependency egress or automatic deployment |
 | Assistants and skills | Interval, daily, weekday and weekly jobs, time zones, webhook triggers, in-app notifications, reviewed JSON skill portability | Worker must run. No push service or third-party package installation |
-| Providers | Vault, OAuth, scoped reads and selected consented writes, allowlisted MCP tools, optional remote models | Contract tests only for third-party OAuth, MCP and paid models. No real provider accounts, subscriptions or billing acceptance |
-| Infrastructure | Local and private TLS modes, separate account workers, quotas, backup and restore, system service and three cloud template validations | No provisioned fleet, distributed leases, live volume encryption guarantee or failover certification |
+| Providers | Vault, OAuth, account-bound approvals, provider revocation where supported, scoped reads and selected consented writes, allowlisted MCP tools, optional remote models | Contract tests only for third-party OAuth, MCP and paid models. No real provider accounts, subscriptions or billing acceptance |
+| Infrastructure | Local and private TLS modes, separate account workers, quotas, backup, restore drills, worker configuration checks, system service and three cloud template validations | No provisioned fleet, distributed leases, live volume encryption guarantee or failover certification |
 
 ## Response speed
 
@@ -49,7 +49,7 @@ tool execution or complete answer latency.
 
 ## Verification
 
-The local suite discovers 197 tests. Twelve integration cases require a
+The local suite discovers 212 tests. Twelve integration cases require a
 different runtime on this editing host, including a Unix socket and real
 graphical desktops. Check the **push** workflow for the
 commit being evaluated. The pull-request workflow omits live inference.
@@ -59,7 +59,9 @@ X11 desktop takeover, private test-site login persistence, VM boot and file isol
 The push workflow also tests one approved application launch with local
 vision. Check each workflow result before relying on that model. The real model scenario tests approval, a reopened
 queue and numeric group totals from a CSV. It does not measure broad agent
-intelligence. No macOS host control, third-party provider accounts or public
+intelligence. A separate macOS 15 job runs regression tests, Chromium against
+a local SmolLM2 135M model, and real launchd install, repeat install, status
+and removal checks. No microphone activation, macOS host control, third-party provider accounts or public
 deployments were exercised.
 
 ## Release sequence

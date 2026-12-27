@@ -114,6 +114,7 @@ def supervise(ollama, model):
     args = commands(sys.executable, ollama, model)
     retry = {}
     warmed = False
+    bootstrap_deadline = time.monotonic() + 15
     try:
         while not stop.is_set():
             for name, proc in list(children.items()):
@@ -138,7 +139,8 @@ def supervise(ollama, model):
                 except OSError as exc:
                     print(f"Cannot start {name}: {exc}", file=sys.stderr)
                     retry[name] = time.monotonic() + 60
-            stop.wait(5)
+            # Start the worker as soon as its local dependencies come online.
+            stop.wait(.5 if time.monotonic() < bootstrap_deadline else 5)
     finally:
         # Never send signals to a separately managed model server or manual worker.
         for name in ("worker", "dashboard", "Ollama"):

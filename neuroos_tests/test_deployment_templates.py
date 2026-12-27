@@ -43,6 +43,13 @@ class DeploymentTemplateTests(unittest.TestCase):
         self.assertIn("InaccessiblePaths=-/run/docker.sock",hosted)
         self.assertIn("--work-dir /srv/floki/tenants/%i/work",worker)
         self.assertIn("--docker-socket",worker)
+        vm=(ROOT/"systemd"/"floki-vm-worker@.service").read_text()
+        for unit in (worker,vm):
+            self.assertIn("TemporaryFileSystem=/srv/floki/tenants:ro",unit)
+            self.assertIn("BindPaths=/srv/floki/tenants/%i/work",unit)
+            self.assertIn("ReadWritePaths=/srv/floki/.maintenance.lock",unit)
+            self.assertNotIn(" /srv/floki\n",unit)
+            self.assertIn("-/etc/floki/tls",unit)
 
 
 class PrivateHostTests(unittest.TestCase):

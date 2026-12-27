@@ -114,8 +114,19 @@ def main(argv=None) -> int:
     backup.add_argument("--root",required=True);backup.add_argument("--output",required=True);backup.add_argument("--key",required=True)
     verify=sub.add_parser("verify-backup",help="Authenticate backup and verify SQLite integrity")
     verify.add_argument("--input",required=True);verify.add_argument("--key",required=True)
+    drill=sub.add_parser("restore-drill",help="Exercise recovery in private temporary storage without activating work")
+    drill.add_argument("--input",required=True)
+    drill.add_argument("--key",required=True)
+    drill.add_argument("--scratch",required=True)
     restore=sub.add_parser("restore",help="Restore an authenticated backup to a new root without replaying jobs")
     restore.add_argument("--input",required=True);restore.add_argument("--target",required=True);restore.add_argument("--key",required=True)
+    publication = sub.add_parser("draft-pr", help="Review a delivered patch or approve an exact GitHub draft pull request")
+    publication.add_argument("--work-dir", default="memory/work")
+    publication.add_argument("--job",required=True)
+    publication.add_argument("--repo",required=True)
+    publication.add_argument("--base",required=True)
+    publication.add_argument("--title",required=True)
+    publication.add_argument("--approve",help="Exact digest returned by the offline review")
     worker = sub.add_parser("worker", help="Run the independent local work queue service")
     worker.add_argument("--work-dir", default="memory/work")
     worker.add_argument("--concurrency",type=int,default=1,help="Parallel independent jobs (1–4)")
@@ -148,11 +159,23 @@ def main(argv=None) -> int:
     guard = None
     try:
         args = parser.parse_args(argv)
-        if args.command in ("hosted","account","dashboard","worker"):
+        if args.command in ("hosted","account","dashboard","worker","draft-pr"):
             from .maintenance import service_guard
             candidate = service_guard(args.root if args.command in ("hosted","account") else args.work_dir)
             candidate.__enter__()
             guard = candidate
+        if args.command == "draft-pr":
+            from .github_delivery import preview, publish
+            from .work_store import WorkStore
+            params = (WorkStore(args.work_dir),args.job,args.repo,args.base,args.title)
+            result = (preview(*params) if args.approve is None else
+                      publish(*params,args.approve,os.environ.get("FLOKI_GITHUB_PUBLISH_TOKEN")))
+            print(json.dumps(result,indent=2))
+            return 0
+        if args.command == "restore-drill":
+            from .backup import restore_drill
+            print(json.dumps(restore_drill(args.input, args.scratch, args.key),indent=2))
+            return 0
         if args.command in ("backup","verify-backup","restore"):
             from .backup import backup, verify, restore
             result = backup(args.root,args.output,args.key) if args.command=="backup" else verify(args.input,args.key) if args.command=="verify-backup" else restore(args.input,args.target,args.key)

@@ -54,7 +54,13 @@ The optional documents extra enables PDF, DOCX, PPTX and XLSX. Plain text,
 Markdown, CSV, JSON, HTML and code artifacts work without it. Source previews
 use literal text. Interactive dashboards use Floki’s validated components
 and a fixed renderer, both in the preview and in portable HTML exports.
-PDF generation currently requires ASCII text.
+PDFs embed a supported font and check the extracted text before delivery.
+Accents and currency symbols depend on font coverage. Use DOCX for
+unsupported scripts, contextual shaping, or right-to-left text.
+
+For repository work, operators can review an exact patch offline and authorize
+a [GitHub draft pull request](docs/sandbox-engineering.md#reviewed-github-drafts).
+The model has no publication credentials.
 
 ## Optional macOS startup
 
@@ -146,7 +152,7 @@ Work goals, answers, tool receipts and files are stored in the local work folder
 they are not encrypted. Do not use it with confidential or regulated data.
 The separate desktop audit DB still stores only structured outcomes.
 
-There is no cloud VM provisioning, account-authenticated browser session, arbitrary external account mutation, or distributed multi-host worker fleet. Optional OAuth, scheduling and authenticated per-account hosted workspaces are implemented with the limitations below.
+Cloud VM templates require operator provisioning. The [personal browser](docs/private-browser.md) keeps sign-in local and separate from autonomous browsing. Workers run on a single host. Optional OAuth, scheduling and authenticated per-account hosted workspaces are implemented with the limitations below.
 The optional research, browser, sandbox and engineering workspace require explicit
 operator configuration. No model command is ever executed on the host. Do not expose the HTTP server remotely.
 Live Ollama quality, native desktop behavior, and browser compatibility require
@@ -177,7 +183,7 @@ dashboard publicly.
 
 ### Authenticated hosted preview
 
-The optional HTTPS hosted mode uses operator-provisioned accounts, separate per-account workspaces, revocable sessions, and AES-GCM credential storage. Configured Google, Microsoft 365, Slack and Notion read-only OAuth integrations are available, with separately consented, approval-gated Gmail drafts and personal Calendar event creation. See [hosted setup and security limits](docs/hosted.md). This is not yet an internet-facing production release.
+The optional HTTPS hosted mode uses operator-provisioned accounts, separate per-account workspaces, revocable sessions, and AES-GCM credential storage. Configured Google, Microsoft 365, Slack and Notion read-only OAuth integrations are available, with separately consented, approval-gated Gmail drafts personal Calendar event creation and Drive artifact uploads. See [hosted setup and security limits](docs/hosted.md). This is not yet an internet-facing production release.
 
 ### Expanded agent and release gates
 

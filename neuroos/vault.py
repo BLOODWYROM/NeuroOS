@@ -31,6 +31,7 @@ class Vault:
         fd=os.open(self.path,os.O_CREAT|os.O_WRONLY|os.O_NOFOLLOW,0o600);os.close(fd)
         with self.connect() as db:
             db.execute("CREATE TABLE IF NOT EXISTS secrets(name TEXT PRIMARY KEY,nonce BLOB NOT NULL,ciphertext BLOB NOT NULL)")
+            db.execute("CREATE TABLE IF NOT EXISTS consent_epochs(name TEXT PRIMARY KEY, epoch INTEGER NOT NULL)")
     @contextmanager
     def connect(self):
         db=sqlite3.connect(self.path,timeout=10)
@@ -76,3 +77,34 @@ class Vault:
         with self.connect() as db:db.execute("DELETE FROM secrets WHERE name=?",(name,))
     def names(self):
         with self.connect() as db:return [r[0] for r in db.execute("SELECT name FROM secrets ORDER BY name")]
+
+    def consent_epoch(self, name):
+        self._aad(name)
+        with self.connect() as db:
+            row = db.execute("SELECT epoch FROM consent_epochs WHERE name=?", (name,)).fetchone()
+            return row[0] if row else 0
+
+    def change_consent(self, name, *, expected_epoch=None, expected_id=None, value=None):
+        """Serialize consent completion and removal across dashboard processes."""
+        aad = self._aad(name)
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT epoch FROM consent_epochs WHERE name=?", (name,)).fetchone()
+            epoch = row[0] if row else 0
+            if expected_epoch is not None and expected_epoch != epoch:
+                raise ValueError("Authorization changed. Start a new connection.")
+            old = db.execute("SELECT nonce,ciphertext FROM secrets WHERE name=?", (name,)).fetchone()
+            record = json.loads(self.cipher.decrypt(old[0],old[1],aad)) if old else None
+            if expected_id is not None and (not record or record.get("connection_id") != expected_id):
+                raise ValueError("Connection changed. Refresh before disconnecting.")
+            if value is None:
+                db.execute("DELETE FROM secrets WHERE name=?", (name,))
+            else:
+                data = json.dumps(value, allow_nan=False).encode()
+                if len(data) > 32000:
+                    raise ValueError("Credential record too large")
+                nonce = os.urandom(12)
+                db.execute("INSERT OR REPLACE INTO secrets VALUES(?,?,?)",
+                           (name,nonce,self.cipher.encrypt(nonce,data,aad)))
+            db.execute("INSERT OR REPLACE INTO consent_epochs VALUES(?,?)", (name,epoch+1))
+            return record

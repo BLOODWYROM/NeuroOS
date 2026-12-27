@@ -78,7 +78,8 @@ def _tls(origin, cert, key, min_days):
     return {"days_remaining": int(remaining // 86400), "trust_chain_checked": False}
 
 
-def _accounts(root, require_workers, *, computer_image=None, computer_runtime="default", vision_model=None):
+def _accounts(root, require_workers, *, computer_image=None, computer_runtime="default", vision_model=None,
+              model=None, port=11434, sandbox_image=None, browser_image=None, browser_seccomp=None):
     # Read-only SQLite connections; never provision or migrate live work data.
     identity = _regular(root / "identity.sqlite3", private=True)
     conn = sqlite3.connect(identity.as_uri() + "?mode=ro", uri=True, timeout=1)
@@ -89,6 +90,13 @@ def _accounts(root, require_workers, *, computer_image=None, computer_runtime="d
         conn.close()
     if not rows or len(rows) > 100 or not any(role == "admin" for _, role in rows):
         raise ValueError("Provision an enabled admin and at most 100 enabled accounts")
+    policy = None
+    if require_workers and browser_seccomp:
+        from .repository import digest
+        path = _regular(browser_seccomp)
+        if path.stat().st_size > 200000:
+            raise ValueError("Oversized browser policy")
+        policy = digest(path.read_bytes())
     online = 0
     for uid, _ in rows:
         if not isinstance(uid, str) or not re.fullmatch(r"[0-9a-f]{32}", uid):
@@ -112,8 +120,20 @@ def _accounts(root, require_workers, *, computer_image=None, computer_runtime="d
             conn.close()
         status = worker_status(tenant,operator=True)
         online += status["state"] == "online"
+        caps = status["capabilities"]
+        if require_workers:
+            if model and (caps.get("default_model") != model or caps.get("model_port") != port
+                          or not caps.get("direct_stream")):
+                raise ValueError("Worker model configuration mismatch")
+            if vision_model and caps.get("vision_model") != vision_model:
+                raise ValueError("Worker vision model mismatch")
+            if sandbox_image and (not caps.get("sandbox") or caps.get("sandbox_image") != sandbox_image):
+                raise ValueError("Code worker configuration mismatch")
+            if browser_image and (not caps.get("browser") or not caps.get("research")
+                                  or caps.get("browser_image") != browser_image
+                                  or caps.get("browser_policy") != policy):
+                raise ValueError("Browser worker configuration mismatch")
         if require_workers and computer_image:
-            caps = status["capabilities"]
             endpoint = _regular_socket(tenant/"computer.sock")
             if (not endpoint or not caps.get("computer") or caps.get("computer_image")!=computer_image
                     or caps.get("computer_runtime")!=computer_runtime
@@ -157,8 +177,10 @@ def preflight(*, root, origin, cert, key, model, port=11434,
     check("tls", lambda: _tls(origin, cert, key, min_cert_days),
           failure="Check TLS certificate/key match, private key mode, SAN and validity window.")
     check("accounts", lambda: _accounts(_regular(root, private=True, directory=True), require_workers,
-                                    computer_image=computer_image,computer_runtime=computer_runtime,vision_model=vision_model),
-          failure="Check enabled admin, tenant databases and (if required) responsive workers.")
+                                    computer_image=computer_image,computer_runtime=computer_runtime,vision_model=vision_model,
+                                    model=model,port=port,sandbox_image=sandbox_image,browser_image=browser_image,
+                                    browser_seccomp=browser_seccomp),
+          failure="Check enabled admin, tenant databases and required worker model, images, policy and heartbeat.")
     def documents():
         names = ("PIL", "cryptography", "pypdf", "docx", "openpyxl", "pptx", "reportlab", "jsonschema")
         if not all(importlib.util.find_spec(n) is not None for n in names):

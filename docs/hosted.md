@@ -97,14 +97,27 @@ The adapters only use fixed provider URLs and typed operations. HTTPS is checked
 responses are size-bounded and redirects rejected. No arbitrary API calls or
 send/delete/update actions. Optional create-only operations below are disabled by default. Google, Microsoft and Notion refresh credentials
 when supported; expired non-refreshable connections require reconnection.
-Disconnect deletes Floki's local credential immediately. It does not revoke
-the provider's original app consent; revoke it from provider account settings
-if desired. Already persisted task data is not erased by disconnection.
+Each fresh grant receives a random connection ID. The workspace pins the ID when
+submitting a connected job and checks it again before using the grant. Token
+refresh keeps the ID. Reconnection changes it. A stale tab, approved write or
+earlier conversation cannot select the replacement connection. Pending OAuth
+callbacks cannot re-establish a grant after disconnection.
+
+**Disconnect locally** removes Floki's credential. **Revoke at provider** also
+requests revocation from Google, Slack or Notion after confirmation. Google
+revocation may affect other grants for the same project. Microsoft consent
+must be removed in the provider account. The UI distinguishes an accepted
+revocation request from a network error or an ambiguous response. In either
+case local removal happens first. Already dispatched operations, stored job
+history and offline backup copies can remain. Review provider settings after
+an uncertain outcome.
 
 Reference provider documentation:
 - https://developers.google.com/identity/protocols/oauth2/web-server
 - https://learn.microsoft.com/en-us/graph/auth-v2-user
 - https://api.slack.com/authentication/oauth-v2
+- https://docs.slack.dev/reference/methods/auth.revoke/
+- https://developers.notion.com/reference/revoke-token
 - https://developers.notion.com/guides/connections-and-tokens/public-integrations/overview
 
 Local tests exercise actual TLS, isolated account APIs, CSRF, session revocation,

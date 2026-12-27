@@ -114,3 +114,50 @@ class BackupTests(unittest.TestCase):
         self.key.chmod(0o644)
         with self.assertRaisesRegex(ValueError, "private"):
             backup(store.root, self.archive, self.key)
+
+    def test_restore_drill_reopens_workspaces_and_never_starts_live_work(self):
+        import base64, contextlib, io, json
+        from neuroos.cli import main
+        hosted=IdentityStore(self.root/"hosted","https://floki.example")
+        alice=hosted.provision("alice","correct-password-123","admin")
+        hosted.provision("bob","different-password-123")
+        hosted.set_enabled("bob",False)
+        session=hosted.login("alice","correct-password-123","127.0.0.1")
+        work,personal=hosted.workspace(alice)
+        agent=personal.save_agent("Receipt checker","Check receipts")
+        personal.create_schedule(agent["id"],"Review","medium",900)
+        personal.create_trigger(agent["id"],"Review","medium")
+        j=work.create("keep private",attachments=[{"name":"file.txt","base64":base64.b64encode(b"private").decode()}])
+        work.claim()
+        work.update(j["id"],"running","awaiting_approval","Review",pending={"id":"exact"})
+        backup(hosted.root,self.archive,self.key)
+        scratch=self.root/"scratch"
+        scratch.mkdir(mode=0o700)
+        output=io.StringIO()
+        with contextlib.redirect_stdout(output):
+            rc=main(["restore-drill","--input",str(self.archive),"--key",str(self.key),"--scratch",str(scratch)])
+        stats=json.loads(output.getvalue())
+        self.assertEqual(rc,0)
+        self.assertTrue(stats["recovery_verified"])
+        self.assertEqual((stats["workspaces"],stats["interrupted"],stats["verified_attachments"]),(2,1,1))
+        self.assertNotIn("private",output.getvalue())
+        self.assertNotIn("alice",output.getvalue())
+        self.assertEqual(list(scratch.iterdir()),[])
+        self.assertIsNotNone(hosted.resolve(session))
+        self.assertEqual(work.get(j["id"])["pending"]["id"],"exact")
+
+    def test_restore_drill_rejects_stale_input_digest_and_cleans_up(self):
+        from neuroos.backup import restore_drill
+        work=WorkStore(self.root/"work")
+        work.create("bad input",attachments=[{"name":"file.txt","base64":"YQ=="}])
+        with work.connect() as db:
+            db.execute("UPDATE work_inputs SET sha256='bad'")
+        backup(work.root,self.archive,self.key)
+        scratch=self.root/"scratch"
+        scratch.mkdir(mode=0o700)
+        with self.assertRaisesRegex(ValueError,"digest"):
+            restore_drill(self.archive,scratch,self.key)
+        self.assertEqual(list(scratch.iterdir()),[])
+        scratch.chmod(0o755)
+        with self.assertRaisesRegex(ValueError,"private"):
+            restore_drill(self.archive,scratch,self.key)

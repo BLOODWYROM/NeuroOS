@@ -39,6 +39,37 @@ class ReleaseCheckTests(unittest.TestCase):
             with self.assertRaises(ValueError):_accounts(root,True)
             self.assertEqual(identity.workspace(uid)[0].path.stat().st_mtime_ns,before)
 
+    def test_required_images_policy_and_model_must_match_actual_worker(self):
+        import fcntl, time
+        from neuroos.operations import worker_status
+        from neuroos.repository import digest
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            identity=IdentityStore(root,"https://127.0.0.1")
+            uid=identity.provision("admin","password for admin","admin")
+            work=identity.workspace_path(uid)
+            policy=root/"policy.json"
+            policy.write_text('{"defaultAction":"SCMP_ACT_ERRNO","syscalls":[]}')
+            config=dict(default_model="local",model_port=11434,direct_stream=True,
+                        browser=True,research=True,browser_image="browser-image",
+                        browser_policy=digest(policy.read_bytes()),sandbox=True,
+                        sandbox_image="code-image",heartbeat=time.time())
+            requested=dict(model="local",browser_image="browser-image",sandbox_image="code-image",
+                           browser_seccomp=policy)
+            with (work/"worker.lock").open("a") as lock:
+                fcntl.flock(lock,fcntl.LOCK_EX)
+                (work/"worker.json").write_text(json.dumps(config))
+                self.assertEqual(_accounts(root,True,**requested)["online_workers"],1)
+                public=worker_status(work)["capabilities"]
+                for name in ("default_model","model_port","browser_policy","browser_image","sandbox_image"):
+                    self.assertNotIn(name,public)
+                for key in ("model","port","browser_image","sandbox_image","vision_model"):
+                    with self.subTest(key=key),self.assertRaises(ValueError):
+                        _accounts(root,True,**{**requested,key:"other"})
+                policy.write_text("{}")
+                with self.assertRaises(ValueError):
+                    _accounts(root,True,**requested)
+
     def test_preflight_reports_blockers_without_creating_data_or_leaking_paths(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d)/"not-provisioned"

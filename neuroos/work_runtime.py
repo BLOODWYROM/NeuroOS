@@ -428,15 +428,27 @@ class WorkRuntime:
                 if not self.oauth_service:
                     self.store.update(job_id,"running","blocked","OAuth worker is not configured",output="Start the worker with the provider configuration and vault key.")
                     return
-                from .oauth import OPERATIONS
-                ws.connected_reader=self.oauth_service.reader(job["connected_provider"],cancelled)
-                provider_operations=sorted(OPERATIONS[job["connected_provider"]])
-                if job.get("connected_write_allowed"):
-                    from .oauth import WRITE_OPERATIONS
-                    try:ws.connected_writer=self.oauth_service.writer(job["connected_provider"],job_id,cancelled)
-                    except (ValueError,RuntimeError) as exc:
-                        self.store.update(job_id,"running","blocked","Connector write authorization unavailable",output=str(exc));return
-                    provider_write_operations=sorted(WRITE_OPERATIONS[job["connected_provider"]])
+                from .oauth import OPERATIONS, WRITE_OPERATIONS
+                name = job["connected_provider"]
+                try:
+                    reader = self.oauth_service.reader(name, cancelled)
+                    bound = job["connection_id"]
+                    if not bound and self.store.bind_connection(job_id, reader.connection_id):
+                        bound = reader.connection_id
+                    if reader.connection_id != bound:
+                        raise ValueError("Account changed")
+                    ws.connected_reader = reader
+                    provider_operations = sorted(OPERATIONS[name])
+                    if job.get("connected_write_allowed"):
+                        writer = self.oauth_service.writer(name, job_id, cancelled)
+                        if writer.connection_id != bound:
+                            raise ValueError("Account changed")
+                        ws.connected_writer = writer
+                        provider_write_operations = sorted(WRITE_OPERATIONS[name])
+                except (ValueError,RuntimeError):
+                    self.store.update(job_id, "running", "blocked", "Connector authorization changed",
+                        output="Check the connected account and permissions, then start a new objective.")
+                    return
             memory={"mode":"disabled","entries":[]}
             if job.get("memory_enabled"):
                 memory=self.personal.retrieve(job["goal"], job.get("agent_id"),self.embedding,job.get("project_id"))
@@ -757,9 +769,21 @@ def serve_worker(store: WorkStore, model: Model, sandbox: DockerConfig | None = 
         old_term=signal.getsignal(signal.SIGTERM)
         if threading.current_thread() is threading.main_thread():signal.signal(signal.SIGTERM,lambda *_:stop.set())
         capability_path=store.root/"worker.json"
+        local_gateway = getattr(model, "local", model)
+        operator_info = {
+            "default_model": getattr(local_gateway, "default", None),
+            "model_port": getattr(local_gateway, "port", None),
+            "sandbox_image": sandbox.image if sandbox else None,
+            "browser_image": browser_config.image if browser_config else None,
+            "browser_policy": None,
+        }
+        if browser_config and browser_config.seccomp_profile:
+            from pathlib import Path
+            operator_info["browser_policy"] = digest(Path(browser_config.seccomp_profile).read_bytes())
         def publish():
             data={"computer_image":computer_config.image if computers else None,"vision_model":getattr(model,"vision_model",None),"computer":bool(computers and not computers.unhealthy),"computer_runtime":computer_runtime if computers else None,"browser":bool(manager),"research":bool(research_enabled),"sandbox":bool(sandbox),"vision":bool(getattr(model,"vision_model",None)),
                   "models":sorted(getattr(model,"allowed",[])),"concurrency":concurrency,"heartbeat":time.time(),"direct_stream":hasattr(model,"stream_answer"),"mcp":bool(mcp_client)}
+            data.update(operator_info)
             temp=capability_path.with_suffix(".tmp")
             temp.write_text(json.dumps(data));os.replace(temp,capability_path)
         def execute_job(job):
