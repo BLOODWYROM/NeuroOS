@@ -61,6 +61,40 @@ class ResearchTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 resolve_public("example.com")
 
+    def test_public_retry_rechecks_dns_and_charges_quota(self):
+        from unittest.mock import MagicMock
+        quota = self.root / "retry.json"
+        unavailable = MagicMock(status=503)
+        unavailable.getheader.side_effect = lambda name, default=None: default
+        ok = MagicMock(status=200)
+        ok.getheader.side_effect = lambda name, default=None: "text/plain" if name == "Content-Type" else default
+        ok.read1.side_effect = [b"verified", b""]
+        with patch("neuroos.research.PinnedHTTPS") as conn, patch("neuroos.research.time.sleep"), \
+                patch("neuroos.research.resolve_public", side_effect=[["8.8.8.8"],["1.1.1.1"]]):
+            conn.return_value.getresponse.side_effect = [unavailable,ok]
+            result = PublicHTTP(quota_path=quota).request(URL, redirects=0)
+            self.assertEqual(result.body, b"verified")
+            self.assertEqual(conn.call_args.args, ("example.com", "1.1.1.1"))
+            self.assertEqual(conn.return_value.close.call_count, 2)
+            self.assertEqual(PublicHTTP(quota_path=quota).requests, 2)
+
+    def test_no_retry_for_credentials_backoff_or_cancelled_read(self):
+        for status,headers,delay,cancel,attempts in [
+                (503,{"X-Subscription-Token":"key"},None,False,1),
+                (503,None,"120",False,1),(429,None,None,False,1),
+                (503,None,None,True,1),(502,None,None,False,2)]:
+            with self.subTest(status=status, delay=delay, cancel=cancel), \
+                    patch("neuroos.research.PinnedHTTPS") as conn, patch("neuroos.research.time.sleep"), \
+                    patch("neuroos.research.resolve_public",return_value=["8.8.8.8"]):
+                response = conn.return_value.getresponse.return_value
+                response.status = status
+                response.getheader.side_effect = lambda name,default=None: delay if name == "Retry-After" else default
+                http = PublicHTTP(cancelled=lambda: cancel and http.requests > 0)
+                with self.assertRaises(RuntimeError):
+                    http.request(URL, headers=headers)
+                self.assertEqual(http.requests, attempts)
+                self.assertEqual(conn.call_count, attempts)
+
     def test_pinned_connection_and_redirect_policy(self):
         class Reply:
             def __init__(self,status,headers,data): self.status,self.headers,self.data=status,headers,data

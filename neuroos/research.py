@@ -124,7 +124,9 @@ class PublicHTTP:
         types = types or TEXT_TYPES
         # Headers are operator-owned (search key only); never accepted from model or browser.
         initial_host = urlsplit(url).hostname
-        for hop in range(redirects + 1):
+        hop = 0
+        retried = False
+        while hop <= redirects:
             if self.cancelled():
                 raise RuntimeError("Research cancelled")
             with self.lock:
@@ -158,6 +160,15 @@ class PublicHTTP:
                     if hop == redirects:
                         raise RuntimeError("Redirect limit exceeded")
                     url = target
+                    hop += 1
+                    continue
+                # Only one retry per public GET chain, never a billed search,
+                # a rate limit, a browser action or a provider write.
+                if (status in (502, 503, 504) and not headers and not retried
+                        and response.getheader("Retry-After") is None):
+                    retried = True
+                    time.sleep(.35)
+                    # Re-enter quota, cancellation, DNS and address checks.
                     continue
                 if not 200 <= status < 300:
                     raise RuntimeError(f"Public endpoint returned HTTP {status}")

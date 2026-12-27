@@ -103,3 +103,9 @@ For Docker containerd image stores, prefer a trusted, already pulled repository 
 Chromium's namespace sandbox uses the chroot syscall in its newly created user namespace. If using the reviewed Playwright deny-default profile with all container capabilities dropped, derive a profile with `python deployment/browser-seccomp.py reviewed-playwright-seccomp.json browser-seccomp.json`, review the resulting policy, and pass its absolute path with `--browser-seccomp`. This does not add a host capability or disable either sandbox. See the real OCI CI gate.
 
 The paused browser UI supports screenshot-coordinate clicks on unchanged observed DOM controls and the existing keyboard-accessible element selector. The job and exact observation ID must match; hit testing, current bounding box and element metadata are rechecked. Public downloads are a separate exact-approval tool (PDF, plain UTF-8 text, JSON and PNG, bounded MIME and format checks, immutable verified file). Public files are untrusted; authenticated uploads/downloads remain unavailable.
+
+An anonymous public GET can retry once across its entire redirect chain on
+HTTP 502, 503 or 504 when the server supplies no Retry-After header. Both
+attempts consume request quota and validate DNS addresses. Cancellation
+prevents the next attempt. The policy excludes credentialed searches and
+HTTP 429. It never repeats clicks, form actions or provider writes.
